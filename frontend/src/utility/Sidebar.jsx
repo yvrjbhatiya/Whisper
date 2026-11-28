@@ -88,7 +88,7 @@ function Sidebar({
           aria-current={active ? "page" : undefined}
           className={`flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
             active
-              ? "bg-iris-600 text-white shadow-lg shadow-iris-600/20"
+              ? "bg-iris-600 text-white "
               : "bg-fog-100 text-ink-700 hover:bg-fog-200 dark:bg-ink-900 dark:text-fog-200 dark:hover:bg-ink-700"
           }`}
         >
@@ -241,13 +241,12 @@ function Sidebar({
                 onClick={() => setActiveFilter(id)}
                 className={`relative flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2.5 text-xs font-semibold transition-all ${
                   active
-                    ? "bg-white text-iris-600 shadow-sm dark:bg-ink-700 dark:text-iris-400"
+                    ? "bg-white text-iris-600  dark:bg-ink-700 dark:text-iris-400"
                     : "text-ink-600/75 hover:text-ink-800 dark:text-fog-300/80"
                 }`}
               >
                 <Icon size={14} />
                 <span>{label}</span>
-                <span className="text-[10px] opacity-60">{total}</span>
                 {unread > 0 && !active && (
                   <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-ember-500" aria-label={`${unread} unread`} />
                 )}
@@ -288,7 +287,7 @@ function Sidebar({
                     onClick={onClick}
                     className={`rounded-xl px-4 py-2.5 text-sm font-semibold transition active:scale-95 ${
                       primary
-                        ? "bg-iris-600 text-white shadow-lg shadow-iris-600/20 hover:bg-iris-500"
+                        ? "bg-iris-600 text-white  hover:bg-iris-500"
                         : "border border-fog-200 text-ink-700 hover:bg-fog-100 dark:border-ink-700 dark:text-fog-200 dark:hover:bg-ink-700"
                     }`}
                   >

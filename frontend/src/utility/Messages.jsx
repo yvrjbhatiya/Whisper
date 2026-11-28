@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { FiArrowDown, FiHash, FiTrash2, FiEdit2, FiCheck, FiX } from "react-icons/fi";
+import {
+  FiArrowDown,
+  FiHash,
+  FiTrash2,
+  FiEdit2,
+  FiCheck,
+  FiX,
+} from "react-icons/fi";
 import Avatar from "./Avatar";
 import { colorFor, formatTime, dayLabel } from "../lib/config";
 
@@ -40,6 +47,7 @@ function Messages({
   onOpenProfile,
 }) {
   const boxRef = useRef(null);
+
   const [atBottom, setAtBottom] = useState(true);
   const [selected, setSelected] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -60,7 +68,7 @@ function Messages({
     if (!el) return;
 
     setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 120);
-    setSelected(null); // the menu is anchored to a message, so close it when scrolling
+    setSelected(null);
   };
 
   useEffect(() => {
@@ -91,7 +99,6 @@ function Messages({
         onScroll={onScroll}
         className="scroll-thin min-h-0 w-full flex-1 overflow-y-auto px-3 py-3.5 sm:px-6 sm:py-5"
       >
-        {/* Centered message container */}
         <div className="mx-auto w-full max-w-3xl p-2 sm:p-4">
           {/* Loading skeleton */}
           {loading && (
@@ -99,7 +106,9 @@ function Messages({
               {[65, 42, 75, 50].map((w, i) => (
                 <div
                   key={i}
-                  className={`flex w-full ${i % 2 ? "justify-end" : "justify-start"}`}
+                  className={`flex w-full ${
+                    i % 2 ? "justify-end" : "justify-start"
+                  }`}
                 >
                   <div
                     className="h-14 animate-pulse rounded-2xl bg-fog-200 dark:bg-[#2a3252]"
@@ -113,7 +122,7 @@ function Messages({
           {/* Empty state */}
           {!loading && messages.length === 0 && (
             <div className="flex min-h-[55vh] w-full flex-col items-center justify-center px-4 text-center animate-fade">
-              <div className="mb-5 grid h-20 w-20 place-items-center rounded-3xl border border-iris-500/10 bg-iris-500/10 text-iris-500 shadow-sm">
+              <div className="mb-5 grid h-20 w-20 place-items-center rounded-3xl border border-iris-500/10 bg-iris-500/10 text-iris-500">
                 <FiHash size={32} />
               </div>
 
@@ -125,7 +134,7 @@ function Messages({
                 This is your space. Start a conversation and make it yours.
               </p>
 
-              <div className="mt-5 rounded-full border border-fog-200 bg-white px-4 py-2 text-xs font-medium text-ink-600/75 shadow-sm dark:border-ink-700 dark:bg-[#1a2038] dark:text-fog-300/80">
+              <div className="mt-5 rounded-full border border-fog-200 bg-white px-4 py-2 text-xs font-medium text-ink-600/75 dark:border-ink-700 dark:bg-[#1a2038] dark:text-fog-300/80">
                 Say hello 👋
               </div>
             </div>
@@ -140,6 +149,7 @@ function Messages({
 
               const prev = messages[i - 1];
               const next = messages[i + 1];
+
               const currentDay = dayLabel(msg.timestamp);
               const showDay = currentDay !== prevDay;
 
@@ -147,14 +157,18 @@ function Messages({
 
               const profile = profiles[String(msg.userId)];
               const senderName = profile?.displayName || msg.user;
+
               const canOpenProfile = Boolean(msg.userId && onOpenProfile);
-              const openProfile = () => canOpenProfile && onOpenProfile(msg.userId);
+              const openProfile = () =>
+                canOpenProfile && onOpenProfile(msg.userId);
 
               const sameSender = (a, b) =>
                 Boolean(
                   a &&
                     b &&
-                    ((a.userId && b.userId && String(a.userId) === String(b.userId)) ||
+                    ((a.userId &&
+                      b.userId &&
+                      String(a.userId) === String(b.userId)) ||
                       a.user === b.user)
                 );
 
@@ -177,7 +191,8 @@ function Messages({
                   ? "rounded-2xl"
                   : "rounded-2xl rounded-bl-md";
 
-              const showSenderInsideBubble = !mine && !groupedWithPrev && !isDirect;
+              const showSenderInsideBubble =
+                !mine && !groupedWithPrev && !isDirect;
 
               return (
                 <div
@@ -189,7 +204,7 @@ function Messages({
                     <div className="my-4 flex w-full items-center gap-3 sm:gap-4">
                       <span className="h-px flex-1 bg-fog-200 dark:bg-[#3a4468]" />
 
-                      <span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[11px] font-semibold tracking-wide text-ink-600/75 shadow-sm dark:border-[#3a4468] dark:bg-[#1a2038] dark:text-fog-300/80">
+                      <span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[11px] font-semibold tracking-wide text-ink-600/75 dark:border-[#3a4468] dark:bg-[#1a2038] dark:text-fog-300/80">
                         {currentDay}
                       </span>
 
@@ -197,13 +212,13 @@ function Messages({
                     </div>
                   )}
 
-                  {/* Row gap: 2px (mt-0.5) for consecutive messages from same person, 8px (mt-2) when switching between senders */}
+                  {/* Message row */}
                   <div
                     className={`group flex w-full items-end gap-1.5 sm:gap-2 ${
                       mine ? "justify-end" : "justify-start"
                     } ${groupedWithPrev ? "mt-0.5" : "mt-2"}`}
                   >
-                    {/* Incoming avatar: only in public and private rooms, never in direct messages */}
+                    {/* Incoming avatar */}
                     {!mine && !isDirect && (
                       <div className="w-8 shrink-0">
                         {!groupedWithNext && (
@@ -214,7 +229,11 @@ function Messages({
                             aria-label={`View ${senderName}'s profile`}
                             className="rounded-full transition enabled:active:scale-95 disabled:cursor-default"
                           >
-                            <Avatar name={profile?.username || msg.user} avatar={profile?.avatar} size={32} />
+                            <Avatar
+                              name={profile?.username || msg.user}
+                              avatar={profile?.avatar}
+                              size={32}
+                            />
                           </button>
                         )}
                       </div>
@@ -247,7 +266,10 @@ function Messages({
                           )}
 
                           <div className="flex items-center gap-2">
-                            <FiTrash2 size={14} className="shrink-0 opacity-70" />
+                            <FiTrash2
+                              size={14}
+                              className="shrink-0 opacity-70"
+                            />
 
                             <span className="italic">
                               This message was deleted
@@ -270,17 +292,20 @@ function Messages({
                           type="button"
                           onClick={(e) => {
                             if (mine) {
-                              setSelected({ msg, rect: e.currentTarget.getBoundingClientRect() });
+                              setSelected({
+                                msg,
+                                rect: e.currentTarget.getBoundingClientRect(),
+                              });
                               setConfirmDelete(false);
                             }
                           }}
                           title={
                             mine ? "Tap for options" : formatTime(msg.timestamp)
                           }
-                          className={`animate-pop relative flex max-w-full flex-col px-3.5 py-2 text-left text-[15px] leading-[1.45] transition-all duration-200 ${bubbleShape} ${
+                          className={`animate-pop relative flex max-w-full flex-col px-3.5 py-2 text-left text-[15px] leading-[1.45] transition-colors duration-200 ${bubbleShape} ${
                             mine
-                              ? "bg-[#3e49a6] text-white shadow-md shadow-[#3e49a6]/25"
-                              : "border border-fog-200/80 bg-white text-ink-900 shadow-sm hover:shadow-md dark:border-[#3a4468] dark:bg-[#1a2038] dark:text-fog-100"
+                              ? "bg-[#3e49a6] text-white"
+                              : "border border-fog-200/80 bg-white text-ink-900 dark:border-[#3a4468] dark:bg-[#1a2038] dark:text-fog-100"
                           } ${
                             mine
                               ? "cursor-pointer active:scale-[0.99]"
@@ -296,7 +321,9 @@ function Messages({
                                 }
                               }}
                               className={`mb-0.5 truncate text-xs font-bold tracking-wide ${
-                                canOpenProfile ? "cursor-pointer hover:underline" : ""
+                                canOpenProfile
+                                  ? "cursor-pointer hover:underline"
+                                  : ""
                               }`}
                               style={{ color: colorFor(msg.user) }}
                             >
@@ -335,84 +362,91 @@ function Messages({
           type="button"
           onClick={() => scrollToEnd()}
           aria-label="Jump to latest message"
-          className="absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 animate-pop items-center gap-2 rounded-full border border-fog-200 bg-white px-5 py-2.5 text-xs font-bold text-ink-700 shadow-xl transition hover:-translate-y-1 hover:shadow-2xl dark:border-[#3a4468] dark:bg-[#1a2038] dark:text-white"
+          className="absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 animate-pop items-center gap-2 rounded-full border border-fog-200 bg-white px-5 py-2.5 text-xs font-bold text-ink-700 transition hover:-translate-y-1 dark:border-[#3a4468] dark:bg-[#1a2038] dark:text-white"
         >
           <FiArrowDown size={15} />
           New messages
         </button>
       )}
 
-      {/* Compact floating actions, anchored to the tapped message */}
-      {selected && (() => {
-        const { msg: target, rect } = selected;
-        const below = rect.top < 64; // not enough room above: show under the bubble
-        const top = below ? rect.bottom + 8 : rect.top - 46;
-        const right = Math.max(8, window.innerWidth - rect.right);
+      {/* Message options */}
+      {selected &&
+        (() => {
+          const { msg: target, rect } = selected;
+          const below = rect.top < 64;
+          const top = below ? rect.bottom + 8 : rect.top - 46;
+          const right = Math.max(8, window.innerWidth - rect.right);
 
-        return (
-          <div
-            className="fixed inset-0 z-50"
-            role="dialog"
-            aria-label="Message options"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setSelected(null);
-            }}
-          >
+          return (
             <div
-              className="absolute flex animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 shadow-xl shadow-ink-900/15 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-[#1a2038]/95 dark:text-white dark:shadow-black/40 dark:ring-[#3a4468]"
-              style={{ top, right }}
+              className="fixed inset-0 z-50"
+              role="dialog"
+              aria-label="Message options"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) setSelected(null);
+              }}
             >
-              {!confirmDelete ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onStartEdit?.(target);
-                      setSelected(null);
-                    }}
-                    className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors duration-300 hover:bg-fog-100 active:scale-95 dark:hover:bg-[#3a4468]"
-                  >
-                    <FiEdit2 size={14} />
-                    Edit
-                  </button>
-                  <span className="mx-0.5 h-4 w-px bg-fog-200 transition-colors duration-300 dark:bg-[#3a4468]" />
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(true)}
-                    className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold text-red-500 transition-colors duration-300 hover:bg-red-500/10 active:scale-95 dark:text-red-400"
-                  >
-                    <FiTrash2 size={14} />
-                    Delete
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span className="pl-3.5 pr-2 text-[13px] font-semibold text-red-500 dark:text-red-400">Delete?</span>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    aria-label="Cancel"
-                    className="grid h-8 w-8 place-items-center rounded-full transition-colors duration-300 hover:bg-fog-100 active:scale-95 dark:hover:bg-[#3a4468]"
-                  >
-                    <FiX size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onDeleteMessage(target._id);
-                      setSelected(null);
-                    }}
-                    aria-label="Confirm delete"
-                    className="grid h-8 w-8 place-items-center rounded-full bg-red-500 text-white transition hover:bg-red-600 active:scale-95"
-                  >
-                    <FiCheck size={16} strokeWidth={3} />
-                  </button>
-                </>
-              )}
+              <div
+                className="absolute flex animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-[#1a2038]/95 dark:text-white dark:ring-[#3a4468]"
+                style={{ top, right }}
+              >
+                {!confirmDelete ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onStartEdit?.(target);
+                        setSelected(null);
+                      }}
+                      className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors duration-300 hover:bg-fog-100 active:scale-95 dark:hover:bg-[#3a4468]"
+                    >
+                      <FiEdit2 size={14} />
+                      Edit
+                    </button>
+
+                    <span className="mx-0.5 h-4 w-px bg-fog-200 transition-colors duration-300 dark:bg-[#3a4468]" />
+
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(true)}
+                      className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold text-red-500 transition-colors duration-300 hover:bg-red-500/10 active:scale-95 dark:text-red-400"
+                    >
+                      <FiTrash2 size={14} />
+                      Delete
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="pl-3.5 pr-2 text-[13px] font-semibold text-red-500 dark:text-red-400">
+                      Delete?
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      aria-label="Cancel"
+                      className="grid h-8 w-8 place-items-center rounded-full transition-colors duration-300 hover:bg-fog-100 active:scale-95 dark:hover:bg-[#3a4468]"
+                    >
+                      <FiX size={16} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteMessage(target._id);
+                        setSelected(null);
+                      }}
+                      aria-label="Confirm delete"
+                      className="grid h-8 w-8 place-items-center rounded-full bg-red-500 text-white transition hover:bg-red-600 active:scale-95"
+                    >
+                      <FiCheck size={16} strokeWidth={3} />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        );
-      })()}
+          );
+        })()}
     </div>
   );
 }

@@ -1,67 +1,211 @@
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: light; }
-.dark { color-scheme: dark; }
+:root {
+  color-scheme: light;
 
-html, body, #root { height: 100%; }
+  --toastify-color-success: #0f8a5f;
+  --toastify-color-error: #d92d20;
+  --toastify-color-warning: #b54708;
+  --toastify-color-info: #3e49a6;
+  --toastify-font-family: "DM Sans", system-ui, sans-serif;
+  --toastify-toast-min-height: 42px;
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
 body {
   font-family: "DM Sans", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior: none;
 }
 
-/* dynamic viewport height so mobile browser bars don't hide the composer */
-.h-app { height: 100vh; height: 100dvh; }
+/* Dynamic viewport height */
+.h-app {
+  height: 100vh;
+  height: 100dvh;
+}
 
-.scroll-thin { scrollbar-width: thin; scrollbar-color: rgba(100,115,180,.55) transparent; }
-.scroll-thin::-webkit-scrollbar { width: 8px; }
-.scroll-thin::-webkit-scrollbar-thumb { background: rgba(100,115,180,.55); border-radius: 8px; }
+/* Scrollbar */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 115, 180, 0.55) transparent;
+}
 
-:focus-visible { outline: 2px solid #3e49a6; outline-offset: 2px; }
-.dark :focus-visible { outline-color: #9eabff; }
+.scroll-thin::-webkit-scrollbar {
+  width: 8px;
+}
 
-.safe-b { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
-.safe-t { padding-top: max(env(safe-area-inset-top), 0px); }
+.scroll-thin::-webkit-scrollbar-thumb {
+  background: rgba(100, 115, 180, 0.55);
+  border-radius: 8px;
+}
 
-/* ambient backdrop used on login + empty state */
+/* Focus */
+:focus-visible {
+  outline: 2px solid #3e49a6;
+  outline-offset: 2px;
+}
+
+.dark :focus-visible {
+  outline-color: #9eabff;
+}
+
+/* Safe areas */
+.safe-b {
+  padding-bottom: max(env(safe-area-inset-bottom), 0px);
+}
+
+.safe-t {
+  padding-top: max(env(safe-area-inset-top), 0px);
+}
+
+/* Ambient backdrop */
 .aurora {
   background:
-    radial-gradient(60% 50% at 15% 10%, rgba(111,125,255,.28), transparent 70%),
-    radial-gradient(50% 45% at 90% 20%, rgba(255,143,94,.16), transparent 70%),
-    radial-gradient(60% 60% at 50% 100%, rgba(85,99,240,.22), transparent 70%);
+    radial-gradient(
+      60% 50% at 15% 10%,
+      rgba(111, 125, 255, 0.28),
+      transparent 70%
+    ),
+    radial-gradient(
+      50% 45% at 90% 20%,
+      rgba(255, 143, 94, 0.16),
+      transparent 70%
+    ),
+    radial-gradient(
+      60% 60% at 50% 100%,
+      rgba(85, 99, 240, 0.22),
+      transparent 70%
+    );
 }
 
-/* typing-style dots for the loading screen */
-.dot { animation: bounce 1.1s infinite ease-in-out both; }
-.dot:nth-child(2) { animation-delay: .15s; }
-.dot:nth-child(3) { animation-delay: .3s; }
-@keyframes bounce { 0%,80%,100% { transform: scale(.5); opacity: .4 } 40% { transform: scale(1); opacity: 1 } }
+/* Loading dots */
+.dot {
+  animation: bounce 1.1s infinite ease-in-out both;
+}
 
+.dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes bounce {
+  0%,
+  80%,
+  100% {
+    transform: scale(0.5);
+    opacity: 0.4;
+  }
+
+  40% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
 }
 
-/* ---------- Toasts: vivid, readable, theme-independent ---------- */
-:root {
-  --toastify-color-success: #0f8a5f;
-  --toastify-color-error: #d92d20;
-  --toastify-color-warning: #b54708;
-  --toastify-color-info: #3e49a6;
-  --toastify-font-family: "DM Sans", system-ui, sans-serif;
-  --toastify-toast-min-height: 56px;
+/* ==========================================
+   WHISPER TOAST NOTIFICATIONS
+========================================== */
+
+/* Toast container */
+
+/* ==========================================
+   WHISPER - COMPACT PILL TOASTS
+========================================== */
+
+.Toastify__toast-container--top-center {
+  top: max(env(safe-area-inset-top), 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: fit-content;
+  max-width: calc(100vw - 24px);
+  padding: 0;
 }
-.Toastify__toast-container--top-center { top: max(env(safe-area-inset-top), 12px); }
+
 .Toastify__toast {
-  border-radius: 14px;
-  padding: 12px 14px;
-  font-size: 14px;
+  min-height: 34px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 7px;
+  padding: 7px 13px;
+
+  border-radius: 999px;
+  border: 1px solid rgba(100, 115, 180, 0.18);
+
+  font-family: "DM Sans", system-ui, sans-serif;
+  font-size: 11.5px;
   font-weight: 600;
-  line-height: 1.4;
-  box-shadow: 0 14px 34px -10px rgba(10, 12, 23, .55);
-  border: 1px solid rgba(255, 255, 255, .25);
+  line-height: 1.3;
+
+  box-shadow: none;
+  backdrop-filter: blur(12px);
 }
-.Toastify__toast-icon { width: 22px; margin-inline-end: 10px; }
-.Toastify__progress-bar { height: 4px; opacity: .85; }
-.Toastify__close-button { opacity: .9; align-self: center; }
+
+.Toastify__toast-theme--light {
+  background: #ffffff;
+  color: #202642;
+}
+
+.dark .Toastify__toast-theme--light,
+.dark .Toastify__toast-theme--colored {
+  background: #1a2038;
+  color: #f1f3ff;
+  border-color: #3a4468;
+}
+
+.Toastify__toast-icon {
+  width: 14px;
+  margin-inline-end: 6px;
+}
+
+.Toastify__close-button {
+  align-self: center;
+  opacity: 0.6;
+  color: inherit;
+}
+
+.Toastify__close-button:hover {
+  opacity: 1;
+}
+
+.Toastify__progress-bar {
+  height: 2px;
+  opacity: 0.65;
+}
+
+@media (max-width: 480px) {
+  .Toastify__toast-container--top-center {
+    max-width: calc(100vw - 20px);
+  }
+
+  .Toastify__toast {
+    min-height: 32px;
+    padding: 6px 11px;
+    font-size: 11px;
+  }
+}

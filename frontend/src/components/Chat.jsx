@@ -662,17 +662,7 @@ function Chat({
                       {allProfiles[String(activeRoom.peerId)]?.displayName ||
                         activeRoom.displayName}
                     </span>
-                    <span
-                      className={`-mt-0.5 block truncate text-xs font-medium leading-tight ${
-                        activePeerOnline
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-iris-600 dark:text-iris-300"
-                      }`}
-                    >
-                      {activePeerOnline
-                        ? "Online"
-                        : `@${allProfiles[String(activeRoom.peerId)]?.username || activeRoom.peerUsername}`}
-                    </span>
+                    
                   </span>
                 </button>
               ) : (
@@ -930,7 +920,7 @@ function Chat({
                   alt=""
                   width={72}
                   height={72}
-                  className="mx-auto mb-6 animate-drift rounded-3xl"
+                  className="mx-auto mb-6 rounded-3xl"
                 />
 
                 <h2 className="font-display text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl">
