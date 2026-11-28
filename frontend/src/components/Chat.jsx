@@ -1,3 +1,4 @@
+
 import { useState, useEffect, useRef, useCallback } from "react";
 import PropTypes from "prop-types";
 import logo from "../images/logo.png";
@@ -29,14 +30,12 @@ import DirectMessageModal from "../utility/DirectMessageModal";
 const isDirectRoom = (room) =>
   Boolean(
     room?.isDirect ||
-    room?.isDM ||
-    room?.type === "direct" ||
-    room?.type === "dm" ||
-    room?.roomType === "direct",
+      room?.isDM ||
+      room?.type === "direct" ||
+      room?.type === "dm" ||
+      room?.roomType === "direct",
   );
 
-// Remember avatars/profiles and the room list between visits, so a page refresh
-// shows the real avatars straight away instead of initials until the server answers.
 const readCache = (key, fallback) => {
   try {
     return JSON.parse(localStorage.getItem(key)) ?? fallback;
@@ -44,11 +43,12 @@ const readCache = (key, fallback) => {
     return fallback;
   }
 };
+
 const writeCache = (key, value) => {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    /* storage full or blocked: caching is optional */
+    /* caching is optional */
   }
 };
 
@@ -79,14 +79,15 @@ function Chat({
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profiles, setProfiles] = useState(() =>
     readCache("whisperProfiles", {}),
-  ); // userId -> public profile (avatar, name, username, bio)
+  );
   const [viewProfileId, setViewProfileId] = useState(null);
-  const [editingMessage, setEditingMessage] = useState(null); // message being edited in the input box
+  const [editingMessage, setEditingMessage] = useState(null);
 
   const roomRef = useRef("");
   const requestedProfiles = useRef(new Set());
   const accountRef = useRef(null);
   const notificationsRef = useRef(null);
+
   roomRef.current = currentRoom;
 
   useEffect(() => {
@@ -98,6 +99,7 @@ function Chat({
       if (accountRef.current && !accountRef.current.contains(event.target)) {
         setAccountOpen(false);
       }
+
       if (
         notificationsRef.current &&
         !notificationsRef.current.contains(event.target)
@@ -126,12 +128,14 @@ function Chat({
   useEffect(() => {
     const onMessage = (message) => {
       if (!message?._id) return;
+
       if (message.room === roomRef.current) {
         setMessages((previous) =>
           previous.some((item) => item._id === message._id)
             ? previous
             : [...previous, message],
         );
+
         if (String(message.userId) !== String(user?.id)) {
           socket.emit("messageReceived", { messageId: message._id });
           socket.emit("markRead", { room: message.room });
@@ -150,6 +154,7 @@ function Chat({
         previous.map((item) => (item._id === message._id ? message : item)),
       );
     };
+
     const onMessageRead = ({ messageId, readerId }) => {
       setMessages((previous) =>
         previous.map((item) =>
@@ -162,6 +167,7 @@ function Chat({
         ),
       );
     };
+
     const onMessageDelivered = ({ messageId, recipientId }) => {
       setMessages((previous) =>
         previous.map((item) =>
@@ -176,17 +182,21 @@ function Chat({
         ),
       );
     };
+
     const onDirectNotification = (notice) => {
       if (notice.room === roomRef.current) return;
+
       setNotifications((previous) =>
         [
           { ...notice, id: notice.id },
           ...previous.filter((item) => item.id !== notice.id),
         ].slice(0, 20),
       );
+
       notify.info(`New message from ${notice.title}`, { autoClose: 3500 });
       loadRooms();
     };
+
     const onRoomRead = ({ room }) => {
       setRooms((previous) =>
         previous.map((item) =>
@@ -194,17 +204,22 @@ function Chat({
         ),
       );
     };
+
     const onProfileUpdated = (profile) => {
       setProfiles((previous) => ({
         ...previous,
         [String(profile.id)]: profile,
       }));
-      loadRooms(); // refreshes DM names/avatars in the sidebar
+      loadRooms();
     };
+
     const onPresence = ({ userId, online }) =>
       setPresence((previous) => ({ ...previous, [userId]: online }));
+
     const onPresenceSnapshot = (ids) =>
-      setPresence(Object.fromEntries((ids || []).map((id) => [id, true])));
+      setPresence(
+        Object.fromEntries((ids || []).map((id) => [id, true])),
+      );
 
     socket.on("message", onMessage);
     socket.on("messageUpdated", onMessageUpdated);
@@ -231,13 +246,17 @@ function Chat({
     };
   }, [user?.id]);
 
-  // Tell the user when the connection drops / returns, and surface errors the server sends over the socket.
   useEffect(() => {
     let wasDown = false;
+
     const markDown = (message) => {
       wasDown = true;
-      notify.warning(message, { toastId: "socket-down", autoClose: false });
+      notify.warning(message, {
+        toastId: "socket-down",
+        autoClose: false,
+      });
     };
+
     const onConnect = () => {
       if (!wasDown) return;
       wasDown = false;
@@ -245,32 +264,40 @@ function Chat({
       notify.success("Back online.", { toastId: "socket-up" });
       loadRooms();
     };
+
     const onDisconnect = (reason) => {
-      if (reason === "io client disconnect") return; // we disconnected on purpose (logout)
+      if (reason === "io client disconnect") return;
       markDown("Connection lost. Trying to reconnect…");
     };
+
     const onConnectError = (error) => {
       if (/authentication/i.test(error?.message || "")) {
         window.dispatchEvent(new Event("whisper:unauthorized"));
         return;
       }
+
       if (!wasDown) markDown("Can't reach the chat server. Retrying…");
     };
+
     const onAppError = ({ message } = {}) =>
       notify.error(message || "Something went wrong. Please try again.");
+
     const onOffline = () =>
       notify.warning(
         "You're offline. Messages can't be sent until you're back online.",
         { toastId: "browser-offline", autoClose: false },
       );
+
     const onOnline = () => notify.dismiss("browser-offline");
 
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     socket.on("connect_error", onConnectError);
     socket.on("appError", onAppError);
+
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
+
     if (navigator.onLine === false) onOffline();
 
     return () => {
@@ -286,7 +313,7 @@ function Chat({
   }, []);
 
   useEffect(() => {
-    if (!token) return undefined;
+    if (!token) return;
 
     socket.auth = { token };
     socket.connect();
@@ -308,13 +335,12 @@ function Chat({
     loadRooms();
   }, [loadRooms]);
 
-  // Keep this device in sync with what's saved on the server (e.g. profile edited on another device).
   useEffect(() => {
     if (!token) return;
+
     apiFetch("/api/users/me", { token })
       .then((data) => data?.user && onProfileChange?.(data.user))
-      .catch(() => {}); // background sync: stay quiet (an expired session is handled globally)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+      .catch(() => {});
   }, [token]);
 
   useEffect(() => {
@@ -325,23 +351,29 @@ function Chat({
     if (rooms.length) writeCache("whisperRooms", rooms);
   }, [rooms]);
 
-  // Fetch avatar/name/bio for anyone who appears in the open conversation.
   const ensureProfiles = useCallback(
     (ids) => {
       const missing = [...new Set(ids.filter(Boolean).map(String))].filter(
         (id) => !requestedProfiles.current.has(id),
       );
+
       if (!missing.length || !token) return;
+
       missing.forEach((id) => requestedProfiles.current.add(id));
+
       apiFetch(`/api/users/profiles?ids=${missing.join(",")}`, { token })
         .then(({ profiles: list }) =>
           setProfiles((previous) => ({
             ...previous,
-            ...Object.fromEntries(list.map((item) => [String(item.id), item])),
+            ...Object.fromEntries(
+              list.map((item) => [String(item.id), item]),
+            ),
           })),
         )
         .catch(() =>
-          missing.forEach((id) => requestedProfiles.current.delete(id)),
+          missing.forEach((id) =>
+            requestedProfiles.current.delete(id),
+          ),
         );
     },
     [token],
@@ -355,31 +387,40 @@ function Chat({
     if (!currentRoom) {
       setMessages([]);
       setLoadingMessages(false);
-      return undefined;
+      return;
     }
 
     let cancelled = false;
+
     setLoadingMessages(true);
     setMessages([]);
 
-    apiFetch(`/api/messages/getMessages/${encodeURIComponent(currentRoom)}`, {
-      token,
-    })
+    apiFetch(
+      `/api/messages/getMessages/${encodeURIComponent(currentRoom)}`,
+      { token },
+    )
       .then((data) => {
         if (!cancelled) {
           setMessages(data);
+
           data
-            .filter((message) => String(message.userId) !== String(user?.id))
+            .filter(
+              (message) => String(message.userId) !== String(user?.id),
+            )
             .forEach((message) =>
-              socket.emit("messageReceived", { messageId: message._id }),
+              socket.emit("messageReceived", {
+                messageId: message._id,
+              }),
             );
         }
       })
       .catch((error) => {
-        if (!cancelled)
-          notify.error(error.message || "Couldn't load earlier messages.", {
-            toastId: "messages-load",
-          });
+        if (!cancelled) {
+          notify.error(
+            error.message || "Couldn't load earlier messages.",
+            { toastId: "messages-load" },
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingMessages(false);
@@ -392,12 +433,16 @@ function Chat({
 
   useEffect(() => {
     const active = rooms.find((room) => room.name === currentRoom);
-    if (active?.isDirect && currentRoom)
+
+    if (active?.isDirect && currentRoom) {
       socket.emit("markRead", { room: currentRoom });
+    }
+
     if (socket.connected) {
       const peerIds = rooms
         .filter((room) => room.isDirect && room.peerId)
         .map((room) => room.peerId);
+
       socket.emit("getPresence", peerIds, (status) =>
         setPresence((previous) => ({ ...previous, ...status })),
       );
@@ -447,12 +492,15 @@ function Chat({
             { autoClose: 12000 },
           );
         }
+
         notify.success(`Created “${roomName}”.`);
         setShowCreate(false);
         loadRooms();
       })
       .catch((error) =>
-        notify.error(error.message || "Couldn't create the room. Try again."),
+        notify.error(
+          error.message || "Couldn't create the room. Try again.",
+        ),
       );
   };
 
@@ -485,7 +533,9 @@ function Chat({
         enterRoom(data.room.name);
       })
       .catch((error) =>
-        notify.error(error.message || "Couldn't start a direct message."),
+        notify.error(
+          error.message || "Couldn't start a direct message.",
+        ),
       );
   };
 
@@ -494,8 +544,9 @@ function Chat({
       !window.confirm(
         `Delete “${room.name}”? This permanently removes every message in it.`,
       )
-    )
+    ) {
       return;
+    }
 
     apiFetch(`/api/rooms/${encodeURIComponent(room.name)}`, {
       method: "DELETE",
@@ -511,13 +562,14 @@ function Chat({
       );
   };
 
-  // Socket actions only work while connected – say so instead of failing silently.
   const requireConnection = () => {
     if (socket.connected) return true;
+
     notify.error(
       "You're not connected to the chat server yet. Please wait a moment and try again.",
       { toastId: "not-connected" },
     );
+
     return false;
   };
 
@@ -527,24 +579,27 @@ function Chat({
   const deleteMessage = (messageId) =>
     requireConnection() && socket.emit("deleteMessage", { messageId });
 
-  // The rooms drawer only exists on the home screen, never while a chat is open.
   const sidebarOpen = drawerOpen && !currentRoom;
 
   const activeRoom = rooms.find((room) => room.name === currentRoom);
   const activeRoomIsDirect = isDirectRoom(activeRoom);
   const activeRoomIsPrivate = Boolean(activeRoom?.isPrivate);
+
   const activePeerOnline = activeRoom?.peerId
     ? presence[String(activeRoom.peerId)]
     : false;
+
   const unreadNotifications = notifications.length;
 
-  // "Clear" empties the list and closes the notification window.
   const clearNotifications = () => {
     setNotifications([]);
     setNotificationsOpen(false);
   };
 
-  const allProfiles = { ...profiles, [String(user?.id)]: user };
+  const allProfiles = {
+    ...profiles,
+    [String(user?.id)]: user,
+  };
 
   const sidebarProps = {
     rooms,
@@ -574,12 +629,13 @@ function Chat({
 
   return (
     <div className="h-app flex min-h-0 overflow-hidden bg-fog-50 text-ink-900 dark:bg-ink-900 dark:text-fog-100">
+
       {/* Desktop sidebar */}
       <div className="hidden min-h-0 w-72 shrink-0 border-r border-fog-200 dark:border-ink-700 md:block lg:w-80">
         <Sidebar {...sidebarProps} />
       </div>
 
-      {/* Mobile sidebar drawer: always mounted so it can slide both in AND out */}
+      {/* Mobile sidebar drawer */}
       <div
         className={`fixed inset-0 z-40 transition-[visibility] duration-300 md:hidden ${
           sidebarOpen ? "visible" : "invisible"
@@ -589,20 +645,18 @@ function Chat({
         aria-label="Rooms"
         aria-hidden={!sidebarOpen}
       >
-        {/* Dim background fades in and out */}
         <button
           type="button"
           tabIndex={sidebarOpen ? 0 : -1}
           aria-label="Close rooms menu"
-          className={`absolute inset-0 h-full w-full cursor-default bg-ink-950/60 backdrop-blur-sm transition-opacity duration-300 ease-out motion-reduce:transition-none ${
+          className={`absolute inset-0 h-full w-full cursor-default bg-ink-950/60 backdrop-blur-sm transition-opacity duration-300 ${
             sidebarOpen ? "opacity-100" : "opacity-0"
           }`}
           onClick={() => setDrawerOpen(false)}
         />
 
-        {/* Panel slides from the left */}
         <div
-          className={`absolute inset-y-0 left-0 w-[88%] max-w-[360px] shadow-2xl transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform motion-reduce:transition-none ${
+          className={`absolute inset-y-0 left-0 w-[88%] max-w-[360px] shadow-2xl transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
             sidebarOpen ? "translate-x-0" : "-translate-x-full"
           }`}
         >
@@ -615,10 +669,10 @@ function Chat({
       </div>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Responsive Header */}
-        <header className="relative z-20 px-5 flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/90 px-2.5 backdrop-blur-xl dark:border-ink-700 dark:bg-ink-950/90 sm:gap-3 sm:px-4 sm:py-2">
-          {/* Phones only, home screen: the "Whisper" name opens the chats list.
-              Inside a chat there is no sidebar button at all. */}
+
+        {/* STICKY NAVIGATION HEADER */}
+        <header className="sticky  top-0 z-30 flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 px-6 backdrop-blur-xl dark:border-ink-700 dark:bg-ink-950/95 sm:gap-3 sm:px-4 sm:py-2">
+
           {!currentRoom && (
             <button
               type="button"
@@ -630,19 +684,22 @@ function Chat({
             </button>
           )}
 
-          {/* Room information: avatar on the left, name with the username / status below it */}
-          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+          {/* Room information */}
+          <div className="flex  min-w-0  flex-1 items-center gap-2 sm:gap-2.5">
             {currentRoom ? (
               activeRoomIsDirect && activeRoom?.peerId ? (
                 <button
                   type="button"
                   onClick={() => setViewProfileId(activeRoom.peerId)}
                   title="View profile"
-                  className="flex min-w-0 items-center gap-2.5 rounded-xl  text-left transition "
+                  className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
                 >
                   <span className="relative shrink-0">
                     <Avatar
-                      name={activeRoom.peerUsername || activeRoom.displayName}
+                      name={
+                        activeRoom.peerUsername ||
+                        activeRoom.displayName
+                      }
                       avatar={
                         allProfiles[String(activeRoom.peerId)]?.avatar ??
                         activeRoom.peerAvatar
@@ -650,19 +707,20 @@ function Chat({
                       size={36}
                       className="mt-1"
                     />
+
                     {activePeerOnline && (
                       <span
-                        className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-500 dark:border-ink-950"
+                        className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-500"
                         title="Online"
                       />
                     )}
                   </span>
+
                   <span className="flex min-w-0 flex-col text-left">
-                    <span className="block truncate text-sm font-bold capitalize leading-tight tracking-tight text-ink-900 dark:text-white sm:text-base sm:leading-tight">
+                    <span className="block truncate text-lg font-bold capitalize leading-tight tracking-tight text-ink-900 dark:text-white sm:text-base">
                       {allProfiles[String(activeRoom.peerId)]?.displayName ||
                         activeRoom.displayName}
                     </span>
-                    
                   </span>
                 </button>
               ) : (
@@ -687,14 +745,14 @@ function Chat({
             ) : null}
           </div>
 
-          {/* Inside a chat, on every screen size: Exit closes the chat and returns to the home screen */}
+          {/* Exit chat */}
           {currentRoom && (
             <button
               type="button"
               onClick={leaveRoom}
               aria-label="Exit chat"
               title="Exit chat"
-              className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-red-500/10 px-3.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/15 active:scale-95"
+              className="flex h-10  shrink-0 items-center gap-1.5 rounded-xl bg-red-500/10 px-3.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/15 active:scale-95"
             >
               <FiLogOut size={16} />
             </button>
@@ -702,8 +760,11 @@ function Chat({
 
           {/* Header actions */}
           <div
-            className={`shrink-0 items-center gap-1 sm:gap-2 ${currentRoom ? "hidden md:flex" : "flex"}`}
+            className={`shrink-0 items-center gap-1 sm:gap-2 ${
+              currentRoom ? "hidden md:flex" : "flex"
+            }`}
           >
+            {/* Notifications */}
             <div ref={notificationsRef} className="sm:relative">
               <button
                 type="button"
@@ -713,6 +774,7 @@ function Chat({
                 className="relative grid h-10 w-10 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-fog-200 dark:hover:bg-ink-700"
               >
                 <FiBell size={19} />
+
                 {unreadNotifications > 0 && (
                   <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-ember-500 px-1 text-[9px] font-bold text-white">
                     {Math.min(unreadNotifications, 99)}
@@ -720,7 +782,6 @@ function Chat({
                 )}
               </button>
 
-              {/* Phones: full-width card under the header. Larger screens: small dropdown under the bell. */}
               {notificationsOpen && (
                 <div
                   role="dialog"
@@ -728,13 +789,15 @@ function Chat({
                   className="absolute inset-x-3 top-full z-50 mt-2 max-h-[min(70vh,420px)] overflow-y-auto rounded-2xl border border-fog-200 bg-white p-2 shadow-xl animate-pop dark:border-ink-700 dark:bg-ink-950 sm:inset-x-auto sm:right-0 sm:top-12 sm:mt-0 sm:w-80"
                 >
                   <div className="flex items-center justify-between px-2 py-1.5">
-                    <span className="text-sm font-bold">Notifications</span>
-                    {/* Something to clear -> "Clear". Nothing there -> an X to close. */}
+                    <span className="text-sm font-bold">
+                      Notifications
+                    </span>
+
                     {notifications.length > 0 ? (
                       <button
                         type="button"
                         onClick={clearNotifications}
-                        className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-iris-600 transition hover:bg-iris-600/10 active:scale-95 dark:text-iris-300"
+                        className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-iris-600 transition hover:bg-iris-600/10 dark:text-iris-300"
                       >
                         Clear
                       </button>
@@ -744,7 +807,7 @@ function Chat({
                         onClick={() => setNotificationsOpen(false)}
                         aria-label="Close notifications"
                         title="Close"
-                        className="grid h-8 w-8 place-items-center rounded-lg text-ink-600/80 transition hover:bg-fog-100 active:scale-90 dark:text-fog-300 dark:hover:bg-ink-700"
+                        className="grid h-8 w-8 place-items-center rounded-lg text-ink-600/80 transition hover:bg-fog-100 dark:text-fog-300 dark:hover:bg-ink-700"
                       >
                         <FiX size={16} />
                       </button>
@@ -759,7 +822,9 @@ function Chat({
                         onClick={() => {
                           enterRoom(item.room);
                           setNotifications((items) =>
-                            items.filter((notice) => notice.id !== item.id),
+                            items.filter(
+                              (notice) => notice.id !== item.id,
+                            ),
                           );
                           setNotificationsOpen(false);
                         }}
@@ -768,6 +833,7 @@ function Chat({
                         <span className="block truncate text-sm font-bold">
                           {item.title}
                         </span>
+
                         <span className="block truncate text-xs text-ink-500 dark:text-fog-400">
                           {item.text}
                         </span>
@@ -775,19 +841,21 @@ function Chat({
                     ))
                   ) : (
                     <p className="px-3 py-6 text-center text-xs text-ink-400">
-                      You&apos;re all caught up.
+                      You're all caught up.
                     </p>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Theme toggle */}
+            {/* Desktop theme toggle */}
             <button
               type="button"
               onClick={toggleTheme}
               aria-label={
-                isDarkTheme ? "Switch to light theme" : "Switch to dark theme"
+                isDarkTheme
+                  ? "Switch to light theme"
+                  : "Switch to dark theme"
               }
               title={isDarkTheme ? "Light theme" : "Dark theme"}
               className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-ink-700 transition hover:bg-fog-200 dark:bg-ink-700 dark:text-fog-200 dark:hover:bg-ink-600 sm:grid"
@@ -804,7 +872,11 @@ function Chat({
                 aria-label="Account menu"
                 className="flex h-10 items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-ink-700 sm:px-2"
               >
-                <Avatar name={username} avatar={user?.avatar} size={32} />
+                <Avatar
+                  name={username}
+                  avatar={user?.avatar}
+                  size={32}
+                />
 
                 <span className="hidden max-w-28 truncate text-sm font-semibold sm:block">
                   {displayName}
@@ -818,11 +890,15 @@ function Chat({
                 />
               </button>
 
-              {/* Account dropdown */}
               {accountOpen && (
                 <div className="absolute right-0 top-12 z-50 w-56 overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 shadow-xl animate-pop dark:border-ink-700 dark:bg-ink-950">
                   <div className="flex items-center gap-3 border-b border-fog-200 px-3 py-3 dark:border-ink-600">
-                    <Avatar name={username} avatar={user?.avatar} size={40} />
+                    <Avatar
+                      name={username}
+                      avatar={user?.avatar}
+                      size={40}
+                    />
+
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold">
                         {displayName}
@@ -849,7 +925,7 @@ function Chat({
                     My profile
                   </button>
 
-                  {/* Phones: these two moved here to keep the top bar clean */}
+                  {/* Mobile theme toggle */}
                   <button
                     type="button"
                     onClick={() => {
@@ -858,7 +934,11 @@ function Chat({
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition hover:bg-fog-100 dark:hover:bg-ink-700 sm:hidden"
                   >
-                    {isDarkTheme ? <FiSun size={16} /> : <FiMoon size={16} />}
+                    {isDarkTheme ? (
+                      <FiSun size={16} />
+                    ) : (
+                      <FiMoon size={16} />
+                    )}
                     {isDarkTheme ? "Light theme" : "Dark theme"}
                   </button>
 
@@ -879,7 +959,7 @@ function Chat({
           </div>
         </header>
 
-        {/* Main content */}
+        {/* Main content: only this area changes/scrolls */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {showProfile ? (
             <ProfilePage
@@ -903,6 +983,7 @@ function Chat({
                 profiles={allProfiles}
                 onOpenProfile={setViewProfileId}
               />
+
               <InputBox
                 currentRoom={currentRoom}
                 onLeave={leaveRoom}
@@ -924,10 +1005,10 @@ function Chat({
                 />
 
                 <h2 className="font-display text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl">
-                  Hey {displayName}, let&apos;s whisper!
+                  Hey {displayName}, let's whisper!
                 </h2>
 
-                <p className="mt-3 text-ink-600/80 dark:text-fog-300/80 italic">
+                <p className="mt-3 text-ink-600/80 italic dark:text-fog-300/80">
                   Join a room or create your own to start chatting.
                 </p>
 
