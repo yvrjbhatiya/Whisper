@@ -5,5 +5,6 @@ const messageController = require("../controllers/messageController");
 const { authenticate } = require("../controllers/userController");
 
 router.get("/getMessages/:room", authenticate, messageController.getMessages);
+router.get("/voice/:id", authenticate, messageController.getVoice);
 
 module.exports = router;

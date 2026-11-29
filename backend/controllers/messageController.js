@@ -1,5 +1,6 @@
 const Message = require("../models/Message");
 const Room = require("../models/Room");
+const Voice = require("../models/Voice");
 
 // Logic to get messages by room
 exports.getMessages = async (req, res, next) => {
@@ -12,5 +13,22 @@ exports.getMessages = async (req, res, next) => {
   } catch (error) {
     console.error("Error fetching messages:", error);
     res.status(500).json({ error: "Error fetching messages" });
+  }
+};
+
+// Streams one voice message's audio, only to people who can access its room.
+exports.getVoice = async (req, res) => {
+  try {
+    const voice = await Voice.findById(req.params.id);
+    if (!voice) return res.status(404).json({ error: "Voice message not found." });
+    const room = await Room.findOne({ roomName: voice.room });
+    if (!room || (room.isPrivate && !room.members.some((id) => String(id) === String(req.user._id)))) {
+      return res.status(403).json({ error: "Room unavailable." });
+    }
+    res.set({ "Content-Type": voice.mimeType, "Cache-Control": "private, max-age=86400" });
+    res.send(voice.data);
+  } catch (error) {
+    console.error("Error fetching voice message:", error);
+    res.status(500).json({ error: "Error fetching voice message" });
   }
 };

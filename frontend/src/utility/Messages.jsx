@@ -8,6 +8,7 @@ import {
   FiX,
 } from "react-icons/fi";
 import Avatar from "./Avatar";
+import VoiceMessage from "./VoiceMessage";
 import { colorFor, formatTime, dayLabel } from "../lib/config";
 
 const hasOther = (list, senderId) =>
@@ -45,6 +46,7 @@ function Messages({
   onDeleteMessage,
   profiles = {},
   onOpenProfile,
+  token,
 }) {
   const boxRef = useRef(null);
 
@@ -304,8 +306,12 @@ function Messages({
                         </div>
                       ) : (
                         /* Normal message bubble */
-                        <button
-                          type="button"
+                        <div
+                          role={mine ? "button" : undefined}
+                          tabIndex={mine ? 0 : undefined}
+                          onKeyDown={(e) => {
+                            if (mine && (e.key === "Enter" || e.key === " ")) e.currentTarget.click();
+                          }}
                           onClick={(e) => {
                             if (mine) {
                               setSelected({
@@ -347,6 +353,26 @@ function Messages({
                             </span>
                           )}
 
+                          {msg.voice?.id ? (
+                            <>
+                              <VoiceMessage
+                                id={msg.voice.id}
+                                duration={msg.voice.duration}
+                                token={token}
+                                mine={mine}
+                              />
+                              <span
+                                className={`mt-0.5 inline-flex items-center gap-1 self-end whitespace-nowrap text-[11px] leading-none ${
+                                  mine
+                                    ? "text-white/85"
+                                    : "text-ink-600/75 dark:text-neutral-300/80"
+                                }`}
+                              >
+                                {formatTime(msg.timestamp)}
+                                {mine && <Ticks msg={msg} />}
+                              </span>
+                            </>
+                          ) : (
                           <span className="whitespace-pre-wrap break-words">
                             <span>{msg.text}</span>
 
@@ -362,7 +388,8 @@ function Messages({
                               {mine && <Ticks msg={msg} />}
                             </span>
                           </span>
-                        </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -408,6 +435,8 @@ function Messages({
               >
                 {!confirmDelete ? (
                   <>
+                    {!target.voice?.id && (
+                      <>
                     <button
                       type="button"
                       onClick={() => {
@@ -421,6 +450,8 @@ function Messages({
                     </button>
 
                     <span className="mx-0.5 h-4 w-px bg-fog-200 transition-colors duration-300 dark:bg-white/10" />
+                      </>
+                    )}
 
                     <button
                       type="button"

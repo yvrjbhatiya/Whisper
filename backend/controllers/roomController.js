@@ -1,5 +1,6 @@
 const Room = require("../models/Room");
 const Message = require("../models/Message");
+const Voice = require("../models/Voice");
 const User = require("../models/User");
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
@@ -63,6 +64,7 @@ exports.deleteRoom = async (req, res) => {
   if (!room) return res.status(404).json({ error: "Room not found." });
   if (!room.isPrivate || room.isDirect || String(room.owner) !== String(req.user._id)) return res.status(403).json({ error: "Only the private-room creator can delete it." });
   await Message.deleteMany({ room: room.roomName });
+  await Voice.deleteMany({ room: room.roomName });
   await room.deleteOne();
   res.json({ success: true });
 };

@@ -987,6 +987,7 @@ function Chat({
                 isDirect={activeRoomIsDirect}
                 profiles={allProfiles}
                 onOpenProfile={setViewProfileId}
+                token={token}
               />
 
               <InputBox

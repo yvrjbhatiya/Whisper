@@ -10,6 +10,7 @@ const messageRoutes = require("./routes/messageRoutes");
 const errorMiddleware = require("./middlewares/errorMiddleware");
 const Message = require("./models/Message");
 const Room = require("./models/Room");
+const Voice = require("./models/Voice");
 const { getSessionUser } = require("./controllers/userController");
 const db = require("./config/db");
 
@@ -19,6 +20,7 @@ app.use(express.json());
 
 const server = http.createServer(app);
 const io = require("socket.io")(server, {
+  maxHttpBufferSize: 4e6, // voice messages (max ~2 min) travel over the socket
   cors: {
     origin: "*",
     methods: ["GET", "POST"],
@@ -100,6 +102,40 @@ io.on("connection", (socket) => {
     });
   });
 
+  handle("sendVoice", async (data) => {
+    const MAX_SECONDS = 125;
+    const MAX_BYTES = 3 * 1024 * 1024;
+    const audio = data?.audio;
+    const mimeType = String(data?.mimeType || "audio/webm").split(";")[0].slice(0, 50);
+    const duration = Math.round(Number(data?.duration) || 0);
+    if (!Buffer.isBuffer(audio) || !audio.length) return fail("That voice message was empty.");
+    if (audio.length > MAX_BYTES || duration > MAX_SECONDS) return fail("Voice messages can be at most 2 minutes long.");
+    if (!mimeType.startsWith("audio/") && !mimeType.startsWith("video/")) return fail("That voice message isn't valid.");
+    const room = await Room.findOne({ roomName: data.room });
+    if (!room || (room.isPrivate && !room.members.some((id) => String(id) === userId))) return fail("You don't have access to that room.");
+    const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
+    const voice = await Voice.create({ room: data.room, userId: socket.data.user._id, data: audio, mimeType, size: audio.length });
+    const newMessage = new Message({
+      user: socket.data.user.username,
+      userId: socket.data.user._id,
+      text: "",
+      voice: { id: voice._id, duration: Math.max(1, duration), mimeType },
+      timestamp: new Date(),
+      room: data.room,
+      deliveredTo: [],
+      readBy: [socket.data.user._id],
+    });
+    await newMessage.save();
+    io.to(data.room).emit("message", newMessage);
+    recipients.forEach((id) => {
+      io.to(userRoom(id)).emit("message", newMessage);
+      io.to(userRoom(id)).emit("directNotification", {
+        id: String(newMessage._id), room: newMessage.room, title: newMessage.user,
+        text: "🎤 Voice message", timestamp: newMessage.timestamp,
+      });
+    });
+  });
+
   handle("messageReceived", async ({ messageId }) => {
     const message = await Message.findById(messageId);
     if (!message || String(message.userId) === userId) return;
@@ -130,6 +166,7 @@ io.on("connection", (socket) => {
   handle("editMessage", async ({ messageId, text }) => {
     const message = await Message.findById(messageId);
     if (!message || message.deleted || (message.userId && String(message.userId) !== String(socket.data.user._id)) || (!message.userId && message.user !== socket.data.user.username)) return;
+    if (message.voice?.id) return fail("Voice messages can't be edited.");
     const nextText = text?.trim();
     if (!nextText || nextText.length > 2000) return fail("Messages must be between 1 and 2000 characters.");
     message.text = nextText;
@@ -141,6 +178,10 @@ io.on("connection", (socket) => {
   handle("deleteMessage", async ({ messageId }) => {
     const message = await Message.findById(messageId);
     if (!message || message.deleted || (message.userId && String(message.userId) !== String(socket.data.user._id)) || (!message.userId && message.user !== socket.data.user.username)) return;
+    if (message.voice?.id) {
+      await Voice.deleteOne({ _id: message.voice.id });
+      message.voice = undefined;
+    }
     message.text = "Message deleted";
     message.deleted = true;
     await message.save();

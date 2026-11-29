@@ -4,6 +4,12 @@ const messageSchema = new mongoose.Schema({
     user: String,
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     text: { type: String, default: "" },
+    // Set for voice messages; the audio itself lives in the Voice collection.
+    voice: {
+      id: { type: mongoose.Schema.Types.ObjectId, ref: "Voice" },
+      duration: Number,
+      mimeType: String,
+    },
     timestamp: { type: Date, default: Date.now }, // Add default value for timestamp
     room: String,
     edited: { type: Boolean, default: false },
