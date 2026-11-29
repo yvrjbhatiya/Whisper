@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useRef, useCallback } from "react";
 import PropTypes from "prop-types";
 import logo from "../images/logo.png";
@@ -31,10 +30,10 @@ import DirectMessageModal from "../utility/DirectMessageModal";
 const isDirectRoom = (room) =>
   Boolean(
     room?.isDirect ||
-      room?.isDM ||
-      room?.type === "direct" ||
-      room?.type === "dm" ||
-      room?.roomType === "direct",
+    room?.isDM ||
+    room?.type === "direct" ||
+    room?.type === "dm" ||
+    room?.roomType === "direct",
   );
 
 const readCache = (key, fallback) => {
@@ -223,9 +222,7 @@ function Chat({
     };
 
     const onPresenceSnapshot = (ids) =>
-      setPresence(
-        Object.fromEntries((ids || []).map((id) => [id, true])),
-      );
+      setPresence(Object.fromEntries((ids || []).map((id) => [id, true])));
 
     socket.on("message", onMessage);
     socket.on("messageUpdated", onMessageUpdated);
@@ -269,7 +266,10 @@ function Chat({
       if (!wasDown) return;
       wasDown = false;
       notify.dismiss("socket-down");
-      notify.success("Messages will send again.", { title: "Back online", toastId: "socket-up" });
+      notify.success("Messages will send again.", {
+        title: "Back online",
+        toastId: "socket-up",
+      });
       loadRooms();
     };
 
@@ -288,7 +288,9 @@ function Chat({
     };
 
     const onAppError = ({ message } = {}) =>
-      notify.error(message || "Something went wrong. Please try again.", { title: "Action failed" });
+      notify.error(message || "Something went wrong. Please try again.", {
+        title: "Action failed",
+      });
 
     const onOffline = () =>
       notify.warning("Messages can't be sent until you're back online.", {
@@ -331,16 +333,21 @@ function Chat({
     return () => socket.disconnect();
   }, [token]);
 
-  const loadRooms = useCallback(function load() {
-    apiFetch("/api/rooms", { token })
-      .then(setRooms)
-      .catch((error) =>
-        notify.fail(error, "Couldn't load your rooms.", {
-          toastId: "rooms-load",
-          action: isRetryable(error) ? { label: "Try again", onClick: load } : undefined,
-        }),
-      );
-  }, [token]);
+  const loadRooms = useCallback(
+    function load() {
+      apiFetch("/api/rooms", { token })
+        .then(setRooms)
+        .catch((error) =>
+          notify.fail(error, "Couldn't load your rooms.", {
+            toastId: "rooms-load",
+            action: isRetryable(error)
+              ? { label: "Try again", onClick: load }
+              : undefined,
+          }),
+        );
+    },
+    [token],
+  );
 
   useEffect(() => {
     loadRooms();
@@ -376,15 +383,11 @@ function Chat({
         .then(({ profiles: list }) =>
           setProfiles((previous) => ({
             ...previous,
-            ...Object.fromEntries(
-              list.map((item) => [String(item.id), item]),
-            ),
+            ...Object.fromEntries(list.map((item) => [String(item.id), item])),
           })),
         )
         .catch(() =>
-          missing.forEach((id) =>
-            requestedProfiles.current.delete(id),
-          ),
+          missing.forEach((id) => requestedProfiles.current.delete(id)),
         );
     },
     [token],
@@ -406,18 +409,15 @@ function Chat({
     setLoadingMessages(true);
     setMessages([]);
 
-    apiFetch(
-      `/api/messages/getMessages/${encodeURIComponent(currentRoom)}`,
-      { token },
-    )
+    apiFetch(`/api/messages/getMessages/${encodeURIComponent(currentRoom)}`, {
+      token,
+    })
       .then((data) => {
         if (!cancelled) {
           setMessages(data);
 
           data
-            .filter(
-              (message) => String(message.userId) !== String(user?.id),
-            )
+            .filter((message) => String(message.userId) !== String(user?.id))
             .forEach((message) =>
               socket.emit("messageReceived", {
                 messageId: message._id,
@@ -503,7 +503,9 @@ function Chat({
           );
         }
 
-        notify.success(`“${roomName}” is ready to use.`, { title: "Room created" });
+        notify.success(`“${roomName}” is ready to use.`, {
+          title: "Room created",
+        });
         setShowCreate(false);
         loadRooms();
       })
@@ -528,7 +530,10 @@ function Chat({
       })
       .catch((error) =>
         notify.fail(error, "Couldn't join that room.", {
-          title: error.status === 401 || error.status === 403 ? "Can't join room" : undefined,
+          title:
+            error.status === 401 || error.status === 403
+              ? "Can't join room"
+              : undefined,
         }),
       );
   };
@@ -604,9 +609,7 @@ function Chat({
   const peerLastSeen = activeRoom?.peerId
     ? lastSeen[String(activeRoom.peerId)] || activeRoom.peerLastSeen
     : null;
-  const peerStatus = activePeerOnline
-    ? "online"
-    : formatLastSeen(peerLastSeen);
+  const peerStatus = activePeerOnline ? "online" : formatLastSeen(peerLastSeen);
 
   const unreadNotifications = notifications.length;
 
@@ -648,7 +651,6 @@ function Chat({
 
   return (
     <div className="h-app flex min-h-0 overflow-hidden bg-fog-50 text-ink-900 dark:bg-coal dark:text-neutral-100">
-
       {/* Desktop sidebar */}
       <div className="hidden min-h-0 w-72 shrink-0 border-r border-fog-200 dark:border-white/10 md:block lg:w-80">
         <Sidebar {...sidebarProps} />
@@ -688,10 +690,8 @@ function Chat({
       </div>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-
         {/* STICKY NAVIGATION HEADER */}
         <header className="sticky top-0 z-30 flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 px-4 backdrop-blur-xl dark:border-white/10 dark:bg-black sm:gap-3 sm:px-4 sm:py-2">
-
           {!currentRoom && (
             <button
               type="button"
@@ -704,7 +704,7 @@ function Chat({
           )}
 
           {/* Room information */}
-          <div className="flex  min-w-0  flex-1 items-center gap-2 sm:gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
             {currentRoom ? (
               activeRoomIsDirect && activeRoom?.peerId ? (
                 <button
@@ -713,22 +713,20 @@ function Chat({
                   title="View profile"
                   className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
                 >
-                  <span className="relative shrink-0">
+                  {/* Avatar */}
+                  <span className="relative flex shrink-0 items-center justify-center">
                     <Avatar
-                      name={
-                        activeRoom.peerUsername ||
-                        activeRoom.displayName
-                      }
+                      name={activeRoom.peerUsername || activeRoom.displayName}
                       avatar={
                         allProfiles[String(activeRoom.peerId)]?.avatar ??
                         activeRoom.peerAvatar
                       }
                       size={36}
                     />
-
                   </span>
 
-                  <span className="flex min-w-0 flex-col text-left">
+                  {/* Name + Status */}
+                  <span className="flex min-w-0 flex-col justify-center gap-0.4">
                     <span className="block truncate text-base font-bold capitalize leading-tight tracking-tight text-ink-900 dark:text-white">
                       {allProfiles[String(activeRoom.peerId)]?.displayName ||
                         activeRoom.displayName}
@@ -736,10 +734,10 @@ function Chat({
 
                     {peerStatus && (
                       <span
-                        className={`block truncate text-xs leading-tight ${
+                        className={`block truncate text-xs leading-none ${
                           activePeerOnline
-                            ? "text-ink-800 dark:text-neutral-400 ml-1 "
-                            : "text-ink-800 dark:text-neutral-400 ml-1"
+                            ? "text-ink-800 dark:text-neutral-400 ml-0.5"
+                            : "text-ink-800 dark:text-neutral-400 ml-0.5"
                         }`}
                       >
                         {peerStatus}
@@ -813,9 +811,7 @@ function Chat({
                   className="absolute inset-x-3 top-full z-50 mt-2 max-h-[min(70vh,420px)] overflow-y-auto rounded-2xl border border-fog-200 bg-white p-2 shadow-xl animate-pop dark:border-white/10 dark:bg-coal-raised sm:inset-x-auto sm:right-0 sm:top-12 sm:mt-0 sm:w-80"
                 >
                   <div className="flex items-center justify-between px-2 py-1.5">
-                    <span className="text-sm font-bold">
-                      Notifications
-                    </span>
+                    <span className="text-sm font-bold">Notifications</span>
 
                     {notifications.length > 0 ? (
                       <button
@@ -846,9 +842,7 @@ function Chat({
                         onClick={() => {
                           enterRoom(item.room);
                           setNotifications((items) =>
-                            items.filter(
-                              (notice) => notice.id !== item.id,
-                            ),
+                            items.filter((notice) => notice.id !== item.id),
                           );
                           setNotificationsOpen(false);
                         }}
@@ -877,9 +871,7 @@ function Chat({
               type="button"
               onClick={toggleTheme}
               aria-label={
-                isDarkTheme
-                  ? "Switch to light theme"
-                  : "Switch to dark theme"
+                isDarkTheme ? "Switch to light theme" : "Switch to dark theme"
               }
               title={isDarkTheme ? "Light theme" : "Dark theme"}
               className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-ink-700 transition hover:bg-fog-200 dark:bg-white/10 dark:text-neutral-200 dark:hover:bg-white/15 sm:grid"
@@ -896,11 +888,7 @@ function Chat({
                 aria-label="Account menu"
                 className="flex h-10 items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-white/10 sm:px-2"
               >
-                <Avatar
-                  name={username}
-                  avatar={user?.avatar}
-                  size={32}
-                />
+                <Avatar name={username} avatar={user?.avatar} size={32} />
 
                 <span className="hidden max-w-28 truncate text-sm font-semibold sm:block">
                   {displayName}
@@ -917,11 +905,7 @@ function Chat({
               {accountOpen && (
                 <div className="absolute right-0 top-12 z-50 w-56 overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 shadow-xl animate-pop dark:border-white/10 dark:bg-coal-raised">
                   <div className="flex items-center gap-3 border-b border-fog-200 px-3 py-3 dark:border-white/15">
-                    <Avatar
-                      name={username}
-                      avatar={user?.avatar}
-                      size={40}
-                    />
+                    <Avatar name={username} avatar={user?.avatar} size={40} />
 
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold">
@@ -958,11 +942,7 @@ function Chat({
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition hover:bg-fog-100 dark:hover:bg-white/10 sm:hidden"
                   >
-                    {isDarkTheme ? (
-                      <FiSun size={16} />
-                    ) : (
-                      <FiMoon size={16} />
-                    )}
+                    {isDarkTheme ? <FiSun size={16} /> : <FiMoon size={16} />}
                     {isDarkTheme ? "Light theme" : "Dark theme"}
                   </button>
 

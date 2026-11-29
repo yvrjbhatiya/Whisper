@@ -9,10 +9,10 @@ const BIO_MAX = 180;
 const NAME_MAX = 40;
 
 const fieldClass =
-  "w-full rounded-xl border border-fog-300 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-iris-500 focus:ring-4 focus:ring-iris-500/20 dark:border-white/15 dark:bg-black/30 dark:text-white dark:placeholder:text-neutral-300/50";
+  "w-full rounded-xl border border-fog-300 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-iris-500 focus:ring-4 focus:ring-iris-500/20 dark:border-white/15 dark:bg-coal/30 dark:text-white dark:placeholder:text-neutral-300/50";
 
 const fieldErrorClass =
-  "w-full rounded-xl border border-red-500 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-red-500 focus:ring-4 focus:ring-red-500/20 dark:bg-black/30 dark:text-white dark:placeholder:text-neutral-300/50";
+  "w-full rounded-xl border border-red-500 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-red-500 focus:ring-4 focus:ring-red-500/20 dark:bg-coal/30 dark:text-white dark:placeholder:text-neutral-300/50";
 
 function Field({ label, hint, error, children, right }) {
   return (
@@ -124,7 +124,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
         </div>
 
         {/* Header card: big avatar + current identity */}
-        <section className="overflow-hidden rounded-2xl border border-fog-300 bg-white shadow-sm dark:border-white/15 dark:bg-black/35">
+        <section className="overflow-hidden rounded-2xl border border-fog-300 bg-white shadow-sm dark:border-white/15 dark:bg-coal">
           <div
             className="h-24 transition-colors duration-300"
             style={{ background: picked ? `linear-gradient(135deg, ${picked.bg}, #3e49a6)` : "linear-gradient(135deg,#7487ff,#3e49a6)" }}
@@ -146,7 +146,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
         </section>
 
         {/* Avatar picker */}
-        <section className="rounded-2xl border border-fog-300 bg-white p-5 dark:border-white/15 dark:bg-black/35">
+        <section className="rounded-2xl border border-fog-300 bg-white p-5 dark:border-white/15 dark:bg-coal">
           <h2 className="text-sm font-semibold text-ink-900 dark:text-white">Choose your avatar</h2>
           <p className="mt-1 text-xs text-ink-600/75 dark:text-neutral-300/75">Pick one of 12 characters.</p>
           <div className="mt-4 grid grid-cols-4 gap-3 sm:grid-cols-6" role="radiogroup" aria-label="Avatar">
@@ -180,7 +180,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
         </section>
 
         {/* Details */}
-        <section className="space-y-5 rounded-2xl border border-fog-300 bg-white p-5 dark:border-white/15 dark:bg-black/35">
+        <section className="space-y-5 rounded-2xl border border-fog-300 bg-white p-5 dark:border-white/15 dark:bg-coal">
           <Field label="Name" hint="Shown next to your messages." error={nameError}>
             <input
               maxLength={NAME_MAX}

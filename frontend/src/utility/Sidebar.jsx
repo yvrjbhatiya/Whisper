@@ -89,7 +89,7 @@ function Sidebar({
     className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
       active
         ? "bg-iris-600 text-white"
-        : "bg-fog-100 text-ink-700 hover:bg-fog-200 dark:bg-black/30 dark:text-neutral-200 dark:hover:bg-white/10"
+        : "bg-fog-100 text-ink-700 hover:bg-fog-200 dark:bg-coal/30 dark:text-neutral-200 dark:hover:bg-white/10"
     }`}
   >
     {room.isDirect ? (
@@ -175,7 +175,7 @@ function Sidebar({
         : [{ label: "Start a message", onClick: run(startDirectMessage), primary: true }];
 
   return (
-    <aside className="flex h-full w-full flex-col overflow-hidden bg-white safe-t dark:bg-black">
+    <aside className="flex h-full w-full flex-col overflow-hidden bg-white safe-t dark:bg-coal">
       <header className="flex min-h-[60px] items-center justify-between border-b border-transparent pl-[18px] pr-3 sm:pl-6">
         <h1 className="font-display text-2xl font-extrabold tracking-tight dark:text-white">Whisper</h1>
 
@@ -202,7 +202,7 @@ function Sidebar({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search conversations..."
             aria-label="Search conversations"
-            className="w-full rounded-xl border border-fog-200 bg-fog-100 py-2.5 pl-10 pr-9 text-sm outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/20 dark:border-white/10 dark:bg-black/30 dark:text-white"
+            className="w-full rounded-xl border border-fog-200 bg-fog-100 py-2.5 pl-10 pr-9 text-sm outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/20 dark:border-white/10 dark:bg-coal/30 dark:text-white"
           />
 
           {query && (
@@ -226,7 +226,7 @@ function Sidebar({
               key={label}
               type="button"
               onClick={onClick}
-              className="group flex items-center gap-2.5 rounded-xl border border-fog-200 bg-white px-2.5 py-2.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-iris-500/40 hover:shadow-md active:scale-95 dark:border-white/10 dark:bg-black/30 dark:hover:border-iris-400/40"
+              className="group flex items-center gap-2.5 rounded-xl border border-fog-200 bg-white px-2.5 py-2.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-iris-500/40 hover:shadow-md active:scale-95 dark:border-white/10 dark:bg-coal/30 dark:hover:border-iris-400/40"
             >
               <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-transform group-hover:scale-110 ${tint}`}>
                 <Icon size={16} />
@@ -239,7 +239,7 @@ function Sidebar({
 
       {/* Category tabs, with unread badges */}
       <div className="px-4 pt-3">
-        <div className="flex gap-1 rounded-xl bg-fog-100 p-1 dark:bg-black/30" role="tablist">
+        <div className="flex gap-1 rounded-xl bg-fog-100 p-1 dark:bg-coal/30" role="tablist">
           {FILTERS.map(({ id, label, icon: Icon }) => {
             const active = activeFilter === id;
             const { total, unread } = counts[id];
@@ -274,7 +274,7 @@ function Sidebar({
           <ul className="space-y-2">{filteredRooms.map(renderRow)}</ul>
         ) : (
           <div className="flex flex-col items-center justify-center px-1 py-3 text-center">
-            <div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-fog-100 dark:bg-black/30">
+            <div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-fog-100 dark:bg-coal/30">
               {activeFilter === "public" ? (
                 <FiHash size={23} className="text-iris-500" />
               ) : activeFilter === "private" ? (
