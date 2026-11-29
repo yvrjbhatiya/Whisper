@@ -17,6 +17,15 @@ body,
   height: 100%;
 }
 
+/* The app itself scrolls inside; the page must never move behind the keyboard. */
+html,
+body {
+  overflow: hidden;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+}
+
 body {
   font-family: "DM Sans", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -27,6 +36,9 @@ body {
 .h-app {
   height: 100vh;
   height: 100dvh;
+  /* Set by useViewportHeight: the visible area above the on-screen keyboard */
+  height: var(--app-h, 100dvh);
+  transform: translateY(var(--app-top, 0px));
 }
 
 /* Scrollbar */

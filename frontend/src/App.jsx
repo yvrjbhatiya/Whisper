@@ -3,6 +3,7 @@ import Chat from "./components/Chat";
 import LoginForm from "./components/LoginForm";
 import LoadingScreen from "./components/LoadingScreen";
 import { notify, Toaster } from "./lib/notify";
+import useViewportHeight from "./lib/useViewportHeight";
 
 const IDLE_LOGOUT_MS = 15 * 60 * 1000;
 
@@ -11,6 +12,7 @@ function initialTheme() {
 }
 
 function App() {
+  useViewportHeight();
   const [isDarkTheme, setIsDarkTheme] = useState(initialTheme);
   const [session, setSession] = useState(() => {
     try {

@@ -995,7 +995,6 @@ function Chat({
                 editing={editingMessage}
                 onCancelEdit={() => setEditingMessage(null)}
                 onSubmitEdit={editMessage}
-                token={token}
               />
             </>
           ) : (

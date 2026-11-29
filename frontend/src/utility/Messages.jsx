@@ -80,6 +80,22 @@ function Messages({
     scrollToEnd(false);
   }, [currentRoom, loading]);
 
+  // When the keyboard opens/closes the list gets shorter/taller; keep the latest message in view.
+  const atBottomRef = useRef(true);
+  atBottomRef.current = atBottom;
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(() => {
+      if (atBottomRef.current) scrollToEnd(false);
+    });
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     const last = messages[messages.length - 1];
 

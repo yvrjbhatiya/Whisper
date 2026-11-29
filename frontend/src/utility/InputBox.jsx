@@ -1,333 +1,260 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import {
-  FiSend,
-  FiCheck,
-  FiEdit2,
-  FiX,
-  FiSmile,
-  FiPaperclip,
-  FiImage,
-  FiMic,
-  FiSquare,
-  FiLoader,
-} from "react-icons/fi";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiSquare } from "react-icons/fi";
 import socket from "../socket";
 import { notify } from "../lib/notify";
-import { API_URL } from "../lib/config";
-import { ApiError } from "../lib/api";
-const EmojiPicker = lazy(() => import("emoji-picker-react"));
-const MAX_FILES = 10,
-  MAX_FILE_SIZE = 25 * 1024 * 1024;
 
-function InputBox({
-  currentRoom,
-  token,
-  onLeave,
-  editing,
-  onCancelEdit,
-  onSubmitEdit,
-}) {
-  const [message, setMessage] = useState(""),
-    [files, setFiles] = useState([]),
-    [sending, setSending] = useState(false),
-    [recording, setRecording] = useState(false),
-    [showEmoji, setShowEmoji] = useState(false),
-    [pickerTheme, setPickerTheme] = useState("light");
-  const composerRef = useRef(null),
-    ref = useRef(null),
-    fileRef = useRef(null),
-    imageRef = useRef(null),
-    recorderRef = useRef(null),
-    sendRef = useRef(null),
-    streamRef = useRef(null),
-    chunksRef = useRef([]);
-  const resize = () => {
-    if (ref.current) {
-      ref.current.style.height = "auto";
-      ref.current.style.height = `${Math.min(ref.current.scrollHeight, 140)}px`;
-    }
-  };
-  const addFiles = (list) => {
-    const picked = Array.from(list || []);
-    const large = picked.find((f) => f.size > MAX_FILE_SIZE);
-    if (large)
-      return notify.error(`“${large.name}” is larger than 25 MB.`, {
-        title: "File too large",
-        icon: "blocked",
-      });
-    setFiles((old) => {
-      const all = [...old, ...picked].slice(0, MAX_FILES);
-      if (all.length < old.length + picked.length)
-        notify.info(`You can send up to ${MAX_FILES} attachments at once.`, {
-          title: "Attachment limit reached",
-        });
-      return all;
-    });
-  };
+const EmojiPicker = lazy(() => import("emoji-picker-react"));
+
+const MAX_LENGTH = 2000;
+const MAX_HEIGHT = 140;
+const SpeechRecognition =
+  typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
+
+// Join two pieces of dictated text with a single space.
+const join = (a, b) => {
+  const left = a || "";
+  const right = (b || "").replace(/^\s+/, "");
+  if (!left) return right;
+  if (!right) return left;
+  return /\s$/.test(left) ? left + right : `${left} ${right}`;
+};
+
+function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit }) {
+  const [message, setMessage] = useState("");
+  const [listening, setListening] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [pickerTheme, setPickerTheme] = useState("light");
+  const [pickerHeight, setPickerHeight] = useState(360);
+
+  const composerRef = useRef(null);
+  const textareaRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const wantListeningRef = useRef(false);
+  const baseTextRef = useRef(""); // text that is already "final" while dictating
+
+  // Grow the textarea with its content, up to MAX_HEIGHT.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`;
+  }, [message]);
+
+  // Close the emoji picker when tapping outside the composer.
   useEffect(() => {
     if (!showEmoji) return;
     const close = (e) =>
-      composerRef.current &&
-      !composerRef.current.contains(e.target) &&
-      setShowEmoji(false);
+      composerRef.current && !composerRef.current.contains(e.target) && setShowEmoji(false);
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
   }, [showEmoji]);
+
+  // Start editing a message.
   useEffect(() => {
-    if (editing) {
-      setMessage(editing.text);
-      requestAnimationFrame(() => {
-        resize();
-        ref.current?.focus();
-      });
-    }
+    if (!editing) return;
+    setMessage(editing.text);
+    baseTextRef.current = editing.text;
+    requestAnimationFrame(() => textareaRef.current?.focus());
   }, [editing]);
-  useEffect(
-    () => () => streamRef.current?.getTracks().forEach((t) => t.stop()),
-    [],
-  );
-  const record = async () => {
-    if (recording) return recorderRef.current?.stop();
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
-      return notify.error("Try a different browser to record voice messages.", {
-        title: "Recording not supported",
-        icon: "blocked",
-      });
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      chunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
-      recorderRef.current = recorder;
-      recorder.ondataavailable = (e) =>
-        e.data.size && chunksRef.current.push(e.data);
-      recorder.onstop = () => {
-        const type = recorder.mimeType || "audio/webm";
-        addFiles([
-          new File(
-            [new Blob(chunksRef.current, { type })],
-            `voice-message-${Date.now()}.${type.includes("ogg") ? "ogg" : "webm"}`,
-            { type },
-          ),
-        ]);
-        stream.getTracks().forEach((t) => t.stop());
-        setRecording(false);
-      };
-      recorder.start();
-      setRecording(true);
-      setShowEmoji(false);
-    } catch (error) {
-      const noMic = error?.name === "NotFoundError" || error?.name === "OverconstrainedError";
-      notify.error(
-        noMic
-          ? "Connect a microphone and try again."
-          : "Allow microphone access in your browser settings to record.",
-        { title: noMic ? "No microphone found" : "Microphone blocked", icon: noMic ? "blocked" : "lock" },
-      );
-    }
-  };
-  const upload = async (file) => {
-    const form = new FormData();
-    form.append("file", file);
-    let response;
-    try {
-      response = await fetch(`${API_URL}/api/uploads/attachment`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: form,
-      });
-    } catch {
-      // fetch only throws when no response arrived at all
-      throw new ApiError(
-        navigator.onLine === false ? "You're offline." : "Can't reach the server.",
-        { code: navigator.onLine === false ? "offline" : "network" },
-      );
-    }
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      if (response.status === 401) window.dispatchEvent(new Event("whisper:unauthorized"));
-      throw new ApiError(data.error || `Could not upload ${file.name}.`, {
-        status: response.status,
-        code: "http",
-      });
-    }
-    return data.attachment;
-  };
-  const clear = () => {
-    setMessage("");
-    setFiles([]);
+
+  // Switching rooms: stop dictation and close the picker.
+  useEffect(() => {
+    stopListening();
     setShowEmoji(false);
-    if (ref.current) {
-      ref.current.style.height = "auto";
-      ref.current.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentRoom]);
+
+  useEffect(() => () => stopListening(), []);
+
+  function stopListening() {
+    wantListeningRef.current = false;
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      /* already stopped */
+    }
+    setListening(false);
+  }
+
+  const startListening = () => {
+    if (!SpeechRecognition) {
+      return notify.error("Voice typing isn't available in this browser. Try Chrome or Safari.", {
+        title: "Voice typing not supported",
+        icon: "blocked",
+        toastId: "voice-unsupported",
+      });
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = navigator.language || "en-US";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+
+    recognition.onresult = (event) => {
+      let finalText = "";
+      let interimText = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const piece = event.results[i][0].transcript;
+        if (event.results[i].isFinal) finalText += piece;
+        else interimText += piece;
+      }
+      if (finalText) baseTextRef.current = join(baseTextRef.current, finalText);
+      setMessage(join(baseTextRef.current, interimText).slice(0, MAX_LENGTH));
+    };
+
+    recognition.onerror = (event) => {
+      if (event.error === "no-speech" || event.error === "aborted") return;
+      wantListeningRef.current = false;
+      const blocked = event.error === "not-allowed" || event.error === "service-not-allowed";
+      notify.error(
+        blocked
+          ? "Allow microphone access in your browser settings to use voice typing."
+          : "Voice typing stopped unexpectedly. Please try again.",
+        {
+          title: blocked ? "Microphone blocked" : "Voice typing failed",
+          icon: blocked ? "lock" : "blocked",
+          toastId: "voice-error",
+        },
+      );
+    };
+
+    recognition.onend = () => {
+      // Browsers end a session after a pause; keep going until the user taps stop.
+      if (wantListeningRef.current) {
+        try {
+          recognition.start();
+          return;
+        } catch {
+          /* fall through and stop */
+        }
+      }
+      wantListeningRef.current = false;
+      setListening(false);
+    };
+
+    baseTextRef.current = message;
+    recognitionRef.current = recognition;
+    wantListeningRef.current = true;
+    try {
+      recognition.start();
+      setListening(true);
+      setShowEmoji(false);
+    } catch {
+      wantListeningRef.current = false;
     }
   };
-  const send = async () => {
+
+  const toggleVoice = () => (listening ? stopListening() : startListening());
+
+  const toggleEmoji = () => {
+    setPickerTheme(document.documentElement.classList.contains("dark") ? "dark" : "light");
+    const viewport = window.visualViewport?.height || window.innerHeight;
+    // Keep the picker fully visible even on short screens / with the keyboard open.
+    setPickerHeight(Math.max(240, Math.min(380, Math.round(viewport * 0.5))));
+    setShowEmoji((open) => !open);
+  };
+
+  const insertEmoji = (emoji) => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? message.length;
+    const end = el?.selectionEnd ?? start;
+    const next = message.slice(0, start) + emoji + message.slice(end);
+    if (next.length > MAX_LENGTH) return;
+    setMessage(next);
+    baseTextRef.current = next;
+    requestAnimationFrame(() => el?.setSelectionRange(start + emoji.length, start + emoji.length));
+  };
+
+  const resetEditing = () => {
+    setMessage("");
+    baseTextRef.current = "";
+    onCancelEdit?.();
+  };
+
+  const send = () => {
     const text = message.trim();
-    if (sending || (!text && !files.length)) return;
+    if (!text) return;
+    if (listening) stopListening();
+
     if (editing) {
-      if (text && text !== editing.text) onSubmitEdit?.(editing._id, text);
-      setMessage("");
-      return onCancelEdit?.();
+      if (text !== editing.text) onSubmitEdit?.(editing._id, text);
+      return resetEditing();
     }
-    if (text === "/leave" && !files.length) {
-      clear();
+
+    if (text === "/leave") {
+      setMessage("");
+      baseTextRef.current = "";
       return onLeave?.();
     }
-    if (!socket.connected)
+
+    if (!socket.connected) {
       return notify.error("Wait for the connection to come back, then try again.", {
         title: "Can't send right now",
         icon: "offline",
         toastId: "not-connected",
       });
-    setSending(true);
-    // Uploads can take a while – show progress instead of leaving the user guessing.
-    const uploadToast = files.length
-      ? notify.loading(files.length > 1 ? `Uploading ${files.length} files…` : `Uploading ${files[0].name}…`, {
-          toastId: "uploading",
-        })
-      : null;
-    try {
-      socket.emit("sendMessage", {
-        message: {
-          text,
-          room: currentRoom,
-          attachments: await Promise.all(files.map(upload)),
-        },
-      });
-      clear();
-    } catch (e) {
-      // A 401 already triggers the global "session expired" toast.
-      if (e.status !== 401)
-        notify.fail(e, "Your attachments could not be uploaded.", {
-          title: e.code ? undefined : "Upload failed",
-          action: { label: "Try again", onClick: () => sendRef.current?.() },
-        });
-    } finally {
-      if (uploadToast) notify.dismiss(uploadToast);
-      setSending(false);
     }
+
+    socket.emit("sendMessage", { message: { text, room: currentRoom } });
+    setMessage("");
+    baseTextRef.current = "";
+    setShowEmoji(false);
+    textareaRef.current?.focus(); // keep the keyboard open for the next message
   };
-  sendRef.current = send; // "Try again" on a failed upload always uses the latest draft
-  const enabled = Boolean(message.trim() || files.length) && !sending;
+
+  const enabled = Boolean(message.trim());
+  // Tapping these buttons must not steal focus from the textarea, or the keyboard flickers/closes.
+  const keepFocus = (e) => e.preventDefault();
+
+  const iconButton =
+    "grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10";
+
   return (
-    <div className="safe-b px-3  pt-2 sm:px-5 ">
-      <div className="mx-auto max-w-3xl ">
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            addFiles(e.target.files);
-            e.target.value = "";
-          }}
-        />
-        <input
-          ref={imageRef}
-          type="file"
-          multiple
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            addFiles(e.target.files);
-            e.target.value = "";
-          }}
-        />
+    <div className="shrink-0 bg-[#f2f2f2] px-2.5 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))] dark:bg-coal sm:px-5 sm:pb-4">
+      <div className="mx-auto max-w-3xl">
         {editing && (
-          <div className="mx-3 flex items-center gap-3 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 pb-4 pt-2.5 text-ink-800 dark:text-neutral-100">
-            <FiEdit2 />
-            <span className="flex-1 text-sm">Editing message</span>
+          <div className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
+            <FiEdit2 size={14} className="shrink-0" />
+            <span className="flex-1 truncate text-sm font-medium">Editing message</span>
             <button
-              onClick={() => {
-                setMessage("");
-                onCancelEdit?.();
-              }}
+              type="button"
+              onMouseDown={keepFocus}
+              onClick={resetEditing}
+              aria-label="Cancel editing"
+              className="grid h-7 w-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10"
             >
-              <FiX />
+              <FiX size={16} />
             </button>
           </div>
         )}
-        {files.length > 0 && (
-          <div className="flex flex-wrap gap-2 rounded-t-2xl border border-b-0 border-fog-200 bg-fog-100 px-3 py-2 dark:border-white/10 dark:bg-black/35">
-            {files.map((f, i) => (
-              <div
-                key={`${f.name}-${i}`}
-                className="flex max-w-full items-center gap-2 rounded-lg bg-fog-200 py-1 pl-2 pr-1 text-xs text-ink-800 dark:bg-white/10 dark:text-neutral-100"
-              >
-                <span className="truncate">
-                  {f.name} · {Math.max(1, Math.ceil(f.size / 1024))} KB
-                </span>
-                <button
-                  onClick={() =>
-                    setFiles((all) => all.filter((_, n) => n !== i))
-                  }
-                >
-                  <FiX />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+
         <div
           ref={composerRef}
-          className={`relative z-10 flex items-end gap-1.5 rounded-[26px] border bg-fog-100 p-1.5 dark:bg-black/35 ${editing ? "border-iris-500" : "border-fog-200 dark:border-white/10"}`}
+          className={`relative flex items-end gap-0.5 rounded-[28px] border bg-white p-1 shadow-sm transition-colors dark:bg-white/[0.07] ${
+            editing
+              ? "border-iris-500"
+              : listening
+                ? "border-red-400/70"
+                : "border-fog-200 focus-within:border-iris-400 dark:border-white/10 dark:focus-within:border-white/25"
+          }`}
         >
-          <div className="flex shrink-0 items-center">
-            <button
-              disabled={!!editing}
-              onClick={() => fileRef.current?.click()}
-              title="Attach files"
-              className="grid h-9 w-8 place-items-center rounded-full text-ink-600 transition hover:bg-fog-200 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"
-            >
-              <FiPaperclip size={17} />
-            </button>
-            <button
-              disabled={!!editing}
-              onClick={() => imageRef.current?.click()}
-              title="Attach images"
-              className="grid h-9 w-8 place-items-center rounded-full text-ink-600 transition hover:bg-fog-200 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"
-            >
-              <FiImage size={17} />
-            </button>
-            <button
-              disabled={!!editing || sending}
-              onClick={record}
-              title={recording ? "Stop recording" : "Record voice message"}
-              className={`grid h-9 w-8 place-items-center rounded-full transition ${recording ? "animate-pulse text-red-500 hover:bg-red-500/10" : "text-ink-600 hover:bg-fog-200 dark:text-neutral-300 dark:hover:bg-white/10"}`}
-            >
-              {recording ? <FiSquare size={16} /> : <FiMic size={17} />}
-            </button>
-            <button
-              onClick={() => {
-                setPickerTheme(
-                  document.documentElement.classList.contains("dark")
-                    ? "dark"
-                    : "light",
-                );
-                setShowEmoji((x) => !x);
-              }}
-              title="Insert emoji"
-              className="grid h-9 w-8 place-items-center rounded-full text-ink-600 transition hover:bg-fog-200 dark:text-neutral-300 dark:hover:bg-white/10"
-            >
-              <FiSmile size={18} />
-            </button>
-          </div>
           {showEmoji && (
-            <div className="absolute bottom-full left-0 z-20 mb-3 w-[min(350px,calc(100vw-1.5rem))] overflow-hidden rounded-2xl shadow-2xl">
+            <div className="absolute bottom-full left-0 z-20 mb-2 w-[min(350px,calc(100vw-1.25rem))] overflow-hidden rounded-2xl shadow-2xl ring-1 ring-black/5 dark:ring-white/10">
               <Suspense
-                fallback={<div className="h-80 bg-fog-100 dark:bg-black/35" />}
+                fallback={
+                  <div
+                    style={{ height: pickerHeight }}
+                    className="bg-white dark:bg-coal-raised"
+                  />
+                }
               >
                 <EmojiPicker
-                  onEmojiClick={({ emoji }) =>
-                    setMessage((x) =>
-                      x.length + emoji.length <= 2000 ? x + emoji : x,
-                    )
-                  }
+                  onEmojiClick={({ emoji }) => insertEmoji(emoji)}
                   theme={pickerTheme}
                   emojiStyle="native"
                   width="100%"
-                  height={380}
+                  height={pickerHeight}
                   lazyLoadEmojis
                   skinTonesDisabled
                   previewConfig={{ showPreview: false }}
@@ -335,50 +262,78 @@ function InputBox({
               </Suspense>
             </div>
           )}
-          <div className="min-w-0 flex-1">
-            <textarea
-              ref={ref}
-              rows={1}
-              maxLength={2000}
-              value={message}
-              onChange={(e) => {
-                setMessage(e.target.value);
-                resize();
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && editing) {
-                  setMessage("");
-                  onCancelEdit?.();
-                }
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
-                  e.preventDefault();
-                  send();
-                }
-              }}
-              placeholder={editing ? "Edit your message…" : "Write something…"}
-              className="block max-h-[140px] min-h-[38px] w-full resize-none rounded-2xl bg-fog-200/80 px-3 py-2 text-[15px] text-ink-800 placeholder:text-ink-500 outline-none dark:bg-black/30 dark:text-neutral-100 dark:placeholder:text-neutral-400"
-            />
-          </div>
+
           <button
+            type="button"
+            onMouseDown={keepFocus}
+            onClick={toggleEmoji}
+            aria-label="Insert emoji"
+            aria-expanded={showEmoji}
+            title="Insert emoji"
+            className={`${iconButton} ${showEmoji ? "bg-fog-100 dark:bg-white/10" : ""}`}
+          >
+            <FiSmile size={20} />
+          </button>
+
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            maxLength={MAX_LENGTH}
+            value={message}
+            enterKeyHint="send"
+            autoComplete="off"
+            autoCorrect="on"
+            onChange={(e) => {
+              setMessage(e.target.value);
+              baseTextRef.current = e.target.value; // typing while dictating keeps both
+            }}
+            onFocus={() => setShowEmoji(false)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && editing) resetEditing();
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder={listening ? "Listening…" : editing ? "Edit your message…" : "Write something…"}
+            aria-label="Message"
+            // 16px stops iOS Safari from zooming the page when the field is focused
+            className="scroll-thin block max-h-[140px] min-h-[40px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-1.5 py-2.5 text-[16px] leading-5 text-ink-900 outline-none placeholder:text-ink-500 dark:text-neutral-100 dark:placeholder:text-neutral-400"
+          />
+
+          <button
+            type="button"
+            onMouseDown={keepFocus}
+            onClick={toggleVoice}
+            aria-label={listening ? "Stop voice typing" : "Start voice typing"}
+            aria-pressed={listening}
+            title={listening ? "Stop voice typing" : "Voice typing"}
+            className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-full transition active:scale-90 ${
+              listening
+                ? "bg-red-500/10 text-red-500"
+                : "text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"
+            }`}
+          >
+            {listening && (
+              <span className="absolute inset-1 animate-ping rounded-full bg-red-500/25" aria-hidden="true" />
+            )}
+            {listening ? <FiSquare size={15} fill="currentColor" className="relative" /> : <FiMic size={20} />}
+          </button>
+
+          <button
+            type="button"
+            onMouseDown={keepFocus}
             onClick={send}
             disabled={!enabled}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-iris-500 to-iris-700 text-white disabled:bg-fog-200 disabled:from-fog-200 disabled:to-fog-200 disabled:text-ink-400 dark:disabled:bg-neutral-700 dark:disabled:from-neutral-700 dark:disabled:to-neutral-700 dark:disabled:text-neutral-500"
+            aria-label={editing ? "Save edit" : "Send message"}
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-iris-500 to-iris-700 text-white shadow-sm transition active:scale-90 disabled:bg-fog-200 disabled:from-fog-200 disabled:to-fog-200 disabled:text-ink-400 disabled:shadow-none dark:disabled:bg-neutral-700 dark:disabled:from-neutral-700 dark:disabled:to-neutral-700 dark:disabled:text-neutral-500"
           >
-            {sending ? (
-              <FiLoader className="animate-spin" />
-            ) : editing ? (
-              <FiCheck />
-            ) : (
-              <FiSend />
-            )}
+            {editing ? <FiCheck size={19} /> : <FiSend size={18} className="-ml-px mt-px" />}
           </button>
         </div>
       </div>
     </div>
   );
 }
+
 export default InputBox;
