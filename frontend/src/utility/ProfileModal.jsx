@@ -85,34 +85,34 @@ function ProfileModal({ userId, token, cached, onClose }) {
 
                 {/* Name + Username Right */}
                 <div className="min-w-0 flex-1">
-                  <h2 className="break-words font-display text-xl font-extrabold text-ink-900 dark:text-white capitalize">
+                  <h2 className="break-words font-display text-xl font-extrabold text-ink-900 dark:text-white capitalize leading-none tracking-tight">
                     {profile.displayName || profile.username}
                   </h2>
 
-                  <p className="truncate text-sm font-semibold leading-none text-iris-600 dark:text-iris-300">
+                  <p className="truncate text-sm font-semibold text-iris-600 dark:text-iris-300">
                     @{profile.username}
                   </p>
                 </div>
               </div>
 
               {/* Divider */}
-              <div className="my-6 border-t border-fog-200 dark:border-white/10" />
+              <div className="my-4 border-t border-fog-200 dark:border-white/10" />
 
               {/* About Section */}
               <div>
-                <div className="mb-3 flex items-center gap-2">
+                <div className="mb-3 flex items-center gap-2 align-center">
                   <FiUser
                     size={16}
                     className="text-iris-600 dark:text-iris-300"
                   />
 
                   <h3 className="text-xs font-bold uppercase tracking-wider text-ink-600 dark:text-neutral-300">
-                    About
+                    Bio
                   </h3>
                 </div>
 
-                <div className="min-h-12 rounded-2xl border border-fog-200 bg-fog-100 px-4 py-4 dark:border-white/10 dark:bg-coal-raised">
-                  <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-900 dark:text-neutral-100">
+                <div className="min-h-12 rounded-2xl border border-fog-200 bg-fog-100 px-3 py-3 dark:border-white/10 dark:bg-coal-raised">
+                  <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-900 dark:text-neutral-100 italic">
                     {profile.bio || (
                       <span className="italic text-ink-600/70 dark:text-neutral-300/70">
                         No bio yet.
