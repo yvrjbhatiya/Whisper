@@ -8,8 +8,11 @@ import LoadingScreen from "./LoadingScreen";
 
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/;
 
+// Mobile-first: compact by default, original sizes restored from `sm:` (640px) up.
+// Note: iOS auto-zooms inputs with font size under 16px on focus. If that bothers
+// you, change `text-sm` to `text-base`.
 const inputClass =
-  "w-full rounded-xl border border-fog-300 bg-fog-50 px-4 py-3 outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/20 dark:border-white/15 dark:bg-coal-raised";
+  "w-full rounded-lg border border-fog-300 bg-fog-50 px-3 py-2 text-sm outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/20 dark:border-white/15 dark:bg-coal-raised sm:rounded-xl sm:px-4 sm:py-3 sm:text-base";
 
 function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
   const [mode, setMode] = useState("login");
@@ -86,24 +89,30 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
         type="button"
         onClick={toggleTheme}
         aria-label="Toggle theme"
-        className="absolute right-4 top-4 z-10 grid h-11 w-11 place-items-center rounded-full bg-white/70 text-ink-700 shadow-sm transition hover:scale-105 dark:bg-coal dark:text-neutral-200"
+        className="absolute right-3 top-3 z-10 grid h-9 w-9 place-items-center rounded-full bg-white/70 text-ink-700 shadow-sm transition hover:scale-105 dark:bg-coal dark:text-neutral-200 sm:right-4 sm:top-4 sm:h-11 sm:w-11"
       >
-        {isDarkTheme ? <FiSun size={18} /> : <FiMoon size={18} />}
+        {isDarkTheme ? <FiSun size={16} /> : <FiMoon size={16} />}
       </button>
 
-      <div className="w-full max-w-md animate-pop py-10">
+      <div className="w-full max-w-sm animate-pop py-6 sm:max-w-md sm:py-10">
         {/* Logo */}
-        <div className="mb-8 flex items-center gap-3">
-          <img src={logo} alt="Whisper" width={40} height={40} className="rounded-xl" />
-          <span className="font-display text-3xl font-bold">Whisper</span>
+        <div className="mb-5 flex items-center gap-2 sm:mb-8 sm:gap-3">
+          <img
+            src={logo}
+            alt="Whisper"
+            width={40}
+            height={40}
+            className="h-8 w-8 rounded-lg sm:h-10 sm:w-10 sm:rounded-xl"
+          />
+          <span className="font-display text-2xl font-extrabold sm:text-3xl">Whisper</span>
         </div>
 
         {/* Heading */}
-        <h1 className="font-display text-4xl font-extrabold leading-[1.05] sm:text-5xl">
+        <h1 className="font-display text-3xl font-extrabold leading-[1.05] sm:text-5xl">
           {isSignup ? "Create your account." : "Welcome back."}
         </h1>
 
-        <p className="mt-2 text-ink-600/80 dark:text-neutral-300/80 italic">
+        <p className="mt-1.5 text-sm italic text-ink-600/80 dark:text-neutral-300/80 sm:mt-2 sm:text-base">
           {isSignup
             ? "Pick a unique username. You can update it later from your profile."
             : "Sign in with your username to continue."}
@@ -113,9 +122,9 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
         <form
           onSubmit={submit}
           noValidate
-          className="mt-8 rounded-3xl border border-fog-200 bg-white/80 p-5 shadow-xl dark:border-white/10 dark:bg-coal"
+          className="mt-5 rounded-2xl border border-fog-200 bg-white/80 p-4 shadow-xl dark:border-white/10 dark:bg-coal sm:mt-8 sm:rounded-3xl sm:p-5"
         >
-          <label htmlFor="username" className="mb-2 block text-sm font-semibold">
+          <label htmlFor="username" className="mb-1.5 block text-xs font-semibold sm:mb-2 sm:text-sm">
             Username
           </label>
           <input
@@ -133,12 +142,15 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
             className={inputClass}
           />
           {isSignup && (
-            <p className="mt-2 text-xs text-ink-600/70 dark:text-neutral-300/80">
+            <p className="mt-1.5 text-[11px] text-ink-600/70 dark:text-neutral-300/80 sm:mt-2 sm:text-xs">
               3–24 letters, numbers, or underscores. It must be unique.
             </p>
           )}
 
-          <label htmlFor="password" className="mb-2 mt-4 block text-sm font-semibold">
+          <label
+            htmlFor="password"
+            className="mb-1.5 mt-3 block text-xs font-semibold sm:mb-2 sm:mt-4 sm:text-sm"
+          >
             Password
           </label>
           <input
@@ -156,14 +168,14 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
           <button
             type="submit"
             disabled={busy}
-            className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-iris-600 py-3 font-semibold text-white transition hover:bg-iris-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-iris-600 py-2.5 text-sm font-semibold text-white transition hover:bg-iris-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:mt-5 sm:rounded-xl sm:py-3 sm:text-base"
           >
             {isSignup ? "Create account" : "Sign in"}
-            <FiArrowRight size={18} />
+            <FiArrowRight size={16} />
           </button>
 
           {/* Navigation */}
-          <div className="mt-4 text-sm">
+          <div className="mt-3 text-xs sm:mt-4 sm:text-sm">
             <button
               type="button"
               onClick={() => setMode(isSignup ? "login" : "signup")}
