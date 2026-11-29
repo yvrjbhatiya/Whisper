@@ -7,7 +7,10 @@ const roomSchema = new mongoose.Schema({
   owner: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   inviteId: { type: String, unique: true, sparse: true },
   password: { type: String, select: false },
+  description: { type: String, trim: true, default: "", maxlength: 280 },
   members: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+  // The owner is an admin by default. Admins can manage the member list.
+  admins: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   isDirect: { type: Boolean, default: false },
   directKey: { type: String, unique: true, sparse: true },
 }, { timestamps: true });

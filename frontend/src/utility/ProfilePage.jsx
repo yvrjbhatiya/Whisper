@@ -42,6 +42,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
   };
   const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
+  const [showAvatarChoices, setShowAvatarChoices] = useState(false);
   const [serverError, setServerError] = useState({}); // field -> message from the server (e.g. username taken)
 
   const set = (key) => (value) => {
@@ -148,8 +149,11 @@ function ProfilePage({ user, token, onSave, onBack }) {
         {/* Avatar picker */}
         <section className="rounded-2xl border border-fog-300 bg-white p-5 dark:border-white/15 dark:bg-coal">
           <h2 className="text-sm font-semibold text-ink-900 dark:text-white">Choose your avatar</h2>
-          <p className="mt-1 text-xs text-ink-600/75 dark:text-neutral-300/75">Pick one of 12 characters.</p>
-          <div className="mt-4 grid grid-cols-4 gap-3 sm:grid-cols-6" role="radiogroup" aria-label="Avatar">
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2"><Avatar name={picked?.label || "Default"} avatar={form.avatar} size={36} /><span className="text-xs text-ink-600 dark:text-neutral-300">{picked?.label || "No avatar selected"}</span></div>
+            <button type="button" onClick={() => setShowAvatarChoices((visible) => !visible)} className="rounded-lg bg-iris-500/10 px-3 py-2 text-xs font-semibold text-iris-700 transition hover:bg-iris-500/20 dark:text-iris-300">{showAvatarChoices ? "Hide choices" : "Select avatar"}</button>
+          </div>
+          {showAvatarChoices && <div className="mt-4 grid grid-cols-4 gap-3 sm:grid-cols-6" role="radiogroup" aria-label="Avatar">
             {AVATARS.map((item) => {
               const selected = form.avatar === item.id;
               return (
@@ -176,7 +180,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
                 </button>
               );
             })}
-          </div>
+          </div>}
         </section>
 
         {/* Details */}

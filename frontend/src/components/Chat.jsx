@@ -26,6 +26,7 @@ import ProfilePage from "../utility/ProfilePage";
 import ProfileModal from "../utility/ProfileModal";
 import Avatar from "../utility/Avatar";
 import DirectMessageModal from "../utility/DirectMessageModal";
+import PrivateRoomPage from "../utility/PrivateRoomPage";
 
 const isDirectRoom = (room) =>
   Boolean(
@@ -74,6 +75,7 @@ function Chat({
   const [accountOpen, setAccountOpen] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showDirectMessage, setShowDirectMessage] = useState(false);
+  const [privateRoomPage, setPrivateRoomPage] = useState("");
   const [presence, setPresence] = useState({});
   const [lastSeen, setLastSeen] = useState({});
   const [notifications, setNotifications] = useState([]);
@@ -470,6 +472,7 @@ function Chat({
     setCurrentRoom(roomName);
     setDrawerOpen(false);
     setShowProfile(false);
+    setPrivateRoomPage("");
   }, []);
 
   const joinRoom = (room) => {
@@ -483,17 +486,23 @@ function Chat({
     enterRoom(room.name);
   };
 
+  const openPrivateRoom = (room) => {
+    if (!room?.name) return;
+    enterRoom(room.name);
+    setPrivateRoomPage(room.name);
+  };
+
   const leaveRoom = () => {
     if (currentRoom) socket.emit("leaveRoom", currentRoom);
     setCurrentRoom("");
     setMessages([]);
   };
 
-  const createPrivateRoom = (roomName, isPrivate, password) => {
+  const createPrivateRoom = (roomName, isPrivate, password, description) => {
     apiFetch("/api/rooms/createRoom", {
       method: "POST",
       token,
-      body: { roomName, isPrivate, password },
+      body: { roomName, isPrivate, password, description },
     })
       .then((data) => {
         if (data?.inviteId) {
@@ -627,6 +636,7 @@ function Chat({
     rooms,
     currentRoom,
     joinRoom,
+    openPrivateRoom,
     createPublicRoom: () => {
       setCreatePrivate(false);
       setShowCreate(true);
@@ -971,6 +981,14 @@ function Chat({
               token={token}
               onSave={onProfileChange}
               onBack={() => setShowProfile(false)}
+            />
+          ) : privateRoomPage ? (
+            <PrivateRoomPage
+              roomName={privateRoomPage}
+              token={token}
+              onOpenChat={() => setPrivateRoomPage("")}
+              onBack={() => setPrivateRoomPage("")}
+              onChanged={loadRooms}
             />
           ) : currentRoom ? (
             <>

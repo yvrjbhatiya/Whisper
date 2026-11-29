@@ -28,6 +28,7 @@ function Sidebar({
   rooms = [],
   currentRoom,
   joinRoom,
+  openPrivateRoom,
   createPublicRoom,
   createPrivateRoom,
   joinPrivateRoom,
@@ -84,7 +85,7 @@ function Sidebar({
      <li key={room.name} className="group flex items-center gap-2">
   <button
     type="button"
-    onClick={() => joinRoom(room)}
+    onClick={() => room.isPrivate && !room.isDirect ? openPrivateRoom?.(room) : joinRoom(room)}
     aria-current={active ? "page" : undefined}
     className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
       active
