@@ -53,7 +53,7 @@ function App() {
 
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", isDarkTheme ? "#161617" : "#f7f8fc");
+      ?.setAttribute("content", isDarkTheme ? "#25272d" : "#f7f8fc");
   }, [isDarkTheme]);
 
   // Any request (or the socket) can report an expired/invalid session – sign out once, with a clear message.

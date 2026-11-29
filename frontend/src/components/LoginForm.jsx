@@ -9,7 +9,7 @@ import LoadingScreen from "./LoadingScreen";
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/;
 
 const inputClass =
-  "w-full rounded-xl border border-fog-300 bg-fog-50 px-4 py-3 outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/20 dark:border-white/15 dark:bg-coal/30";
+  "w-full rounded-xl border border-fog-300 bg-fog-50 px-4 py-3 outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/20 dark:border-white/15 dark:bg-coal-raised";
 
 function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
   const [mode, setMode] = useState("login");

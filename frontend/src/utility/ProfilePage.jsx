@@ -9,10 +9,10 @@ const BIO_MAX = 180;
 const NAME_MAX = 40;
 
 const fieldClass =
-  "w-full rounded-xl border border-fog-300 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-iris-500 focus:ring-4 focus:ring-iris-500/20 dark:border-white/15 dark:bg-coal/30 dark:text-white dark:placeholder:text-neutral-300/50";
+  "w-full rounded-xl border border-fog-300 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-iris-500 focus:ring-4 focus:ring-iris-500/20 dark:border-white/15 dark:bg-coal-raised dark:text-white dark:placeholder:text-neutral-300/50";
 
 const fieldErrorClass =
-  "w-full rounded-xl border border-red-500 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-red-500 focus:ring-4 focus:ring-red-500/20 dark:bg-coal/30 dark:text-white dark:placeholder:text-neutral-300/50";
+  "w-full rounded-xl border border-red-500 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-red-500 focus:ring-4 focus:ring-red-500/20 dark:bg-coal-raised dark:text-white dark:placeholder:text-neutral-300/50";
 
 function Field({ label, hint, error, children, right }) {
   return (

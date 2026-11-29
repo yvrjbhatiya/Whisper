@@ -111,7 +111,7 @@ function ProfileModal({ userId, token, cached, onClose }) {
                   </h3>
                 </div>
 
-                <div className="min-h-12 rounded-2xl border border-fog-200 bg-fog-100 px-4 py-4 dark:border-white/10 dark:bg-coal/30">
+                <div className="min-h-12 rounded-2xl border border-fog-200 bg-fog-100 px-4 py-4 dark:border-white/10 dark:bg-coal-raised">
                   <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-900 dark:text-neutral-100">
                     {profile.bio || (
                       <span className="italic text-ink-600/70 dark:text-neutral-300/70">
