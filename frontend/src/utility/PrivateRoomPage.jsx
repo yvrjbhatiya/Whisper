@@ -3,11 +3,13 @@ import { FiArrowLeft, FiLock, FiPlus, FiShield, FiTrash2, FiUsers } from "react-
 import { apiFetch } from "../lib/api";
 import { notify } from "../lib/notify";
 import Avatar from "./Avatar";
+import ProfileModal from "./ProfileModal";
 
 function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
   const [room, setRoom] = useState(null);
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
+  const [viewProfileId, setViewProfileId] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -51,12 +53,15 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
 
   if (!room) return <div className="grid flex-1 place-items-center text-sm text-ink-500 dark:text-neutral-300">Loading private room…</div>;
 
+  const profileMember = viewProfileId
+    ? room.members.find((member) => String(member.id) === String(viewProfileId))
+    : null;
+
   return (
     <div className="scroll-thin flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-coal sm:p-8">
       <main className="mx-auto max-w-2xl space-y-5">
         <div className="flex items-center justify-between gap-3">
           <button type="button" onClick={onBack} className="grid h-10 w-10 place-items-center rounded-xl text-ink-500 transition hover:bg-white dark:text-neutral-300 dark:hover:bg-white/10" aria-label="Back to chat"><FiArrowLeft size={22} /></button>
-          <button type="button" onClick={onOpenChat} className="rounded-xl bg-iris-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-iris-500">Open chat</button>
         </div>
 
         <section className="overflow-hidden rounded-2xl border border-fog-300 bg-white shadow-sm dark:border-white/15 dark:bg-coal-raised">
@@ -80,8 +85,20 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
           <ul className="mt-4 space-y-2">
             {room.members.map((member) => (
               <li key={member.id} className="flex items-center gap-3 rounded-xl bg-fog-50 px-3 py-2.5 dark:bg-white/5">
-                <Avatar name={member.displayName} avatar={member.avatar} size={36} />
-                <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{member.displayName}</p><p className="truncate text-xs text-ink-500 dark:text-neutral-400">@{member.username}</p></div>
+                {/* Clicking the avatar / name opens the member's profile */}
+                <button
+                  type="button"
+                  onClick={() => setViewProfileId(member.id)}
+                  title="View profile"
+                  aria-label={`View ${member.displayName}'s profile`}
+                  className="-m-1 flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1 text-left transition hover:bg-fog-100 dark:hover:bg-white/10"
+                >
+                  <Avatar name={member.displayName} avatar={member.avatar} size={36} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">{member.displayName}</span>
+                    <span className="block truncate text-xs text-ink-500 dark:text-neutral-400">@{member.username}</span>
+                  </span>
+                </button>
                 {member.isAdmin && <span title="Room admin" className="flex items-center gap-1 rounded-lg bg-iris-500/10 px-2 py-1 text-xs font-semibold text-iris-600 dark:text-iris-300"><FiShield size={13} /> Admin</span>}
                 {room.isOwner && member.id !== room.ownerId && <button type="button" onClick={() => setAdmin(member, !member.isAdmin)} className="rounded-lg px-2 py-1 text-xs font-semibold text-iris-600 hover:bg-iris-500/10 dark:text-iris-300">{member.isAdmin ? "Remove admin" : "Make admin"}</button>}
                 {room.isAdmin && member.id !== room.ownerId && <button type="button" onClick={() => removeMember(member)} className="grid h-8 w-8 place-items-center rounded-lg text-red-500 hover:bg-red-500/10" aria-label={`Remove ${member.displayName}`} title="Remove member"><FiTrash2 size={15} /></button>}
@@ -91,6 +108,15 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
           {!room.isAdmin && <p className="mt-4 text-xs text-ink-500 dark:text-neutral-400">Only room admins can add or remove members.</p>}
         </section>
       </main>
+
+      {viewProfileId && (
+        <ProfileModal
+          userId={viewProfileId}
+          token={token}
+          cached={profileMember}
+          onClose={() => setViewProfileId(null)}
+        />
+      )}
     </div>
   );
 }

@@ -28,6 +28,8 @@ import Avatar from "../utility/Avatar";
 import DirectMessageModal from "../utility/DirectMessageModal";
 import PrivateRoomPage from "../utility/PrivateRoomPage";
 
+const APP_TITLE = "Whisper";
+
 const isDirectRoom = (room) =>
   Boolean(
     room?.isDirect ||
@@ -91,13 +93,27 @@ function Chat({
   const accountRef = useRef(null);
   const notificationsRef = useRef(null);
 
+  // Always-fresh values for socket handlers (they are registered only once).
+  const privateRoomPageRef = useRef("");
+  const showProfileRef = useRef(false);
+  const roomsRef = useRef([]);
+  const profilesRef = useRef({});
+  const loadRoomsRef = useRef(() => {});
+  const seenNotices = useRef(new Set());
+  const enterRoomRef = useRef(() => {});
+
   roomRef.current = currentRoom;
+  privateRoomPageRef.current = privateRoomPage;
+  showProfileRef.current = showProfile;
+  roomsRef.current = rooms;
+  profilesRef.current = profiles;
 
   useEffect(() => {
     setEditingMessage(null);
   }, [currentRoom]);
 
   useEffect(() => {
+    socket.onAny((event, ...args) => console.log("socket event:", event, args));
     const handlePointerDown = (event) => {
       if (accountRef.current && !accountRef.current.contains(event.target)) {
         setAccountOpen(false);
@@ -129,6 +145,112 @@ function Chat({
   }, []);
 
   useEffect(() => {
+    /**
+     * One entry point for every incoming notification
+     * (direct messages, private rooms, public rooms).
+     *
+     * notice: { id?, messageId?, room, title?, text?, senderName?, userId? }
+     */
+    const pushNotification = (notice) => {
+      if (!notice?.room) return;
+
+      // Never notify about our own messages.
+      if (notice.userId && String(notice.userId) === String(user?.id)) return;
+
+      // Ignore duplicates (the same message may arrive through two events).
+      const key = String(notice.messageId || notice.id || "");
+      if (key) {
+        if (seenNotices.current.has(key)) return;
+        seenNotices.current.add(key);
+        if (seenNotices.current.size > 300) {
+          seenNotices.current = new Set([...seenNotices.current].slice(-150));
+        }
+      }
+
+      const inThisRoom = notice.room === roomRef.current;
+      const chatVisible =
+        inThisRoom &&
+        !privateRoomPageRef.current &&
+        !showProfileRef.current &&
+        !document.hidden;
+
+      // The user is already looking at this conversation.
+      if (chatVisible) return;
+
+      const room = roomsRef.current.find((item) => item.name === notice.room);
+      const title = notice.title || room?.displayName || notice.room;
+      const body = notice.text || "Sent you a message";
+      const text =
+        notice.senderName && !room?.isDirect
+          ? `${notice.senderName}: ${body}`
+          : body;
+
+      // One entry per room, with a running count.
+      setNotifications((previous) => {
+        const existing = previous.find((item) => item.room === notice.room);
+
+        return [
+          {
+            id: notice.room,
+            room: notice.room,
+            title,
+            text,
+            isPrivate: Boolean(room?.isPrivate && !room?.isDirect),
+            isDirect: Boolean(room?.isDirect),
+            count: (existing?.count || 0) + 1,
+            at: Date.now(),
+          },
+          ...previous.filter((item) => item.room !== notice.room),
+        ].slice(0, 20);
+      });
+
+      // Instant unread badge in the sidebar; refresh the list if the room is unknown.
+      if (!inThisRoom) {
+        if (room) {
+          setRooms((previous) =>
+            previous.map((item) =>
+              item.name === notice.room
+                ? { ...item, unreadCount: (item.unreadCount || 0) + 1 }
+                : item,
+            ),
+          );
+        } else {
+          loadRoomsRef.current();
+        }
+      }
+
+      notify.message(`${title}: ${text}`.slice(0, 140), {
+        toastId: `msg-${key || `${notice.room}-${Date.now()}`}`,
+        action: {
+          label: "Open",
+          onClick: () => enterRoomRef.current(notice.room),
+        },
+      });
+
+      // System notification when the tab is in the background.
+      if (
+        document.hidden &&
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted"
+      ) {
+        try {
+          const system = new Notification(title, {
+            body: text,
+            tag: `room-${notice.room}`,
+            icon: logo,
+          });
+
+          system.onclick = () => {
+            window.focus();
+            enterRoomRef.current(notice.room);
+            system.close();
+          };
+        } catch {
+          /* system notifications are optional */
+        }
+      }
+    };
+
     const onMessage = (message) => {
       if (!message?._id) return;
 
@@ -144,6 +266,19 @@ function Chat({
           socket.emit("markRead", { room: message.room });
         }
       }
+
+      // Also covers rooms the server broadcasts to us while we are not looking at them.
+      pushNotification({
+        id: message._id,
+        messageId: message._id,
+        room: message.room,
+        userId: message.userId,
+        senderName:
+          profilesRef.current[String(message.userId)]?.displayName ||
+          message.user ||
+          "",
+        text: message.text || (message.voice ? "🎤 Voice message" : ""),
+      });
     };
 
     const onMessageUpdated = (message) => {
@@ -186,25 +321,17 @@ function Chat({
       );
     };
 
-    const onDirectNotification = (notice) => {
-      if (notice.room === roomRef.current) return;
-
-      setNotifications((previous) =>
-        [
-          { ...notice, id: notice.id },
-          ...previous.filter((item) => item.id !== notice.id),
-        ].slice(0, 20),
-      );
-
-      notify.message(notice.title, { toastId: `dm-${notice.id}` });
-      loadRooms();
-    };
+    // Direct messages and private/public room messages share one handler.
+    const onIncomingNotice = (notice) => pushNotification(notice);
 
     const onRoomRead = ({ room }) => {
       setRooms((previous) =>
         previous.map((item) =>
           item.name === room ? { ...item, unreadCount: 0 } : item,
         ),
+      );
+      setNotifications((previous) =>
+        previous.filter((item) => item.room !== room),
       );
     };
 
@@ -213,7 +340,7 @@ function Chat({
         ...previous,
         [String(profile.id)]: profile,
       }));
-      loadRooms();
+      loadRoomsRef.current();
     };
 
     const onPresence = ({ userId, online, lastSeen: seenAt }) => {
@@ -231,7 +358,8 @@ function Chat({
     socket.on("messageDeleted", onMessageDeleted);
     socket.on("messageRead", onMessageRead);
     socket.on("messageDelivered", onMessageDelivered);
-    socket.on("directNotification", onDirectNotification);
+    socket.on("directNotification", onIncomingNotice);
+    socket.on("roomNotification", onIncomingNotice);
     socket.on("roomRead", onRoomRead);
     socket.on("userPresence", onPresence);
     socket.on("presenceSnapshot", onPresenceSnapshot);
@@ -243,7 +371,8 @@ function Chat({
       socket.off("messageDeleted", onMessageDeleted);
       socket.off("messageRead", onMessageRead);
       socket.off("messageDelivered", onMessageDelivered);
-      socket.off("directNotification", onDirectNotification);
+      socket.off("directNotification", onIncomingNotice);
+      socket.off("roomNotification", onIncomingNotice);
       socket.off("roomRead", onRoomRead);
       socket.off("userPresence", onPresence);
       socket.off("presenceSnapshot", onPresenceSnapshot);
@@ -272,7 +401,7 @@ function Chat({
         title: "Back online",
         toastId: "socket-up",
       });
-      loadRooms();
+      loadRoomsRef.current();
     };
 
     const onDisconnect = (reason) => {
@@ -351,6 +480,8 @@ function Chat({
     [token],
   );
 
+  loadRoomsRef.current = loadRooms;
+
   useEffect(() => {
     loadRooms();
   }, [loadRooms]);
@@ -369,6 +500,16 @@ function Chat({
 
   useEffect(() => {
     if (rooms.length) writeCache("whisperRooms", rooms);
+  }, [rooms]);
+
+  // Total unread in the browser tab title.
+  useEffect(() => {
+    const total = rooms.reduce((sum, room) => sum + (room.unreadCount || 0), 0);
+    document.title = total > 0 ? `(${total > 99 ? "99+" : total}) ${APP_TITLE}` : APP_TITLE;
+
+    return () => {
+      document.title = APP_TITLE;
+    };
   }, [rooms]);
 
   const ensureProfiles = useCallback(
@@ -446,7 +587,8 @@ function Chat({
   useEffect(() => {
     const active = rooms.find((room) => room.name === currentRoom);
 
-    if (active?.isDirect && currentRoom) {
+    // Mark any room (direct, private or public) as read once it is opened.
+    if (active && currentRoom && active.unreadCount > 0) {
       socket.emit("markRead", { room: currentRoom });
     }
 
@@ -473,22 +615,40 @@ function Chat({
     setDrawerOpen(false);
     setShowProfile(false);
     setPrivateRoomPage("");
+
+    // Opening a room clears its notifications and unread badge.
+    setNotifications((previous) =>
+      previous.filter((item) => item.room !== roomName),
+    );
+    setRooms((previous) =>
+      previous.map((item) =>
+        item.name === roomName ? { ...item, unreadCount: 0 } : item,
+      ),
+    );
+    socket.emit("markRead", { room: roomName });
   }, []);
 
+  enterRoomRef.current = enterRoom;
+
+  // Sidebar: always opens the chat (also for private rooms).
   const joinRoom = (room) => {
     if (!room?.name) return;
 
     if (room.name === currentRoom) {
       setDrawerOpen(false);
+      setShowProfile(false);
+      setPrivateRoomPage("");
       return;
     }
 
     enterRoom(room.name);
   };
 
+  // Header only: opens the private room details page.
   const openPrivateRoom = (room) => {
     if (!room?.name) return;
-    enterRoom(room.name);
+    if (room.name !== currentRoom) enterRoom(room.name);
+    setShowProfile(false);
     setPrivateRoomPage(room.name);
   };
 
@@ -496,6 +656,7 @@ function Chat({
     if (currentRoom) socket.emit("leaveRoom", currentRoom);
     setCurrentRoom("");
     setMessages([]);
+    setPrivateRoomPage("");
   };
 
   const createPrivateRoom = (roomName, isPrivate, password, description) => {
@@ -604,6 +765,18 @@ function Chat({
   const deleteMessage = (messageId) =>
     requireConnection() && socket.emit("deleteMessage", { messageId });
 
+  const toggleNotifications = () => {
+    // Ask for system-notification permission on a user tap (never automatically).
+    if (
+      typeof Notification !== "undefined" &&
+      Notification.permission === "default"
+    ) {
+      Notification.requestPermission().catch(() => {});
+    }
+
+    setNotificationsOpen((open) => !open);
+  };
+
   const sidebarOpen = drawerOpen && !currentRoom;
 
   const activeRoom = rooms.find((room) => room.name === currentRoom);
@@ -620,7 +793,10 @@ function Chat({
     : null;
   const peerStatus = activePeerOnline ? "online" : formatLastSeen(peerLastSeen);
 
-  const unreadNotifications = notifications.length;
+  const unreadNotifications = notifications.reduce(
+    (sum, item) => sum + (item.count || 1),
+    0,
+  );
 
   const clearNotifications = () => {
     setNotifications([]);
@@ -636,7 +812,6 @@ function Chat({
     rooms,
     currentRoom,
     joinRoom,
-    openPrivateRoom,
     createPublicRoom: () => {
       setCreatePrivate(false);
       setShowCreate(true);
@@ -743,16 +918,28 @@ function Chat({
                     </span>
 
                     {peerStatus && (
-                      <span
-                        className={`block truncate text-xs leading-none ${
-                          activePeerOnline
-                            ? "text-ink-800 dark:text-neutral-400 ml-0.5"
-                            : "text-ink-800 dark:text-neutral-400 ml-0.5"
-                        }`}
-                      >
+                      <span className="ml-0.5 block truncate text-xs leading-none text-ink-800 dark:text-neutral-400">
                         {peerStatus}
                       </span>
                     )}
+                  </span>
+                </button>
+              ) : activeRoomIsPrivate && !activeRoomIsDirect ? (
+                /* Private room: the header opens the room details page */
+                <button
+                  type="button"
+                  onClick={() => openPrivateRoom(activeRoom)}
+                  title="View room details"
+                  className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
+                >
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
+                    <FiLock size={18} />
+                  </span>
+
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-bold tracking-tight text-ink-900 dark:text-white sm:text-base">
+                      {activeRoom?.displayName || currentRoom}
+                    </span>
                   </span>
                 </button>
               ) : (
@@ -760,8 +947,6 @@ function Chat({
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
                     {activeRoomIsDirect ? (
                       <FiMessageCircle size={18} />
-                    ) : activeRoomIsPrivate ? (
-                      <FiLock size={18} />
                     ) : (
                       <FiHash size={18} />
                     )}
@@ -800,7 +985,7 @@ function Chat({
             <div ref={notificationsRef} className="sm:relative">
               <button
                 type="button"
-                onClick={() => setNotificationsOpen((open) => !open)}
+                onClick={toggleNotifications}
                 aria-label="Notifications"
                 aria-expanded={notificationsOpen}
                 className="relative grid h-10 w-10 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"
@@ -845,28 +1030,45 @@ function Chat({
                   </div>
 
                   {notifications.length ? (
-                    notifications.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          enterRoom(item.room);
-                          setNotifications((items) =>
-                            items.filter((notice) => notice.id !== item.id),
-                          );
-                          setNotificationsOpen(false);
-                        }}
-                        className="block w-full rounded-xl px-3 py-2.5 text-left transition hover:bg-fog-100 dark:hover:bg-white/10"
-                      >
-                        <span className="block truncate text-sm font-bold">
-                          {item.title}
-                        </span>
+                    notifications.map((item) => {
+                      const ItemIcon = item.isDirect
+                        ? FiMessageCircle
+                        : item.isPrivate
+                          ? FiLock
+                          : FiHash;
 
-                        <span className="block truncate text-xs text-ink-500 dark:text-neutral-400">
-                          {item.text}
-                        </span>
-                      </button>
-                    ))
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            enterRoom(item.room);
+                            setNotificationsOpen(false);
+                          }}
+                          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-fog-100 dark:hover:bg-white/10"
+                        >
+                          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-iris-500/10 text-iris-600 dark:text-iris-300">
+                            <ItemIcon size={15} />
+                          </span>
+
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-bold">
+                              {item.title}
+                            </span>
+
+                            <span className="block truncate text-xs text-ink-500 dark:text-neutral-400">
+                              {item.text}
+                            </span>
+                          </span>
+
+                          {item.count > 1 && (
+                            <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-ember-500 px-1 text-[10px] font-bold text-white">
+                              {item.count > 99 ? "99+" : item.count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
                   ) : (
                     <p className="px-3 py-6 text-center text-xs text-ink-400">
                       You're all caught up.

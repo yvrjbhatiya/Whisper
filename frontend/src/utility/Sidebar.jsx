@@ -28,7 +28,6 @@ function Sidebar({
   rooms = [],
   currentRoom,
   joinRoom,
-  openPrivateRoom,
   createPublicRoom,
   createPrivateRoom,
   joinPrivateRoom,
@@ -82,85 +81,85 @@ function Sidebar({
     const online = room.isDirect && room.peerId ? presence[String(room.peerId)] : false;
 
     return (
-     <li key={room.name} className="group flex items-center gap-2">
-  <button
-    type="button"
-    onClick={() => room.isPrivate && !room.isDirect ? openPrivateRoom?.(room) : joinRoom(room)}
-    aria-current={active ? "page" : undefined}
-    className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
-      active
-        ? "bg-iris-600 text-white"
-        : "bg-fog-100 text-ink-700 hover:bg-fog-200 dark:bg-coal-raised dark:text-neutral-100 dark:hover:bg-white/10"
-    }`}
-  >
-    {room.isDirect ? (
-      <span className="flex shrink-0 items-center">
-        <Avatar
-          name={room.peerUsername || room.displayName}
-          avatar={room.peerAvatar}
-          size={28}
-        />
-      </span>
-    ) : (
-      <span
-        className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${
-          active
-            ? "bg-white/20 text-white"
-            : room.isPrivate
-              ? "bg-ember-500/10 text-ember-500"
-              : "bg-iris-500/10 text-iris-500"
-        }`}
-      >
-        <Icon size={15} />
-      </span>
-    )}
-
-    <span className="min-w-0 flex-1">
-      {/* avatar | name | green dot all stay on one line */}
-      <span className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate text-sm font-semibold">
-          {room.displayName || room.name}
-        </span>
-
-        {online && (
-          <span
-            className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"
-            title="Online"
-            aria-label="Online"
-          />
-        )}
-      </span>
-
-      {room.isPrivate && room.inviteId && (
-        <span
-          className={`mt-0.5 block truncate text-[10px] tracking-wider ${
-            active ? "text-white/70" : "text-ink-600/75 dark:text-neutral-300/80"
+      <li key={room.name} className="group flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => joinRoom(room)}
+          aria-current={active ? "page" : undefined}
+          className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
+            active
+              ? "bg-iris-600 text-white"
+              : "bg-fog-100 text-ink-700 hover:bg-fog-200 dark:bg-coal-raised dark:text-neutral-100 dark:hover:bg-white/10"
           }`}
         >
-          ID: {room.inviteId}
-        </span>
-      )}
-    </span>
+          {room.isDirect ? (
+            <span className="flex shrink-0 items-center">
+              <Avatar
+                name={room.peerUsername || room.displayName}
+                avatar={room.peerAvatar}
+                size={28}
+              />
+            </span>
+          ) : (
+            <span
+              className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${
+                active
+                  ? "bg-white/20 text-white"
+                  : room.isPrivate
+                    ? "bg-ember-500/10 text-ember-500"
+                    : "bg-iris-500/10 text-iris-500"
+              }`}
+            >
+              <Icon size={15} />
+            </span>
+          )}
 
-    {room.unreadCount > 0 && !active && (
-      <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-ember-500 px-1 text-[10px] font-bold text-white">
-        {room.unreadCount > 99 ? "99+" : room.unreadCount}
-      </span>
-    )}
-  </button>
+          <span className="min-w-0 flex-1">
+            {/* avatar | name | green dot all stay on one line */}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-sm font-semibold">
+                {room.displayName || room.name}
+              </span>
 
-  {room.isPrivate && room.isOwner && (
-    <button
-      type="button"
-      onClick={() => deleteRoom(room)}
-      aria-label={`Delete ${room.name}`}
-      title="Delete room"
-      className="rounded-lg p-2 text-red-500 opacity-70 transition hover:bg-red-500/10 hover:opacity-100"
-    >
-      <FiTrash2 size={15} />
-    </button>
-  )}
-</li>
+              {online && (
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"
+                  title="Online"
+                  aria-label="Online"
+                />
+              )}
+            </span>
+
+            {room.isPrivate && room.inviteId && (
+              <span
+                className={`mt-0.5 block truncate text-[10px] tracking-wider ${
+                  active ? "text-white/70" : "text-ink-600/75 dark:text-neutral-300/80"
+                }`}
+              >
+                ID: {room.inviteId}
+              </span>
+            )}
+          </span>
+
+          {room.unreadCount > 0 && !active && (
+            <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-ember-500 px-1 text-[10px] font-bold text-white">
+              {room.unreadCount > 99 ? "99+" : room.unreadCount}
+            </span>
+          )}
+        </button>
+
+        {room.isPrivate && room.isOwner && (
+          <button
+            type="button"
+            onClick={() => deleteRoom(room)}
+            aria-label={`Delete ${room.name}`}
+            title="Delete room"
+            className="rounded-lg p-2 text-red-500 opacity-70 transition hover:bg-red-500/10 hover:opacity-100"
+          >
+            <FiTrash2 size={15} />
+          </button>
+        )}
+      </li>
     );
   };
 
@@ -227,7 +226,7 @@ function Sidebar({
               key={label}
               type="button"
               onClick={onClick}
-              className="group flex items-center gap-2.5 rounded-xl border border-fog-200 bg-white px-2.5 py-2.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-iris-500/40 hover:shadow-md active:scale-95 dark:border-white/15 dark:bg-coal-raised dark:hover:border-iris-400/40"
+              className="group flex items-center gap-2.5 rounded-xl border border-fog-200 bg-white px-2.5 py-2.5 text-left transition-all duration-200  hover:border-iris-500/40 hover:shadow-md active:scale-95 dark:border-white/15 dark:bg-coal-raised dark:hover:border-iris-400/40"
             >
               <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-transform group-hover:scale-110 ${tint}`}>
                 <Icon size={16} />
@@ -243,7 +242,7 @@ function Sidebar({
         <div className="flex gap-1 rounded-xl bg-fog-100 p-1 dark:bg-coal-raised" role="tablist">
           {FILTERS.map(({ id, label, icon: Icon }) => {
             const active = activeFilter === id;
-            const { total, unread } = counts[id];
+            const { unread } = counts[id];
 
             return (
               <button

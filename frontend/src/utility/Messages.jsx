@@ -174,7 +174,7 @@ function Messages({
               prevDay = currentDay;
 
               const profile = profiles[String(msg.userId)];
-              const senderName = profile?.displayName || msg.user;
+              const senderUsername = profile?.username || msg.user;
 
               const canOpenProfile = Boolean(msg.userId && onOpenProfile);
               const openProfile = () =>
@@ -244,7 +244,7 @@ function Messages({
                             type="button"
                             onClick={openProfile}
                             disabled={!canOpenProfile}
-                            aria-label={`View ${senderName}'s profile`}
+                            aria-label={`View ${senderUsername}'s profile`}
                             className="rounded-full transition enabled:active:scale-95 disabled:cursor-default"
                           >
                             <Avatar
@@ -279,7 +279,7 @@ function Messages({
                               className="mb-0.5 truncate text-xs font-bold tracking-wide"
                               style={{ color: colorFor(msg.user) }}
                             >
-                              {senderName}
+                              {senderUsername}
                             </span>
                           )}
 
@@ -349,7 +349,7 @@ function Messages({
                               }`}
                               style={{ color: colorFor(msg.user) }}
                             >
-                              {senderName}
+                              {senderUsername}
                             </span>
                           )}
 

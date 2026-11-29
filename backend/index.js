@@ -1,4 +1,4 @@
-// server.js
+// index.js
 require("dotenv").config();
 const express = require("express");
 const http = require("http");
@@ -33,6 +33,26 @@ app.set("io", io); // lets controllers broadcast (e.g. profile updates)
 const onlineUsers = new Map();
 const userRoom = (id) => `user:${String(id)}`;
 const broadcastPresence = (userId, online, lastSeen) => io.emit("userPresence", { userId: String(userId), online, lastSeen });
+
+// Notifies every other member of a private room (they are not joined to its socket room).
+const notifyPrivateMembers = (room, message, preview, senderId) => {
+console.log("notifyPrivate", room.roomName, "private:", room.isPrivate, "direct:", room.isDirect, "members:", room.members.length);
+  if (!room.isPrivate || room.isDirect) return;
+
+  room.members
+    .filter((id) => String(id) !== String(senderId))
+    .forEach((id) =>
+      io.to(userRoom(id)).emit("roomNotification", {
+        id: String(message._id),
+        messageId: String(message._id),
+        room: message.room,
+        senderName: message.user,
+        userId: String(message.userId),
+        text: preview,
+        timestamp: message.timestamp,
+      }),
+    );
+};
 
 // Routes
 app.use("/api/users", userRoutes);
@@ -72,6 +92,7 @@ io.on("connection", (socket) => {
   if (firstConnection) broadcastPresence(userId, true);
   socket.emit("presenceSnapshot", [...onlineUsers.keys()]);
   handle("sendMessage", async (data) => {
+    console.log("sendMessage received:", data?.message?.room);
     const text = String(data?.message?.text ?? "").trim();
     if (!text) return;
     if (text.length > 2000) return fail("Messages can be at most 2000 characters.");
@@ -101,6 +122,9 @@ io.on("connection", (socket) => {
         text: newMessage.text, timestamp: newMessage.timestamp,
       });
     });
+
+    // Private rooms: notify members who are not looking at this room.
+    notifyPrivateMembers(room, newMessage, newMessage.text, userId);
   });
 
   handle("sendVoice", async (data) => {
@@ -135,6 +159,9 @@ io.on("connection", (socket) => {
         text: "🎤 Voice message", timestamp: newMessage.timestamp,
       });
     });
+
+    // Private rooms: notify members who are not looking at this room.
+    notifyPrivateMembers(room, newMessage, "🎤 Voice message", userId);
   });
 
   handle("messageReceived", async ({ messageId }) => {
