@@ -26,3 +26,15 @@ export function dayLabel(ts) {
   if (d.toDateString() === y.toDateString()) return "Yesterday";
   return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 }
+
+// WhatsApp-style "last seen" line, e.g. "last seen today at 5:30 PM".
+export function formatLastSeen(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  const label = dayLabel(ts);
+  const time = formatTime(ts);
+  if (label === "Today") return `last seen today at ${time}`;
+  if (label === "Yesterday") return `last seen yesterday at ${time}`;
+  return `last seen ${d.toLocaleDateString([], { day: "numeric", month: "short" })} at ${time}`;
+}

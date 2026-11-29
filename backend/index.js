@@ -11,6 +11,7 @@ const errorMiddleware = require("./middlewares/errorMiddleware");
 const Message = require("./models/Message");
 const Room = require("./models/Room");
 const Voice = require("./models/Voice");
+const User = require("./models/User");
 const { getSessionUser } = require("./controllers/userController");
 const db = require("./config/db");
 
@@ -31,7 +32,7 @@ const io = require("socket.io")(server, {
 app.set("io", io); // lets controllers broadcast (e.g. profile updates)
 const onlineUsers = new Map();
 const userRoom = (id) => `user:${String(id)}`;
-const broadcastPresence = (userId, online) => io.emit("userPresence", { userId: String(userId), online });
+const broadcastPresence = (userId, online, lastSeen) => io.emit("userPresence", { userId: String(userId), online, lastSeen });
 
 // Routes
 app.use("/api/users", userRoutes);
@@ -205,7 +206,9 @@ io.on("connection", (socket) => {
     if (count > 0) onlineUsers.set(userId, count);
     else {
       onlineUsers.delete(userId);
-      broadcastPresence(userId, false);
+      const lastSeen = new Date();
+      User.updateOne({ _id: socket.data.user._id }, { lastSeen }).catch((error) => console.error("lastSeen update failed:", error));
+      broadcastPresence(userId, false, lastSeen);
     }
   });
 

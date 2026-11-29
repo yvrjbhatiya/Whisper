@@ -16,6 +16,7 @@ import {
 } from "react-icons/fi";
 import { notify, isRetryable } from "../lib/notify";
 import { apiFetch } from "../lib/api";
+import { formatLastSeen } from "../lib/config";
 import socket from "../socket";
 import Sidebar from "../utility/Sidebar";
 import Messages from "../utility/Messages";
@@ -75,6 +76,7 @@ function Chat({
   const [showProfile, setShowProfile] = useState(false);
   const [showDirectMessage, setShowDirectMessage] = useState(false);
   const [presence, setPresence] = useState({});
+  const [lastSeen, setLastSeen] = useState({});
   const [notifications, setNotifications] = useState([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profiles, setProfiles] = useState(() =>
@@ -213,8 +215,12 @@ function Chat({
       loadRooms();
     };
 
-    const onPresence = ({ userId, online }) =>
+    const onPresence = ({ userId, online, lastSeen: seenAt }) => {
       setPresence((previous) => ({ ...previous, [userId]: online }));
+      if (!online && seenAt) {
+        setLastSeen((previous) => ({ ...previous, [userId]: seenAt }));
+      }
+    };
 
     const onPresenceSnapshot = (ids) =>
       setPresence(
@@ -594,6 +600,14 @@ function Chat({
     ? presence[String(activeRoom.peerId)]
     : false;
 
+  // "online", or "last seen …" when offline (nothing if we have never seen them leave)
+  const peerLastSeen = activeRoom?.peerId
+    ? lastSeen[String(activeRoom.peerId)] || activeRoom.peerLastSeen
+    : null;
+  const peerStatus = activePeerOnline
+    ? "online"
+    : formatLastSeen(peerLastSeen);
+
   const unreadNotifications = notifications.length;
 
   const clearNotifications = () => {
@@ -710,22 +724,27 @@ function Chat({
                         activeRoom.peerAvatar
                       }
                       size={36}
-                      className="mt-1"
                     />
 
-                    {activePeerOnline && (
-                      <span
-                        className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-emerald-500"
-                        title="Online"
-                      />
-                    )}
                   </span>
 
                   <span className="flex min-w-0 flex-col text-left">
-                    <span className="block truncate text-lg font-bold capitalize leading-tight tracking-tight text-ink-900 dark:text-white sm:text-base">
+                    <span className="block truncate text-base font-bold capitalize leading-tight tracking-tight text-ink-900 dark:text-white">
                       {allProfiles[String(activeRoom.peerId)]?.displayName ||
                         activeRoom.displayName}
                     </span>
+
+                    {peerStatus && (
+                      <span
+                        className={`block truncate text-xs leading-tight ${
+                          activePeerOnline
+                            ? "font-semibold text-emerald-600 dark:text-emerald-400"
+                            : "text-ink-500 dark:text-neutral-400"
+                        }`}
+                      >
+                        {peerStatus}
+                      </span>
+                    )}
                   </span>
                 </button>
               ) : (
