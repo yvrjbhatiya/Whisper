@@ -738,8 +738,8 @@ function Chat({
                       <span
                         className={`block truncate text-xs leading-tight ${
                           activePeerOnline
-                            ? "font-semibold text-emerald-600 dark:text-emerald-400"
-                            : "text-ink-500 dark:text-neutral-400"
+                            ? "text-ink-800 dark:text-neutral-400 ml-1 "
+                            : "text-ink-800 dark:text-neutral-400 ml-1"
                         }`}
                       >
                         {peerStatus}

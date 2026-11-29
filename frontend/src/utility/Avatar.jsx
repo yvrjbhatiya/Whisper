@@ -11,7 +11,7 @@ function Avatar({ avatar, size = 32, className = "" }) {
       <span
         aria-hidden="true"
         className={`inline-block shrink-0 select-none overflow-hidden rounded-full ${className}`}
-        style={{ width: size, height: size, background: picked.bg }}
+        style={{ width: size, height: size, background: picked.bg,}}
       >
         <svg viewBox="0 0 64 64" width="100%" height="100%" role="img" aria-label={picked.label}>
           {picked.art}

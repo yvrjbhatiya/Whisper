@@ -81,73 +81,85 @@ function Sidebar({
     const online = room.isDirect && room.peerId ? presence[String(room.peerId)] : false;
 
     return (
-      <li key={room.name} className="group flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => joinRoom(room)}
-          aria-current={active ? "page" : undefined}
-          className={`flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
-            active
-              ? "bg-iris-600 text-white "
-              : "bg-fog-100 text-ink-700 hover:bg-fog-200 dark:bg-black/30 dark:text-neutral-200 dark:hover:bg-white/10"
+     <li key={room.name} className="group flex items-center gap-2">
+  <button
+    type="button"
+    onClick={() => joinRoom(room)}
+    aria-current={active ? "page" : undefined}
+    className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
+      active
+        ? "bg-iris-600 text-white"
+        : "bg-fog-100 text-ink-700 hover:bg-fog-200 dark:bg-black/30 dark:text-neutral-200 dark:hover:bg-white/10"
+    }`}
+  >
+    {room.isDirect ? (
+      <span className="flex shrink-0 items-center">
+        <Avatar
+          name={room.peerUsername || room.displayName}
+          avatar={room.peerAvatar}
+          size={28}
+        />
+      </span>
+    ) : (
+      <span
+        className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${
+          active
+            ? "bg-white/20 text-white"
+            : room.isPrivate
+              ? "bg-ember-500/10 text-ember-500"
+              : "bg-iris-500/10 text-iris-500"
+        }`}
+      >
+        <Icon size={15} />
+      </span>
+    )}
+
+    <span className="min-w-0 flex-1">
+      {/* avatar | name | green dot all stay on one line */}
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate text-sm font-semibold">
+          {room.displayName || room.name}
+        </span>
+
+        {online && (
+          <span
+            className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"
+            title="Online"
+            aria-label="Online"
+          />
+        )}
+      </span>
+
+      {room.isPrivate && room.inviteId && (
+        <span
+          className={`mt-0.5 block truncate text-[10px] tracking-wider ${
+            active ? "text-white/70" : "text-ink-600/75 dark:text-neutral-300/80"
           }`}
         >
-          {room.isDirect ? (
-            <span className="relative shrink-0">
-              <Avatar
-                name={room.peerUsername || room.displayName}
-                avatar={room.peerAvatar}
-                size={32}
-                className={active ? "ring-2 ring-white/80" : ""}
-              />
-              {online && (
-                <span
-                  className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 bg-emerald-500 ${
-                    active ? "border-iris-600" : "border-fog-100 dark:border-coal"
-                  }`}
-                  title="Online"
-                />
-              )}
-            </span>
-          ) : (
-            <span
-              className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${
-                active ? "bg-white/20 text-white" : room.isPrivate ? "bg-ember-500/10 text-ember-500" : "bg-iris-500/10 text-iris-500"
-              }`}
-            >
-              <Icon size={16} />
-            </span>
-          )}
+          ID: {room.inviteId}
+        </span>
+      )}
+    </span>
 
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-semibold">{room.displayName || room.name}</span>
+    {room.unreadCount > 0 && !active && (
+      <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-ember-500 px-1 text-[10px] font-bold text-white">
+        {room.unreadCount > 99 ? "99+" : room.unreadCount}
+      </span>
+    )}
+  </button>
 
-            {room.isPrivate && room.inviteId && (
-              <span className={`mt-0.5 block truncate text-[10px] tracking-wider ${active ? "text-white/70" : "text-ink-600/75 dark:text-neutral-300/80"}`}>
-                ID: {room.inviteId}
-              </span>
-            )}
-          </span>
-
-          {room.unreadCount > 0 && !active && (
-            <span className="grid h-5 min-w-5 place-items-center rounded-full bg-ember-500 px-1 text-[10px] font-bold text-white">
-              {room.unreadCount > 99 ? "99+" : room.unreadCount}
-            </span>
-          )}
-        </button>
-
-        {room.isPrivate && room.isOwner && (
-          <button
-            type="button"
-            onClick={() => deleteRoom(room)}
-            aria-label={`Delete ${room.name}`}
-            title="Delete room"
-            className="rounded-lg p-2 text-red-500 opacity-70 transition hover:bg-red-500/10 hover:opacity-100"
-          >
-            <FiTrash2 size={15} />
-          </button>
-        )}
-      </li>
+  {room.isPrivate && room.isOwner && (
+    <button
+      type="button"
+      onClick={() => deleteRoom(room)}
+      aria-label={`Delete ${room.name}`}
+      title="Delete room"
+      className="rounded-lg p-2 text-red-500 opacity-70 transition hover:bg-red-500/10 hover:opacity-100"
+    >
+      <FiTrash2 size={15} />
+    </button>
+  )}
+</li>
     );
   };
 
