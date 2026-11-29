@@ -95,7 +95,7 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
                 >
                   <Avatar name={member.displayName} avatar={member.avatar} size={36} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">{member.displayName}</span>
+                    <span className="block truncate text-sm font-semibold capitalize">{member.displayName}</span>
                     <span className="block truncate text-xs text-ink-500 dark:text-neutral-400">@{member.username}</span>
                   </span>
                 </button>

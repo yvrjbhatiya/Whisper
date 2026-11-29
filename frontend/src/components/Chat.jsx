@@ -108,12 +108,42 @@ function Chat({
   roomsRef.current = rooms;
   profilesRef.current = profiles;
 
+  // Marks the open room as read, but only while the chat is really on screen
+  // (tab visible, not on the room-details or profile page).
+  const markCurrentRoomRead = useCallback(() => {
+    const room = roomRef.current;
+
+    if (
+      !room ||
+      document.hidden ||
+      privateRoomPageRef.current ||
+      showProfileRef.current
+    ) {
+      return;
+    }
+
+    socket.emit("markRead", { room });
+
+    setNotifications((previous) =>
+      previous.some((item) => item.room === room)
+        ? previous.filter((item) => item.room !== room)
+        : previous,
+    );
+
+    setRooms((previous) =>
+      previous.some((item) => item.name === room && item.unreadCount)
+        ? previous.map((item) =>
+            item.name === room ? { ...item, unreadCount: 0 } : item,
+          )
+        : previous,
+    );
+  }, []);
+
   useEffect(() => {
     setEditingMessage(null);
   }, [currentRoom]);
 
   useEffect(() => {
-    socket.onAny((event, ...args) => console.log("socket event:", event, args));
     const handlePointerDown = (event) => {
       if (accountRef.current && !accountRef.current.contains(event.target)) {
         setAccountOpen(false);
@@ -263,7 +293,15 @@ function Chat({
 
         if (String(message.userId) !== String(user?.id)) {
           socket.emit("messageReceived", { messageId: message._id });
-          socket.emit("markRead", { room: message.room });
+
+          // Read only if the person can actually see the chat right now.
+          if (
+            !document.hidden &&
+            !privateRoomPageRef.current &&
+            !showProfileRef.current
+          ) {
+            socket.emit("markRead", { room: message.room });
+          }
         }
       }
 
@@ -587,9 +625,9 @@ function Chat({
   useEffect(() => {
     const active = rooms.find((room) => room.name === currentRoom);
 
-    // Mark any room (direct, private or public) as read once it is opened.
+    // Mark any room (direct, private or public) as read once it is on screen.
     if (active && currentRoom && active.unreadCount > 0) {
-      socket.emit("markRead", { room: currentRoom });
+      markCurrentRoomRead();
     }
 
     if (socket.connected) {
@@ -602,6 +640,31 @@ function Chat({
       );
     }
   }, [currentRoom, rooms]);
+
+  // As soon as the chat is on screen (room opened, back from the room page,
+  // tab focused again, new message while viewing) it counts as read:
+  // the notification and unread badge clear automatically.
+  useEffect(() => {
+    markCurrentRoomRead();
+
+    const onVisible = () => {
+      if (!document.hidden) markCurrentRoomRead();
+    };
+
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [
+    currentRoom,
+    privateRoomPage,
+    showProfile,
+    messages.length,
+    markCurrentRoomRead,
+  ]);
 
   const enterRoom = useCallback((roomName) => {
     if (!roomName) return;
@@ -1120,7 +1183,7 @@ function Chat({
                     <Avatar name={username} avatar={user?.avatar} size={40} />
 
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">
+                      <p className="truncate text-sm font-semibold capitalize">
                         {displayName}
                       </p>
 

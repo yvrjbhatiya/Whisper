@@ -127,21 +127,23 @@ function ProfilePage({ user, token, onSave, onBack }) {
         {/* Header card: big avatar + current identity */}
         <section className="overflow-hidden rounded-2xl border border-fog-300 bg-white shadow-sm dark:border-white/15 dark:bg-coal">
           <div
-            className="h-24 transition-colors duration-300"
+            className="h-10 transition-colors duration-300"
             style={{ background: picked ? `linear-gradient(135deg, ${picked.bg}, #3e49a6)` : "linear-gradient(135deg,#7487ff,#3e49a6)" }}
           />
-          <div className="flex items-end gap-4 px-5 pb-5">
+          <div className="flex items-end gap-5 px-5 pb-5">
             <Avatar
               name={form.username}
               avatar={form.avatar}
               size={88}
               className="-mt-11 ring-4 ring-white dark:ring-coal"
             />
-            <div className="min-w-0 pb-1">
-              <p className="truncate font-display text-xl font-bold text-ink-900 dark:text-white">
+            <div className="min-w-0 pb-1 mb-1">
+              <p className="truncate font-display text-3xl font-bold text-ink-900 dark:text-white capitalize">
                 {form.displayName.trim() || "Your name"}
               </p>
-              <p className="truncate text-sm font-medium text-iris-600 dark:text-iris-300">@{form.username.trim() || "username"}</p>
+              <span className="inline-block max-w-full truncate rounded-full bg-iris-500/10 px-2.5 py-0.5 text-xs font-semibold text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
+                @{form.username.trim() || "username"}
+              </span>
             </div>
           </div>
         </section>
