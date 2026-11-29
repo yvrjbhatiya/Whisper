@@ -13,6 +13,8 @@ export default {
         ink: { 950: "#0a0c17", 900: "#0e1120", 800: "#0e1018", 700: "#2a3157", 600: "#38406b", 500: "#59628a", 400: "#68729a" },
         // Light surfaces / dark-mode text
         fog: { 50: "#f5f7fd", 100: "#ebeefb", 200: "#d6dcf0", 300: "#b6c0e0", 400: "#a3aed3", 500: "#8c98c2" },
+        // Dark-theme surfaces: neutral black (no blue cast). Panels sit on `coal` as bg-black/35 shades.
+        coal: { DEFAULT: "#161617", raised: "#212123" },
         // Main brand blue – vivid, passes contrast on both white and dark backgrounds
         iris: { 50: "#eef0ff", 100: "#dfe3ff", 200: "#c3caff", 300: "#9eabff", 400: "#7a8cff", 500: "#3e4dc2", 600: "#3e49a6", 700: "#3d4484", 800: "#2431a0" },
         // Accent for badges / private rooms (was referenced but never defined)

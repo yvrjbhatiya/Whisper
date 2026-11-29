@@ -5,9 +5,9 @@ const mongoose = require("mongoose");
 const AVATARS = require("../config/avatars");
 
 const sessions = new Map();
-// Full profile – only ever sent to the account owner (includes email).
-const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email, displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "" });
-// What *other* people may see: avatar, name, username, bio. Never email.
+// Full profile – only ever sent to the account owner.
+const publicUser = (user) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "" });
+// What *other* people may see: avatar, name, username, bio.
 const publicProfile = (user) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "" });
 const createSession = (user) => {
   const token = crypto.randomBytes(32).toString("hex");
@@ -33,24 +33,21 @@ exports.authenticate = async (req, res, next) => {
 exports.signup = async (req, res) => {
   try {
     const username = req.body.username?.trim().toLowerCase();
-    const email = req.body.email?.trim().toLowerCase();
     const { password } = req.body;
     if (!/^[a-z0-9_]{3,24}$/.test(username || "")) return res.status(400).json({ error: "Use 3–24 letters, numbers, or underscores for your username." });
-    if (!/^\S+@\S+\.\S+$/.test(email || "")) return res.status(400).json({ error: "Enter a valid email address." });
     if (!password || password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
     if (await User.exists({ username })) return res.status(409).json({ error: "That username is already taken." });
-    if (await User.exists({ email })) return res.status(409).json({ error: "An account already uses that email." });
-    const user = await User.create({ username, email, password: await bcrypt.hash(password, 12), displayName: username });
+    const user = await User.create({ username, password: await bcrypt.hash(password, 12), displayName: username });
     res.status(201).json({ user: publicUser(user) });
   } catch { res.status(500).json({ error: "Could not create account." }); }
 };
 
 exports.login = async (req, res) => {
   try {
-    const identity = req.body.identity?.trim().toLowerCase();
+    const username = String(req.body.username ?? req.body.identity ?? "").trim().toLowerCase();
     const { password } = req.body;
-    const user = await User.findOne({ $or: [{ username: identity }, { email: identity }] });
-    if (!user || !(await bcrypt.compare(password || "", user.password))) return res.status(401).json({ error: "Incorrect username/email or password." });
+    const user = await User.findOne({ username });
+    if (!user || !(await bcrypt.compare(password || "", user.password))) return res.status(401).json({ error: "Incorrect username or password." });
     res.json({ token: createSession(user), user: publicUser(user) });
   } catch { res.status(500).json({ error: "Could not sign in." }); }
 };
@@ -105,4 +102,3 @@ exports.getProfiles = async (req, res) => {
     res.json({ profiles: users.map(publicProfile) });
   } catch { res.status(500).json({ error: "Could not load profiles." }); }
 };
-exports.forgotPassword = (req, res) => res.json({ success: true, message: "If that email is registered, a password-reset email has been sent." });

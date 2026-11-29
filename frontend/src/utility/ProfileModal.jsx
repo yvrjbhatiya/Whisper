@@ -48,7 +48,7 @@ function ProfileModal({ userId, token, cached, onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-ink-950/70 px-4 pt-6 pb-4 backdrop-blur-sm animate-fade sm:pt-10"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-6 pb-4 backdrop-blur-sm animate-fade sm:pt-10"
       onMouseDown={(e) =>
         e.target === e.currentTarget && onClose()
       }
@@ -56,14 +56,14 @@ function ProfileModal({ userId, token, cached, onClose }) {
       aria-modal="true"
       aria-label="User profile"
     >
-      <div className="relative w-full max-w-md animate-pop overflow-hidden rounded-3xl border border-fog-300 bg-white shadow-2xl dark:border-ink-600 dark:bg-ink-950">
+      <div className="relative w-full max-w-md animate-pop overflow-hidden rounded-3xl border border-fog-300 bg-white shadow-2xl dark:border-white/10 dark:bg-coal-raised">
 
         {/* Close Button */}
         <button
           type="button"
           onClick={onClose}
           aria-label="Close profile"
-          className="absolute right-4 top-4 z-10 grid h-9 w-9 place-items-center rounded-full bg-fog-100 text-ink-700 transition hover:bg-fog-200 hover:text-ink-950 dark:bg-ink-800 dark:text-fog-200 dark:hover:bg-ink-700"
+          className="absolute right-4 top-4 z-10 grid h-9 w-9 place-items-center rounded-full bg-fog-100 text-ink-700 transition hover:bg-fog-200 hover:text-ink-950 dark:bg-white/10 dark:text-neutral-200 dark:hover:bg-white/15"
         >
           <FiX size={19} />
         </button>
@@ -80,7 +80,7 @@ function ProfileModal({ userId, token, cached, onClose }) {
                   name={profile.username}
                   avatar={profile.avatar}
                   size={65}
-                  className="shrink-0 ring-4 ring-fog-100 dark:ring-ink-800"
+                  className="shrink-0 ring-4 ring-fog-100 dark:ring-coal"
                 />
 
                 {/* Name + Username Right */}
@@ -96,7 +96,7 @@ function ProfileModal({ userId, token, cached, onClose }) {
               </div>
 
               {/* Divider */}
-              <div className="my-6 border-t border-fog-200 dark:border-ink-700" />
+              <div className="my-6 border-t border-fog-200 dark:border-white/10" />
 
               {/* About Section */}
               <div>
@@ -106,15 +106,15 @@ function ProfileModal({ userId, token, cached, onClose }) {
                     className="text-iris-600 dark:text-iris-300"
                   />
 
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-ink-600 dark:text-fog-300">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-ink-600 dark:text-neutral-300">
                     About
                   </h3>
                 </div>
 
-                <div className="min-h-12 rounded-2xl border border-fog-200 bg-fog-100 px-4 py-4 dark:border-ink-700 dark:bg-ink-900">
-                  <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-900 dark:text-fog-100">
+                <div className="min-h-12 rounded-2xl border border-fog-200 bg-fog-100 px-4 py-4 dark:border-white/10 dark:bg-black/30">
+                  <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-900 dark:text-neutral-100">
                     {profile.bio || (
-                      <span className="italic text-ink-600/70 dark:text-fog-300/70">
+                      <span className="italic text-ink-600/70 dark:text-neutral-300/70">
                         No bio yet.
                       </span>
                     )}
@@ -149,9 +149,9 @@ function ProfileModal({ userId, token, cached, onClose }) {
                 </>
               ) : (
                 <>
-                  <div className="mb-4 h-9 w-9 animate-spin rounded-full border-4 border-fog-200 border-t-iris-600 dark:border-ink-700 dark:border-t-iris-400" />
+                  <div className="mb-4 h-9 w-9 animate-spin rounded-full border-4 border-fog-200 border-t-iris-600 dark:border-white/10 dark:border-t-iris-400" />
 
-                  <p className="text-sm font-medium text-ink-600 dark:text-fog-300">
+                  <p className="text-sm font-medium text-ink-600 dark:text-neutral-300">
                     Loading profile...
                   </p>
                 </>

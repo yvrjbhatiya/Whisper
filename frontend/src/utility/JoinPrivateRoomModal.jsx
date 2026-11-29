@@ -26,7 +26,7 @@ function JoinPrivateRoomModal({ onJoin, onClose }) {
         <div className="space-y-2">
           <label
             htmlFor="inviteId"
-            className="block text-sm font-semibold text-ink-700 dark:text-fog-200"
+            className="block text-sm font-semibold text-ink-700 dark:text-neutral-200"
           >
             Room ID
           </label>
@@ -47,7 +47,7 @@ function JoinPrivateRoomModal({ onJoin, onClose }) {
             className={`${fieldClass} h-12 w-full tracking-widest uppercase`}
           />
 
-          <p className="text-xs text-ink-400 dark:text-fog-500">
+          <p className="text-xs text-ink-400 dark:text-neutral-500">
             Enter the 8-character invitation ID.
           </p>
         </div>
@@ -56,7 +56,7 @@ function JoinPrivateRoomModal({ onJoin, onClose }) {
         <div className="space-y-2">
           <label
             htmlFor="roomPassword"
-            className="block text-sm font-semibold text-ink-700 dark:text-fog-200"
+            className="block text-sm font-semibold text-ink-700 dark:text-neutral-200"
           >
             Room password
           </label>
@@ -74,7 +74,7 @@ function JoinPrivateRoomModal({ onJoin, onClose }) {
         </div>
 
         {/* Actions */}
-        <div className="flex flex-col-reverse gap-2 border-t border-fog-200 pt-4 dark:border-ink-700 sm:flex-row sm:justify-end">
+        <div className="flex flex-col-reverse gap-2 border-t border-fog-200 pt-4 dark:border-white/10 sm:flex-row sm:justify-end">
           <button
             type="button"
             onClick={onClose}

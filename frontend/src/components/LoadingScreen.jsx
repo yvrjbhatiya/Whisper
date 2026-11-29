@@ -3,7 +3,7 @@ import logo from "../images/logo.png";
 
 function LoadingScreen() {
   return (
-    <div className="aurora flex h-app flex-col items-center justify-center gap-7 bg-fog-50 dark:bg-ink-900">
+    <div className="aurora flex h-app flex-col items-center justify-center gap-7 bg-fog-50 dark:bg-coal">
       <img
         src={logo}
         alt="Whisper"

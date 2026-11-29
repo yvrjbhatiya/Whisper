@@ -2,8 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import Chat from "./components/Chat";
 import LoginForm from "./components/LoginForm";
 import LoadingScreen from "./components/LoadingScreen";
-import { ToastContainer } from "react-toastify";
-import { notify } from "./lib/notify";
+import { notify, Toaster } from "./lib/notify";
 
 const IDLE_LOGOUT_MS = 15 * 60 * 1000;
 
@@ -52,7 +51,7 @@ function App() {
 
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", isDarkTheme ? "#0f1016" : "#f7f8fc");
+      ?.setAttribute("content", isDarkTheme ? "#161617" : "#f7f8fc");
   }, [isDarkTheme]);
 
   // Any request (or the socket) can report an expired/invalid session – sign out once, with a clear message.
@@ -65,6 +64,20 @@ function App() {
     window.addEventListener("whisper:unauthorized", onUnauthorized);
     return () => window.removeEventListener("whisper:unauthorized", onUnauthorized);
   }, [handleLogout]);
+
+  // Safety net: a rejected promise nobody handled should still tell the user something went wrong.
+  useEffect(() => {
+    const onRejection = (event) => {
+      const reason = event.reason;
+      if (reason?.name === "AbortError") return;
+      console.error("Unhandled rejection:", reason);
+      notify.fail(reason, "Something unexpected happened. Please try again.", {
+        toastId: "unhandled-error",
+      });
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => window.removeEventListener("unhandledrejection", onRejection);
+  }, []);
 
   // Signed-in users already have everything they need locally, so skip the splash screen.
   // First-time visitors get a very short one.
@@ -120,17 +133,7 @@ function App() {
   return (
     <>
       {screen}
-      <ToastContainer
-        position="top-center"
-        theme="colored"
-        limit={3}
-        newestOnTop
-        autoClose={4500}
-        pauseOnHover
-        pauseOnFocusLoss={false}
-        closeOnClick
-        draggable
-      />
+      <Toaster />
     </>
   );
 }

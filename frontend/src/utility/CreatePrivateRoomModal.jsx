@@ -10,10 +10,10 @@ function CreatePrivateRoomModal({ createPrivateRoom, onClose, defaultPrivate = f
   const submit = (e) => {
     e.preventDefault();
     if (!roomName.trim()) {
-      notify.error("Enter a room name.");
+      notify.error("Give your room a name to continue.", { title: "Room name missing" });
       return;
     }
-    if (isPrivate && password.length < 6) { notify.error("Use at least 6 characters for the room password."); return; }
+    if (isPrivate && password.length < 6) { notify.error("Use at least 6 characters.", { title: "Password too short" }); return; }
     createPrivateRoom(roomName.trim(), isPrivate, password);
   };
 

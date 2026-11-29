@@ -14,6 +14,7 @@ import {
 import socket from "../socket";
 import { notify } from "../lib/notify";
 import { API_URL } from "../lib/config";
+import { ApiError } from "../lib/api";
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 const MAX_FILES = 10,
   MAX_FILE_SIZE = 25 * 1024 * 1024;
@@ -37,6 +38,7 @@ function InputBox({
     fileRef = useRef(null),
     imageRef = useRef(null),
     recorderRef = useRef(null),
+    sendRef = useRef(null),
     streamRef = useRef(null),
     chunksRef = useRef([]);
   const resize = () => {
@@ -48,11 +50,17 @@ function InputBox({
   const addFiles = (list) => {
     const picked = Array.from(list || []);
     const large = picked.find((f) => f.size > MAX_FILE_SIZE);
-    if (large) return notify.error(`“${large.name}” is larger than 25 MB.`);
+    if (large)
+      return notify.error(`“${large.name}” is larger than 25 MB.`, {
+        title: "File too large",
+        icon: "blocked",
+      });
     setFiles((old) => {
       const all = [...old, ...picked].slice(0, MAX_FILES);
       if (all.length < old.length + picked.length)
-        notify.info(`You can send up to ${MAX_FILES} attachments at once.`);
+        notify.info(`You can send up to ${MAX_FILES} attachments at once.`, {
+          title: "Attachment limit reached",
+        });
       return all;
     });
   };
@@ -81,7 +89,10 @@ function InputBox({
   const record = async () => {
     if (recording) return recorderRef.current?.stop();
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
-      return notify.error("Voice recording is not supported by this browser.");
+      return notify.error("Try a different browser to record voice messages.", {
+        title: "Recording not supported",
+        icon: "blocked",
+      });
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
@@ -105,23 +116,41 @@ function InputBox({
       recorder.start();
       setRecording(true);
       setShowEmoji(false);
-    } catch {
+    } catch (error) {
+      const noMic = error?.name === "NotFoundError" || error?.name === "OverconstrainedError";
       notify.error(
-        "Microphone permission is needed to record a voice message.",
+        noMic
+          ? "Connect a microphone and try again."
+          : "Allow microphone access in your browser settings to record.",
+        { title: noMic ? "No microphone found" : "Microphone blocked", icon: noMic ? "blocked" : "lock" },
       );
     }
   };
   const upload = async (file) => {
     const form = new FormData();
     form.append("file", file);
-    const response = await fetch(`${API_URL}/api/uploads/attachment`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-      body: form,
-    });
+    let response;
+    try {
+      response = await fetch(`${API_URL}/api/uploads/attachment`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+    } catch {
+      // fetch only throws when no response arrived at all
+      throw new ApiError(
+        navigator.onLine === false ? "You're offline." : "Can't reach the server.",
+        { code: navigator.onLine === false ? "offline" : "network" },
+      );
+    }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok)
-      throw new Error(data.error || `Could not upload ${file.name}.`);
+    if (!response.ok) {
+      if (response.status === 401) window.dispatchEvent(new Event("whisper:unauthorized"));
+      throw new ApiError(data.error || `Could not upload ${file.name}.`, {
+        status: response.status,
+        code: "http",
+      });
+    }
     return data.attachment;
   };
   const clear = () => {
@@ -146,8 +175,18 @@ function InputBox({
       return onLeave?.();
     }
     if (!socket.connected)
-      return notify.error("Can't send – you're not connected.");
+      return notify.error("Wait for the connection to come back, then try again.", {
+        title: "Can't send right now",
+        icon: "offline",
+        toastId: "not-connected",
+      });
     setSending(true);
+    // Uploads can take a while – show progress instead of leaving the user guessing.
+    const uploadToast = files.length
+      ? notify.loading(files.length > 1 ? `Uploading ${files.length} files…` : `Uploading ${files[0].name}…`, {
+          toastId: "uploading",
+        })
+      : null;
     try {
       socket.emit("sendMessage", {
         message: {
@@ -158,11 +197,18 @@ function InputBox({
       });
       clear();
     } catch (e) {
-      notify.error(e.message || "Your attachments could not be uploaded.");
+      // A 401 already triggers the global "session expired" toast.
+      if (e.status !== 401)
+        notify.fail(e, "Your attachments could not be uploaded.", {
+          title: e.code ? undefined : "Upload failed",
+          action: { label: "Try again", onClick: () => sendRef.current?.() },
+        });
     } finally {
+      if (uploadToast) notify.dismiss(uploadToast);
       setSending(false);
     }
   };
+  sendRef.current = send; // "Try again" on a failed upload always uses the latest draft
   const enabled = Boolean(message.trim() || files.length) && !sending;
   return (
     <div className="safe-b px-3  pt-2 sm:px-5 ">
@@ -189,7 +235,7 @@ function InputBox({
           }}
         />
         {editing && (
-          <div className="mx-3 flex items-center gap-3 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 pb-4 pt-2.5 text-ink-800 dark:text-fog-100">
+          <div className="mx-3 flex items-center gap-3 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 pb-4 pt-2.5 text-ink-800 dark:text-neutral-100">
             <FiEdit2 />
             <span className="flex-1 text-sm">Editing message</span>
             <button
@@ -203,11 +249,11 @@ function InputBox({
           </div>
         )}
         {files.length > 0 && (
-          <div className="flex flex-wrap gap-2 rounded-t-2xl border border-b-0 border-fog-200 bg-fog-100 px-3 py-2 dark:border-ink-700 dark:bg-ink-800">
+          <div className="flex flex-wrap gap-2 rounded-t-2xl border border-b-0 border-fog-200 bg-fog-100 px-3 py-2 dark:border-white/10 dark:bg-black/35">
             {files.map((f, i) => (
               <div
                 key={`${f.name}-${i}`}
-                className="flex max-w-full items-center gap-2 rounded-lg bg-fog-200 py-1 pl-2 pr-1 text-xs text-ink-800 dark:bg-ink-700 dark:text-fog-100"
+                className="flex max-w-full items-center gap-2 rounded-lg bg-fog-200 py-1 pl-2 pr-1 text-xs text-ink-800 dark:bg-white/10 dark:text-neutral-100"
               >
                 <span className="truncate">
                   {f.name} · {Math.max(1, Math.ceil(f.size / 1024))} KB
@@ -225,14 +271,14 @@ function InputBox({
         )}
         <div
           ref={composerRef}
-          className={`relative z-10 flex items-end gap-1.5 rounded-[26px] border bg-fog-100 p-1.5 dark:bg-ink-800 ${editing ? "border-iris-500" : "border-fog-200 dark:border-ink-700"}`}
+          className={`relative z-10 flex items-end gap-1.5 rounded-[26px] border bg-fog-100 p-1.5 dark:bg-black/35 ${editing ? "border-iris-500" : "border-fog-200 dark:border-white/10"}`}
         >
           <div className="flex shrink-0 items-center">
             <button
               disabled={!!editing}
               onClick={() => fileRef.current?.click()}
               title="Attach files"
-              className="grid h-9 w-8 place-items-center rounded-full text-ink-600 transition hover:bg-fog-200 disabled:opacity-40 dark:text-fog-300 dark:hover:bg-ink-700"
+              className="grid h-9 w-8 place-items-center rounded-full text-ink-600 transition hover:bg-fog-200 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"
             >
               <FiPaperclip size={17} />
             </button>
@@ -240,7 +286,7 @@ function InputBox({
               disabled={!!editing}
               onClick={() => imageRef.current?.click()}
               title="Attach images"
-              className="grid h-9 w-8 place-items-center rounded-full text-ink-600 transition hover:bg-fog-200 disabled:opacity-40 dark:text-fog-300 dark:hover:bg-ink-700"
+              className="grid h-9 w-8 place-items-center rounded-full text-ink-600 transition hover:bg-fog-200 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"
             >
               <FiImage size={17} />
             </button>
@@ -248,7 +294,7 @@ function InputBox({
               disabled={!!editing || sending}
               onClick={record}
               title={recording ? "Stop recording" : "Record voice message"}
-              className={`grid h-9 w-8 place-items-center rounded-full transition ${recording ? "animate-pulse text-red-500 hover:bg-red-500/10" : "text-ink-600 hover:bg-fog-200 dark:text-fog-300 dark:hover:bg-ink-700"}`}
+              className={`grid h-9 w-8 place-items-center rounded-full transition ${recording ? "animate-pulse text-red-500 hover:bg-red-500/10" : "text-ink-600 hover:bg-fog-200 dark:text-neutral-300 dark:hover:bg-white/10"}`}
             >
               {recording ? <FiSquare size={16} /> : <FiMic size={17} />}
             </button>
@@ -262,7 +308,7 @@ function InputBox({
                 setShowEmoji((x) => !x);
               }}
               title="Insert emoji"
-              className="grid h-9 w-8 place-items-center rounded-full text-ink-600 transition hover:bg-fog-200 dark:text-fog-300 dark:hover:bg-ink-700"
+              className="grid h-9 w-8 place-items-center rounded-full text-ink-600 transition hover:bg-fog-200 dark:text-neutral-300 dark:hover:bg-white/10"
             >
               <FiSmile size={18} />
             </button>
@@ -270,7 +316,7 @@ function InputBox({
           {showEmoji && (
             <div className="absolute bottom-full left-0 z-20 mb-3 w-[min(350px,calc(100vw-1.5rem))] overflow-hidden rounded-2xl shadow-2xl">
               <Suspense
-                fallback={<div className="h-80 bg-fog-100 dark:bg-ink-800" />}
+                fallback={<div className="h-80 bg-fog-100 dark:bg-black/35" />}
               >
                 <EmojiPicker
                   onEmojiClick={({ emoji }) =>
@@ -314,13 +360,13 @@ function InputBox({
                 }
               }}
               placeholder={editing ? "Edit your message…" : "Write something…"}
-              className="block max-h-[140px] min-h-[38px] w-full resize-none rounded-2xl bg-fog-200/80 px-3 py-2 text-[15px] text-ink-800 placeholder:text-ink-500 outline-none dark:bg-ink-900/80 dark:text-fog-100 dark:placeholder:text-fog-400"
+              className="block max-h-[140px] min-h-[38px] w-full resize-none rounded-2xl bg-fog-200/80 px-3 py-2 text-[15px] text-ink-800 placeholder:text-ink-500 outline-none dark:bg-black/30 dark:text-neutral-100 dark:placeholder:text-neutral-400"
             />
           </div>
           <button
             onClick={send}
             disabled={!enabled}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-iris-500 to-iris-700 text-white disabled:bg-fog-200 disabled:from-fog-200 disabled:to-fog-200 disabled:text-ink-400 dark:disabled:bg-ink-700 dark:disabled:from-ink-700 dark:disabled:to-ink-700 dark:disabled:text-fog-500"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-iris-500 to-iris-700 text-white disabled:bg-fog-200 disabled:from-fog-200 disabled:to-fog-200 disabled:text-ink-400 dark:disabled:bg-neutral-700 dark:disabled:from-neutral-700 dark:disabled:to-neutral-700 dark:disabled:text-neutral-500"
           >
             {sending ? (
               <FiLoader className="animate-spin" />

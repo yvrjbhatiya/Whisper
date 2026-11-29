@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FiArrowLeft, FiSave, FiCheck, FiMail, FiLock, FiEye, FiAlertCircle } from "react-icons/fi";
+import { FiArrowLeft, FiSave, FiCheck, FiEye, FiAlertCircle } from "react-icons/fi";
 import { notify } from "../lib/notify";
 import { apiFetch } from "../lib/api";
 import { AVATARS, getAvatar } from "../lib/avatars";
@@ -9,10 +9,10 @@ const BIO_MAX = 180;
 const NAME_MAX = 40;
 
 const fieldClass =
-  "w-full rounded-xl border border-fog-300 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-iris-500 focus:ring-4 focus:ring-iris-500/20 dark:border-ink-600 dark:bg-ink-900 dark:text-white dark:placeholder:text-fog-300/50";
+  "w-full rounded-xl border border-fog-300 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-iris-500 focus:ring-4 focus:ring-iris-500/20 dark:border-white/15 dark:bg-black/30 dark:text-white dark:placeholder:text-neutral-300/50";
 
 const fieldErrorClass =
-  "w-full rounded-xl border border-red-500 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-red-500 focus:ring-4 focus:ring-red-500/20 dark:bg-ink-900 dark:text-white dark:placeholder:text-fog-300/50";
+  "w-full rounded-xl border border-red-500 bg-white px-4 py-3 text-base text-ink-900 outline-none transition placeholder:text-ink-600/55 focus:border-red-500 focus:ring-4 focus:ring-red-500/20 dark:bg-black/30 dark:text-white dark:placeholder:text-neutral-300/50";
 
 function Field({ label, hint, error, children, right }) {
   return (
@@ -27,7 +27,7 @@ function Field({ label, hint, error, children, right }) {
           <FiAlertCircle className="shrink-0" /> {error}
         </p>
       ) : (
-        hint && <p className="mt-1.5 text-xs text-ink-600/75 dark:text-fog-300/75">{hint}</p>
+        hint && <p className="mt-1.5 text-xs text-ink-600/75 dark:text-neutral-300/75">{hint}</p>
       )}
     </div>
   );
@@ -92,23 +92,25 @@ function ProfilePage({ user, token, onSave, onBack }) {
         throw new Error("The server didn't save your changes – it's still running the old backend. Redeploy the updated backend, then try again.");
       }
       onSave(data.user); // replace the optimistic copy with what the server confirmed
-      notify.success("Profile updated.");
+      notify.success("Your changes are saved.", { title: "Profile updated" });
       onBack();
     } catch (error) {
       onSave(previousUser); // roll back so the UI matches what's really saved
       if (error.status === 409) setServerError({ username: error.message }); // username already taken
-      notify.error(error.message || "Couldn't update profile.");
+      notify.fail(error, "Couldn't update your profile.", {
+        title: error.status === 409 ? "Username taken" : undefined,
+      });
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="scroll-thin flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-ink-900 sm:p-8">
+    <div className="scroll-thin flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-coal sm:p-8">
       <button
         type="button"
         onClick={onBack}
-        className="mb-6 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-500 transition hover:bg-red-500/10 hover:text-red-500 dark:text-fog-300"
+        className="mb-6 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-500 transition hover:bg-red-500/10 hover:text-red-500 dark:text-neutral-300"
       >
         <FiArrowLeft size={24} /> 
       </button>
@@ -116,13 +118,13 @@ function ProfilePage({ user, token, onSave, onBack }) {
       <form onSubmit={save} className="mx-auto w-full max-w-2xl space-y-5">
         <div>
           <h1 className="font-display text-3xl font-extrabold text-ink-900 dark:text-white">Your profile</h1>
-          <p className="mt-1.5 text-sm text-ink-600/80 dark:text-fog-300/80">
+          <p className="mt-1.5 text-sm text-ink-600/80 dark:text-neutral-300/80">
             Choose how you appear to everyone on Whisper.
           </p>
         </div>
 
         {/* Header card: big avatar + current identity */}
-        <section className="overflow-hidden rounded-2xl border border-fog-300 bg-white shadow-sm dark:border-ink-600 dark:bg-ink-950">
+        <section className="overflow-hidden rounded-2xl border border-fog-300 bg-white shadow-sm dark:border-white/15 dark:bg-black/35">
           <div
             className="h-24 transition-colors duration-300"
             style={{ background: picked ? `linear-gradient(135deg, ${picked.bg}, #3e49a6)` : "linear-gradient(135deg,#7487ff,#3e49a6)" }}
@@ -132,7 +134,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
               name={form.username}
               avatar={form.avatar}
               size={88}
-              className="-mt-11 ring-4 ring-white dark:ring-ink-950"
+              className="-mt-11 ring-4 ring-white dark:ring-coal"
             />
             <div className="min-w-0 pb-1">
               <p className="truncate font-display text-xl font-bold text-ink-900 dark:text-white">
@@ -144,9 +146,9 @@ function ProfilePage({ user, token, onSave, onBack }) {
         </section>
 
         {/* Avatar picker */}
-        <section className="rounded-2xl border border-fog-300 bg-white p-5 dark:border-ink-600 dark:bg-ink-950">
+        <section className="rounded-2xl border border-fog-300 bg-white p-5 dark:border-white/15 dark:bg-black/35">
           <h2 className="text-sm font-semibold text-ink-900 dark:text-white">Choose your avatar</h2>
-          <p className="mt-1 text-xs text-ink-600/75 dark:text-fog-300/75">Pick one of 12 characters.</p>
+          <p className="mt-1 text-xs text-ink-600/75 dark:text-neutral-300/75">Pick one of 12 characters.</p>
           <div className="mt-4 grid grid-cols-4 gap-3 sm:grid-cols-6" role="radiogroup" aria-label="Avatar">
             {AVATARS.map((item) => {
               const selected = form.avatar === item.id;
@@ -162,12 +164,12 @@ function ProfilePage({ user, token, onSave, onBack }) {
                   className={`relative mx-auto rounded-full p-1 transition active:scale-95 ${
                     selected
                       ? "bg-iris-500 shadow-lg shadow-iris-500/30"
-                      : "bg-transparent hover:bg-fog-200 dark:hover:bg-ink-700"
+                      : "bg-transparent hover:bg-fog-200 dark:hover:bg-white/10"
                   }`}
                 >
-                  <Avatar name={item.label} avatar={item.id} size={56} className="ring-2 ring-white dark:ring-ink-950" />
+                  <Avatar name={item.label} avatar={item.id} size={56} className="ring-2 ring-white dark:ring-coal" />
                   {selected && (
-                    <span className="absolute -bottom-0.5 -right-0.5 grid h-5 w-5 place-items-center rounded-full bg-iris-600 text-white ring-2 ring-white dark:ring-ink-950">
+                    <span className="absolute -bottom-0.5 -right-0.5 grid h-5 w-5 place-items-center rounded-full bg-iris-600 text-white ring-2 ring-white dark:ring-coal">
                       <FiCheck size={12} strokeWidth={4} />
                     </span>
                   )}
@@ -178,7 +180,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
         </section>
 
         {/* Details */}
-        <section className="space-y-5 rounded-2xl border border-fog-300 bg-white p-5 dark:border-ink-600 dark:bg-ink-950">
+        <section className="space-y-5 rounded-2xl border border-fog-300 bg-white p-5 dark:border-white/15 dark:bg-black/35">
           <Field label="Name" hint="Shown next to your messages." error={nameError}>
             <input
               maxLength={NAME_MAX}
@@ -191,7 +193,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
 
           <Field label="Username" hint="3–24 letters, numbers, or underscores. Must be unique. People use it to message you." error={usernameError}>
             <div className="relative">
-              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-semibold text-ink-600/70 dark:text-fog-300/70">@</span>
+              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-semibold text-ink-600/70 dark:text-neutral-300/70">@</span>
               <input
                 maxLength={24}
                 value={form.username}
@@ -204,7 +206,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
           <Field
             label="Bio"
             right={
-              <span className={`text-xs font-medium ${form.bio.length > BIO_MAX - 20 ? "text-ember-500" : "text-ink-600/70 dark:text-fog-300/70"}`}>
+              <span className={`text-xs font-medium ${form.bio.length > BIO_MAX - 20 ? "text-ember-500" : "text-ink-600/70 dark:text-neutral-300/70"}`}>
                 {form.bio.length}/{BIO_MAX}
               </span>
             }
@@ -218,18 +220,10 @@ function ProfilePage({ user, token, onSave, onBack }) {
               className={`${fieldClass} resize-none leading-relaxed`}
             />
           </Field>
-
-          <Field label="Email" hint="Only you can see this. It can't be changed here.">
-            <div className="flex items-center gap-2.5 rounded-xl border border-fog-300 bg-fog-100 px-4 py-3 text-sm text-ink-700 dark:border-ink-600 dark:bg-ink-900 dark:text-fog-200">
-              <FiMail className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate">{user.email}</span>
-              <FiLock className="shrink-0 opacity-60" title="Private" />
-            </div>
-          </Field>
         </section>
 
-        <p className="flex items-center gap-2 text-xs text-ink-600/80 dark:text-fog-300/80">
-          <FiEye className="shrink-0" /> Other people can see your avatar, name, username and bio — never your email.
+        <p className="flex items-center gap-2 text-xs text-ink-600/80 dark:text-neutral-300/80">
+          <FiEye className="shrink-0" /> Other people can see your avatar, name, username and bio.
         </p>
 
         <div className="flex items-center gap-3 pb-6">
@@ -243,7 +237,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
             <button
               type="button"
               onClick={() => setForm(initial)}
-              className="rounded-xl px-4 py-3 text-sm font-semibold text-ink-700 transition hover:bg-fog-200 dark:text-fog-200 dark:hover:bg-ink-700"
+              className="rounded-xl px-4 py-3 text-sm font-semibold text-ink-700 transition hover:bg-fog-200 dark:text-neutral-200 dark:hover:bg-white/10"
             >
               Reset
             </button>

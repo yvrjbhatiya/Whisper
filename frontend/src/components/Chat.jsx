@@ -14,7 +14,7 @@ import {
   FiBell,
   FiX,
 } from "react-icons/fi";
-import { notify } from "../lib/notify";
+import { notify, isRetryable } from "../lib/notify";
 import { apiFetch } from "../lib/api";
 import socket from "../socket";
 import Sidebar from "../utility/Sidebar";
@@ -193,7 +193,7 @@ function Chat({
         ].slice(0, 20),
       );
 
-      notify.info(`New message from ${notice.title}`, { autoClose: 3500 });
+      notify.message(notice.title, { toastId: `dm-${notice.id}` });
       loadRooms();
     };
 
@@ -252,6 +252,8 @@ function Chat({
     const markDown = (message) => {
       wasDown = true;
       notify.warning(message, {
+        title: "Connection lost",
+        icon: "offline",
         toastId: "socket-down",
         autoClose: false,
       });
@@ -261,13 +263,13 @@ function Chat({
       if (!wasDown) return;
       wasDown = false;
       notify.dismiss("socket-down");
-      notify.success("Back online.", { toastId: "socket-up" });
+      notify.success("Messages will send again.", { title: "Back online", toastId: "socket-up" });
       loadRooms();
     };
 
     const onDisconnect = (reason) => {
       if (reason === "io client disconnect") return;
-      markDown("Connection lost. Trying to reconnect…");
+      markDown("Trying to reconnect…");
     };
 
     const onConnectError = (error) => {
@@ -280,13 +282,15 @@ function Chat({
     };
 
     const onAppError = ({ message } = {}) =>
-      notify.error(message || "Something went wrong. Please try again.");
+      notify.error(message || "Something went wrong. Please try again.", { title: "Action failed" });
 
     const onOffline = () =>
-      notify.warning(
-        "You're offline. Messages can't be sent until you're back online.",
-        { toastId: "browser-offline", autoClose: false },
-      );
+      notify.warning("Messages can't be sent until you're back online.", {
+        title: "You're offline",
+        icon: "offline",
+        toastId: "browser-offline",
+        autoClose: false,
+      });
 
     const onOnline = () => notify.dismiss("browser-offline");
 
@@ -321,12 +325,13 @@ function Chat({
     return () => socket.disconnect();
   }, [token]);
 
-  const loadRooms = useCallback(() => {
+  const loadRooms = useCallback(function load() {
     apiFetch("/api/rooms", { token })
       .then(setRooms)
       .catch((error) =>
-        notify.error(error.message || "Couldn't load rooms.", {
+        notify.fail(error, "Couldn't load your rooms.", {
           toastId: "rooms-load",
+          action: isRetryable(error) ? { label: "Try again", onClick: load } : undefined,
         }),
       );
   }, [token]);
@@ -416,10 +421,9 @@ function Chat({
       })
       .catch((error) => {
         if (!cancelled) {
-          notify.error(
-            error.message || "Couldn't load earlier messages.",
-            { toastId: "messages-load" },
-          );
+          notify.fail(error, "Couldn't load earlier messages.", {
+            toastId: "messages-load",
+          });
         }
       })
       .finally(() => {
@@ -488,19 +492,19 @@ function Chat({
       .then((data) => {
         if (data?.inviteId) {
           notify.info(
-            `Private room ID: ${data.inviteId}. Share this and the password with guests.`,
-            { autoClose: 12000 },
+            `Room ID: ${data.inviteId}. Share it with the password so guests can join.`,
+            { title: "Private room ready", icon: "lock", autoClose: 12000 },
           );
         }
 
-        notify.success(`Created “${roomName}”.`);
+        notify.success(`“${roomName}” is ready to use.`, { title: "Room created" });
         setShowCreate(false);
         loadRooms();
       })
       .catch((error) =>
-        notify.error(
-          error.message || "Couldn't create the room. Try again.",
-        ),
+        notify.fail(error, "Couldn't create the room. Try again.", {
+          title: error.status === 409 ? "Name already in use" : undefined,
+        }),
       );
   };
 
@@ -514,10 +518,12 @@ function Chat({
         setShowJoinPrivate(false);
         loadRooms();
         enterRoom(data.room.name);
-        notify.success(`Joined ${data.room.name}.`);
+        notify.success(data.room.name, { title: "Joined room" });
       })
       .catch((error) =>
-        notify.error(error.message || "Couldn't join that room."),
+        notify.fail(error, "Couldn't join that room.", {
+          title: error.status === 401 || error.status === 403 ? "Can't join room" : undefined,
+        }),
       );
   };
 
@@ -533,9 +539,9 @@ function Chat({
         enterRoom(data.room.name);
       })
       .catch((error) =>
-        notify.error(
-          error.message || "Couldn't start a direct message.",
-        ),
+        notify.fail(error, "Couldn't start a direct message.", {
+          title: error.status === 404 ? "User not found" : undefined,
+        }),
       );
   };
 
@@ -555,20 +561,19 @@ function Chat({
       .then(() => {
         if (currentRoom === room.name) leaveRoom();
         loadRooms();
-        notify.success(`Deleted ${room.name}.`);
+        notify.success(room.name, { title: "Room deleted" });
       })
-      .catch((error) =>
-        notify.error(error.message || "Couldn't delete that room."),
-      );
+      .catch((error) => notify.fail(error, "Couldn't delete that room."));
   };
 
   const requireConnection = () => {
     if (socket.connected) return true;
 
-    notify.error(
-      "You're not connected to the chat server yet. Please wait a moment and try again.",
-      { toastId: "not-connected" },
-    );
+    notify.error("Please wait a moment and try again.", {
+      title: "Not connected yet",
+      icon: "offline",
+      toastId: "not-connected",
+    });
 
     return false;
   };
@@ -628,10 +633,10 @@ function Chat({
   };
 
   return (
-    <div className="h-app flex min-h-0 overflow-hidden bg-fog-50 text-ink-900 dark:bg-ink-900 dark:text-fog-100">
+    <div className="h-app flex min-h-0 overflow-hidden bg-fog-50 text-ink-900 dark:bg-coal dark:text-neutral-100">
 
       {/* Desktop sidebar */}
-      <div className="hidden min-h-0 w-72 shrink-0 border-r border-fog-200 dark:border-ink-700 md:block lg:w-80">
+      <div className="hidden min-h-0 w-72 shrink-0 border-r border-fog-200 dark:border-white/10 md:block lg:w-80">
         <Sidebar {...sidebarProps} />
       </div>
 
@@ -649,7 +654,7 @@ function Chat({
           type="button"
           tabIndex={sidebarOpen ? 0 : -1}
           aria-label="Close rooms menu"
-          className={`absolute inset-0 h-full w-full cursor-default bg-ink-950/60 backdrop-blur-sm transition-opacity duration-300 ${
+          className={`absolute inset-0 h-full w-full cursor-default bg-black/60 backdrop-blur-sm transition-opacity duration-300 ${
             sidebarOpen ? "opacity-100" : "opacity-0"
           }`}
           onClick={() => setDrawerOpen(false)}
@@ -671,14 +676,14 @@ function Chat({
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
 
         {/* STICKY NAVIGATION HEADER */}
-        <header className="sticky  top-0 z-30 flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 px-6 backdrop-blur-xl dark:border-ink-700 dark:bg-ink-950/95 sm:gap-3 sm:px-4 sm:py-2">
+        <header className="sticky  top-0 z-30 flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 px-6 backdrop-blur-xl dark:border-white/10 dark:bg-black/35 sm:gap-3 sm:px-4 sm:py-2">
 
           {!currentRoom && (
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label="Open rooms"
-              className="shrink-0 rounded-xl px-2 py-2 font-display text-2xl font-extrabold tracking-tight transition active:scale-95 hover:bg-fog-100 dark:text-white dark:hover:bg-ink-700 md:hidden"
+              className="shrink-0 rounded-xl px-2 py-2 font-display text-2xl font-extrabold tracking-tight transition active:scale-95 hover:bg-fog-100 dark:text-white dark:hover:bg-white/10 md:hidden"
             >
               Whisper
             </button>
@@ -771,7 +776,7 @@ function Chat({
                 onClick={() => setNotificationsOpen((open) => !open)}
                 aria-label="Notifications"
                 aria-expanded={notificationsOpen}
-                className="relative grid h-10 w-10 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-fog-200 dark:hover:bg-ink-700"
+                className="relative grid h-10 w-10 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"
               >
                 <FiBell size={19} />
 
@@ -786,7 +791,7 @@ function Chat({
                 <div
                   role="dialog"
                   aria-label="Notifications"
-                  className="absolute inset-x-3 top-full z-50 mt-2 max-h-[min(70vh,420px)] overflow-y-auto rounded-2xl border border-fog-200 bg-white p-2 shadow-xl animate-pop dark:border-ink-700 dark:bg-ink-950 sm:inset-x-auto sm:right-0 sm:top-12 sm:mt-0 sm:w-80"
+                  className="absolute inset-x-3 top-full z-50 mt-2 max-h-[min(70vh,420px)] overflow-y-auto rounded-2xl border border-fog-200 bg-white p-2 shadow-xl animate-pop dark:border-white/10 dark:bg-coal-raised sm:inset-x-auto sm:right-0 sm:top-12 sm:mt-0 sm:w-80"
                 >
                   <div className="flex items-center justify-between px-2 py-1.5">
                     <span className="text-sm font-bold">
@@ -807,7 +812,7 @@ function Chat({
                         onClick={() => setNotificationsOpen(false)}
                         aria-label="Close notifications"
                         title="Close"
-                        className="grid h-8 w-8 place-items-center rounded-lg text-ink-600/80 transition hover:bg-fog-100 dark:text-fog-300 dark:hover:bg-ink-700"
+                        className="grid h-8 w-8 place-items-center rounded-lg text-ink-600/80 transition hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"
                       >
                         <FiX size={16} />
                       </button>
@@ -828,13 +833,13 @@ function Chat({
                           );
                           setNotificationsOpen(false);
                         }}
-                        className="block w-full rounded-xl px-3 py-2.5 text-left transition hover:bg-fog-100 dark:hover:bg-ink-700"
+                        className="block w-full rounded-xl px-3 py-2.5 text-left transition hover:bg-fog-100 dark:hover:bg-white/10"
                       >
                         <span className="block truncate text-sm font-bold">
                           {item.title}
                         </span>
 
-                        <span className="block truncate text-xs text-ink-500 dark:text-fog-400">
+                        <span className="block truncate text-xs text-ink-500 dark:text-neutral-400">
                           {item.text}
                         </span>
                       </button>
@@ -858,7 +863,7 @@ function Chat({
                   : "Switch to dark theme"
               }
               title={isDarkTheme ? "Light theme" : "Dark theme"}
-              className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-ink-700 transition hover:bg-fog-200 dark:bg-ink-700 dark:text-fog-200 dark:hover:bg-ink-600 sm:grid"
+              className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-ink-700 transition hover:bg-fog-200 dark:bg-white/10 dark:text-neutral-200 dark:hover:bg-white/15 sm:grid"
             >
               {isDarkTheme ? <FiSun size={18} /> : <FiMoon size={18} />}
             </button>
@@ -870,7 +875,7 @@ function Chat({
                 onClick={() => setAccountOpen((open) => !open)}
                 aria-expanded={accountOpen}
                 aria-label="Account menu"
-                className="flex h-10 items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-ink-700 sm:px-2"
+                className="flex h-10 items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-white/10 sm:px-2"
               >
                 <Avatar
                   name={username}
@@ -891,8 +896,8 @@ function Chat({
               </button>
 
               {accountOpen && (
-                <div className="absolute right-0 top-12 z-50 w-56 overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 shadow-xl animate-pop dark:border-ink-700 dark:bg-ink-950">
-                  <div className="flex items-center gap-3 border-b border-fog-200 px-3 py-3 dark:border-ink-600">
+                <div className="absolute right-0 top-12 z-50 w-56 overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 shadow-xl animate-pop dark:border-white/10 dark:bg-coal-raised">
+                  <div className="flex items-center gap-3 border-b border-fog-200 px-3 py-3 dark:border-white/15">
                     <Avatar
                       name={username}
                       avatar={user?.avatar}
@@ -919,7 +924,7 @@ function Chat({
                       setAccountOpen(false);
                       setDrawerOpen(false);
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition hover:bg-fog-100 dark:hover:bg-ink-700"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition hover:bg-fog-100 dark:hover:bg-white/10"
                   >
                     <FiUser size={16} />
                     My profile
@@ -932,7 +937,7 @@ function Chat({
                       toggleTheme();
                       setAccountOpen(false);
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition hover:bg-fog-100 dark:hover:bg-ink-700 sm:hidden"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition hover:bg-fog-100 dark:hover:bg-white/10 sm:hidden"
                   >
                     {isDarkTheme ? (
                       <FiSun size={16} />
@@ -1008,7 +1013,7 @@ function Chat({
                   Hey {displayName}, let's whisper!
                 </h2>
 
-                <p className="mt-3 text-ink-600/80 italic dark:text-fog-300/80">
+                <p className="mt-3 text-ink-600/80 italic dark:text-neutral-300/80">
                   Join a room or create your own to start chatting.
                 </p>
 

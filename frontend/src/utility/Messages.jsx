@@ -92,7 +92,7 @@ function Messages({
   let prevDay = null;
 
   return (
-    <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#f2f2f2] dark:bg-[#0b0e1b]">
+    <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#f2f2f2] dark:bg-coal">
       {/* Messages scroll area */}
       <div
         ref={boxRef}
@@ -111,7 +111,7 @@ function Messages({
                   }`}
                 >
                   <div
-                    className="h-14 animate-pulse rounded-2xl bg-fog-200 dark:bg-[#2a3252]"
+                    className="h-14 animate-pulse rounded-2xl bg-fog-200 dark:bg-white/10"
                     style={{ width: `${w}%`, maxWidth: 340 }}
                   />
                 </div>
@@ -130,11 +130,11 @@ function Messages({
                 Welcome to #{currentRoom}
               </h3>
 
-              <p className="mt-2 max-w-xs text-sm leading-relaxed text-ink-600/75 dark:text-fog-300/80">
+              <p className="mt-2 max-w-xs text-sm leading-relaxed text-ink-600/75 dark:text-neutral-300/80">
                 This is your space. Start a conversation and make it yours.
               </p>
 
-              <div className="mt-5 rounded-full border border-fog-200 bg-white px-4 py-2 text-xs font-medium text-ink-600/75 dark:border-ink-700 dark:bg-[#1a2038] dark:text-fog-300/80">
+              <div className="mt-5 rounded-full border border-fog-200 bg-white px-4 py-2 text-xs font-medium text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">
                 Say hello 👋
               </div>
             </div>
@@ -202,13 +202,13 @@ function Messages({
                   {/* Date separator */}
                   {showDay && (
                     <div className="my-4 flex w-full items-center gap-3 sm:gap-4">
-                      <span className="h-px flex-1 bg-fog-200 dark:bg-[#3a4468]" />
+                      <span className="h-px flex-1 bg-fog-200 dark:bg-white/10" />
 
-                      <span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[11px] font-semibold tracking-wide text-ink-600/75 dark:border-[#3a4468] dark:bg-[#1a2038] dark:text-fog-300/80">
+                      <span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[11px] font-semibold tracking-wide text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">
                         {currentDay}
                       </span>
 
-                      <span className="h-px flex-1 bg-fog-200 dark:bg-[#3a4468]" />
+                      <span className="h-px flex-1 bg-fog-200 dark:bg-white/10" />
                     </div>
                   )}
 
@@ -253,7 +253,7 @@ function Messages({
                           className={`flex max-w-full flex-col border border-dashed px-3.5 py-2 text-sm ${bubbleShape} ${
                             mine
                               ? "border-white/40 bg-[#3e49a6] text-white/90"
-                              : "border-fog-300 bg-fog-100/80 text-ink-600/75 dark:border-[#47527a] dark:bg-[#1f2742] dark:text-fog-300/80"
+                              : "border-fog-300 bg-fog-100/80 text-ink-600/75 dark:border-white/15 dark:bg-white/[0.06] dark:text-neutral-300/80"
                           }`}
                         >
                           {showSenderInsideBubble && (
@@ -279,7 +279,7 @@ function Messages({
                               className={`ml-1 inline-flex translate-y-[1px] whitespace-nowrap text-[11px] leading-none ${
                                 mine
                                   ? "text-white/80"
-                                  : "text-ink-600/75 dark:text-fog-300/80"
+                                  : "text-ink-600/75 dark:text-neutral-300/80"
                               }`}
                             >
                               {formatTime(msg.timestamp)}
@@ -305,7 +305,7 @@ function Messages({
                           className={`animate-pop relative flex max-w-full flex-col px-3.5 py-2 text-left text-[15px] leading-[1.45] transition-colors duration-200 ${bubbleShape} ${
                             mine
                               ? "bg-[#3e49a6] text-white"
-                              : "border border-fog-200/80 bg-white text-ink-900 dark:border-[#3a4468] dark:bg-[#1a2038] dark:text-fog-100"
+                              : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-100"
                           } ${
                             mine
                               ? "cursor-pointer active:scale-[0.99]"
@@ -338,7 +338,7 @@ function Messages({
                               className={`ml-2 inline-flex translate-y-[2px] items-center gap-1 whitespace-nowrap text-[11px] leading-none ${
                                 mine
                                   ? "text-white/85"
-                                  : "text-ink-600/75 dark:text-fog-300/80"
+                                  : "text-ink-600/75 dark:text-neutral-300/80"
                               }`}
                             >
                               {msg.edited && "edited · "}
@@ -362,7 +362,7 @@ function Messages({
           type="button"
           onClick={() => scrollToEnd()}
           aria-label="Jump to latest message"
-          className="absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 animate-pop items-center gap-2 rounded-full border border-fog-200 bg-white px-5 py-2.5 text-xs font-bold text-ink-700 transition hover:-translate-y-1 dark:border-[#3a4468] dark:bg-[#1a2038] dark:text-white"
+          className="absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 animate-pop items-center gap-2 rounded-full border border-fog-200 bg-white px-5 py-2.5 text-xs font-bold text-ink-700 transition hover:-translate-y-1 dark:border-white/10 dark:bg-coal-raised dark:text-white"
         >
           <FiArrowDown size={15} />
           New messages
@@ -387,7 +387,7 @@ function Messages({
               }}
             >
               <div
-                className="absolute flex animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-[#1a2038]/95 dark:text-white dark:ring-[#3a4468]"
+                className="absolute flex animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
                 style={{ top, right }}
               >
                 {!confirmDelete ? (
@@ -398,13 +398,13 @@ function Messages({
                         onStartEdit?.(target);
                         setSelected(null);
                       }}
-                      className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors duration-300 hover:bg-fog-100 active:scale-95 dark:hover:bg-[#3a4468]"
+                      className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors duration-300 hover:bg-fog-100 active:scale-95 dark:hover:bg-white/10"
                     >
                       <FiEdit2 size={14} />
                       Edit
                     </button>
 
-                    <span className="mx-0.5 h-4 w-px bg-fog-200 transition-colors duration-300 dark:bg-[#3a4468]" />
+                    <span className="mx-0.5 h-4 w-px bg-fog-200 transition-colors duration-300 dark:bg-white/10" />
 
                     <button
                       type="button"
@@ -425,7 +425,7 @@ function Messages({
                       type="button"
                       onClick={() => setConfirmDelete(false)}
                       aria-label="Cancel"
-                      className="grid h-8 w-8 place-items-center rounded-full transition-colors duration-300 hover:bg-fog-100 active:scale-95 dark:hover:bg-[#3a4468]"
+                      className="grid h-8 w-8 place-items-center rounded-full transition-colors duration-300 hover:bg-fog-100 active:scale-95 dark:hover:bg-white/10"
                     >
                       <FiX size={16} />
                     </button>

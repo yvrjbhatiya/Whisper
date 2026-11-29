@@ -5,14 +5,6 @@
 
 :root {
   color-scheme: light;
-
-  --toastify-color-success: #0f8a5f;
-  --toastify-color-error: #d92d20;
-  --toastify-color-warning: #b54708;
-  --toastify-color-info: #3e49a6;
-  --toastify-font-family: "DM Sans", system-ui, sans-serif;
-  --toastify-toast-min-height: 42px;
-
 }
 
 .dark {
@@ -52,6 +44,14 @@ body {
   border-radius: 8px;
 }
 
+.dark .scroll-thin {
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.dark .scroll-thin::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+}
+
 /* Focus */
 :focus-visible {
   outline-offset: 2px;
@@ -86,6 +86,13 @@ body {
       rgba(85, 99, 240, 0.22),
       transparent 70%
     );
+}
+
+/* Dark theme: soft neutral glow instead of the blue wash */
+.dark .aurora {
+  background:
+    radial-gradient(60% 50% at 15% 8%, rgba(255, 255, 255, 0.055), transparent 70%),
+    radial-gradient(50% 45% at 90% 18%, rgba(255, 255, 255, 0.03), transparent 70%);
 }
 
 /* Loading dots */
@@ -127,83 +134,231 @@ body {
 }
 
 /* ==========================================
-   WHISPER TOAST NOTIFICATIONS
+   WHISPER TOASTS
+   Markup lives in src/lib/notify.jsx. Colours come from CSS variables so one
+   set of rules covers every type in both themes:
+     --wt     accent (RGB triplet)      --wt-fg  readable accent for icon/text
 ========================================== */
 
-/* Toast container */
-
-/* ==========================================
-   WHISPER - COMPACT PILL TOASTS
-========================================== */
-
-.Toastify__toast-container--top-center {
-  top: max(env(safe-area-inset-top), 12px);
+/* Container: centred, never wider than the screen, clear of notches */
+.Toastify__toast-container.Toastify__toast-container--top-center {
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
   left: 50%;
   transform: translateX(-50%);
-  width: fit-content;
-  max-width: calc(100vw - 24px);
+  width: min(380px, calc(100vw - 24px));
+  margin: 0;
   padding: 0;
 }
 
-.Toastify__toast {
-  min-height: 34px;
-  width: fit-content;
-  max-width: 100%;
-  margin: 0 auto 7px;
-  padding: 7px 13px;
+/* Card */
+.Toastify__toast.whisper-toast {
+  --wt: 99 112 255;
+  --fg-l: 67 56 202;
+  --fg-d: 165 180 252;
+  --wt-bg: 255 255 255;
+  --wt-text: 24 24 27;
+  --wt-sub: 82 82 91;
+  --wt-line: 15 15 20;
+  --wt-fg: var(--fg-l);
 
-  border-radius: 999px;
-  border: 1px solid rgba(100, 115, 180, 0.18);
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  min-height: 0;
+  margin: 0 0 10px;
+  padding: 12px 12px 15px;
+  overflow: hidden;
+
+  border: 1px solid rgb(var(--wt-line) / 0.08);
+  border-radius: 18px;
+  background-color: rgb(var(--wt-bg) / 0.94);
+  background-image: linear-gradient(100deg, rgb(var(--wt) / 0.12), transparent 58%);
+  color: rgb(var(--wt-text));
+  box-shadow:
+    0 16px 36px -12px rgb(15 15 20 / 0.3),
+    0 2px 8px rgb(15 15 20 / 0.06);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
 
   font-family: "DM Sans", system-ui, sans-serif;
-  font-size: 11.5px;
+  cursor: default;
+}
+
+.dark .Toastify__toast.whisper-toast {
+  --wt-bg: 24 24 26;
+  --wt-text: 244 244 245;
+  --wt-sub: 161 161 170;
+  --wt-line: 255 255 255;
+  --wt-fg: var(--fg-d);
+  background-color: rgb(var(--wt-bg) / 0.9);
+  background-image: linear-gradient(100deg, rgb(var(--wt) / 0.16), transparent 58%);
+  border-color: rgb(255 255 255 / 0.1);
+  box-shadow:
+    0 18px 40px -10px rgb(0 0 0 / 0.75),
+    0 2px 8px rgb(0 0 0 / 0.4);
+}
+
+/* Types */
+.whisper-toast.Toastify__toast--success { --wt: 16 185 129; --fg-l: 4 120 87; --fg-d: 52 211 153; }
+.whisper-toast.Toastify__toast--error   { --wt: 239 68 68;  --fg-l: 185 28 28; --fg-d: 248 113 113; }
+.whisper-toast.Toastify__toast--warning { --wt: 245 158 11; --fg-l: 180 83 9;  --fg-d: 251 191 36; }
+.whisper-toast.Toastify__toast--info    { --wt: 99 112 255; --fg-l: 67 56 202; --fg-d: 165 180 252; }
+.whisper-toast.Toastify__toast--default { --wt: 140 140 150; --fg-l: 82 82 91; --fg-d: 212 212 216; }
+
+/* Body: our own markup does the layout */
+.whisper-toast .Toastify__toast-body {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.wt-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+}
+
+.wt-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: rgb(var(--wt) / 0.15);
+  box-shadow: inset 0 0 0 1px rgb(var(--wt) / 0.2);
+  color: rgb(var(--wt-fg));
+}
+
+.wt-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 1px;
+}
+
+.wt-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+  color: rgb(var(--wt-text));
+  overflow-wrap: anywhere;
+}
+
+/* One-line toasts (no separate title): a touch lighter */
+.wt-title--solo {
+  font-size: 13px;
   font-weight: 600;
-  line-height: 1.3;
-
-  box-shadow: none;
-  backdrop-filter: blur(12px);
+  line-height: 1.45;
+  padding-top: 7px;
 }
 
-.Toastify__toast-theme--light {
-  background: #ffffff;
-  color: #202642;
+.wt-message {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgb(var(--wt-sub));
+  overflow-wrap: anywhere;
 }
 
-.dark .Toastify__toast-theme--light,
-.dark .Toastify__toast-theme--colored {
-  background: #1a2038;
-  color: #f1f3ff;
-  border-color: #3a4468;
+.wt-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(var(--wt) / 0.15);
+  color: rgb(var(--wt-fg));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease;
 }
 
-.Toastify__toast-icon {
-  width: 14px;
-  margin-inline-end: 6px;
+.wt-action:hover { background: rgb(var(--wt) / 0.26); }
+.wt-action:active { transform: scale(0.96); }
+
+.wt-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin: -2px -2px 0 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(var(--wt-sub));
+  opacity: 0.7;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
 }
 
-.Toastify__close-button {
-  align-self: center;
-  opacity: 0.6;
-  color: inherit;
-}
-
-.Toastify__close-button:hover {
+.wt-close:hover {
   opacity: 1;
+  background: rgb(var(--wt-line) / 0.09);
 }
 
-.Toastify__progress-bar {
-  height: 2px;
-  opacity: 0.65;
+.wt-action:focus-visible,
+.wt-close:focus-visible {
+  outline: 2px solid rgb(var(--wt-fg));
+  outline-offset: 2px;
 }
 
+/* Loading spinner */
+.wt-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgb(var(--wt-fg) / 0.25);
+  border-top-color: rgb(var(--wt-fg));
+  border-radius: 50%;
+  animation: wt-spin 0.7s linear infinite;
+}
+
+@keyframes wt-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Countdown bar */
+.whisper-toast .Toastify__progress-bar {
+  height: 3px;
+  background: rgb(var(--wt)) !important;
+  opacity: 0.85;
+}
+
+/* Enter / exit */
+@keyframes wt-in {
+  0%   { opacity: 0; transform: translate3d(0, -16px, 0) scale(0.95); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes wt-out {
+  0%   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.96); }
+}
+
+.wt-enter { animation: wt-in 0.34s cubic-bezier(0.2, 0.9, 0.25, 1.1) both; }
+.wt-exit  { animation: wt-out 0.2s ease-in both; }
+
+/* Phones: the library goes full-bleed with square corners; keep our floating card */
 @media (max-width: 480px) {
-  .Toastify__toast-container--top-center {
-    max-width: calc(100vw - 20px);
+  .Toastify__toast-container.Toastify__toast-container--top-center {
+    width: calc(100vw - 24px);
+    left: 50%;
+    margin: 0;
+    padding: 0;
+    transform: translateX(-50%);
   }
 
-  .Toastify__toast {
-    min-height: 32px;
-    padding: 6px 11px;
-    font-size: 11px;
+  .Toastify__toast.whisper-toast {
+    margin-bottom: 10px;
+    border-radius: 18px;
   }
 }
