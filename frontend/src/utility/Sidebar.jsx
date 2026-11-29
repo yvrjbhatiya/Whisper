@@ -163,7 +163,7 @@ function Sidebar({
         : [{ label: "Start a message", onClick: run(startDirectMessage), primary: true }];
 
   return (
-    <aside className="flex h-full w-full flex-col overflow-hidden bg-white safe-t dark:bg-black/35">
+    <aside className="flex h-full w-full flex-col overflow-hidden bg-white safe-t dark:bg-black">
       <header className="flex min-h-[60px] items-center justify-between border-b border-transparent pl-[18px] pr-3 sm:pl-6">
         <h1 className="font-display text-2xl font-extrabold tracking-tight dark:text-white">Whisper</h1>
 
