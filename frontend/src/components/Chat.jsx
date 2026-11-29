@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import PropTypes from "prop-types";
-import logo from "../images/logo.png";
+import logo from "../images/logo.svg";
 import {
   FiSun,
   FiMoon,

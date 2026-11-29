@@ -3,7 +3,7 @@ import { FiMoon, FiSun, FiArrowRight } from "react-icons/fi";
 import { notify } from "../lib/notify";
 import { apiFetch } from "../lib/api";
 
-import logo from "../images/logo.png";
+import logo from "../images/logo.svg";
 import LoadingScreen from "./LoadingScreen";
 
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/;
