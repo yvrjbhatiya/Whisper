@@ -726,7 +726,7 @@ function Chat({
                   </span>
 
                   {/* Name + Status */}
-                  <span className="flex min-w-0 flex-col justify-center gap-0.4">
+                  <span className="flex min-w-0 flex-col justify-center gap-0.5">
                     <span className="block truncate text-base font-bold capitalize leading-tight tracking-tight text-ink-900 dark:text-white">
                       {allProfiles[String(activeRoom.peerId)]?.displayName ||
                         activeRoom.displayName}
