@@ -7,7 +7,7 @@ exports.getMessages = async (req, res, next) => {
   const room = req.params.room;
   try {
     const roomInfo = await Room.findOne({ roomName: room });
-    if (!roomInfo || (roomInfo.isPrivate && !roomInfo.members.some((id) => String(id) === String(req.user._id)))) return res.status(403).json({ error: "Room unavailable." });
+    if (!roomInfo || !roomInfo.members.some((id) => String(id) === String(req.user._id)) || (roomInfo.bannedMembers || []).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "Room unavailable." });
     const messages = await Message.find({ room }).sort({ timestamp: 1 });
     res.json(messages);
   } catch (error) {
@@ -22,7 +22,7 @@ exports.getVoice = async (req, res) => {
     const voice = await Voice.findById(req.params.id);
     if (!voice) return res.status(404).json({ error: "Voice message not found." });
     const room = await Room.findOne({ roomName: voice.room });
-    if (!room || (room.isPrivate && !room.members.some((id) => String(id) === String(req.user._id)))) {
+    if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id))) {
       return res.status(403).json({ error: "Room unavailable." });
     }
     res.set({ "Content-Type": voice.mimeType, "Cache-Control": "private, max-age=86400" });

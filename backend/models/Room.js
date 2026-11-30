@@ -11,6 +11,8 @@ const roomSchema = new mongoose.Schema({
   members: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   // The owner is an admin by default. Admins can manage the member list.
   admins: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+  // Banned people stay visible to moderators but cannot join or participate.
+  bannedMembers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   isDirect: { type: Boolean, default: false },
   directKey: { type: String, unique: true, sparse: true },
 }, { timestamps: true });

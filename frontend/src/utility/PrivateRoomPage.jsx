@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   FiArrowLeft,
+  FiHash,
   FiLock,
   FiPlus,
   FiShield,
+  FiSlash,
   FiTrash2,
   FiUsers,
 } from "react-icons/fi";
@@ -26,7 +28,7 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
       );
       setRoom(data.room);
     } catch (error) {
-      notify.fail(error, "Couldn't load this private room.");
+      notify.fail(error, "Couldn't load this room.");
       onBack();
     }
   }, [roomName, token, onBack]);
@@ -81,10 +83,25 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
     }
   };
 
+  const banMember = async (member) => {
+    if (!window.confirm(`Ban ${member.displayName} from this public room? They won't be able to rejoin.`)) return;
+    try {
+      await apiFetch(
+        `/api/rooms/${encodeURIComponent(roomName)}/members/${member.id}/ban`,
+        { method: "POST", token },
+      );
+      await load();
+      onChanged?.();
+      notify.success(`${member.displayName} has been banned.`, { title: "Public room" });
+    } catch (error) {
+      notify.fail(error, "Couldn't ban that member.");
+    }
+  };
+
   if (!room)
     return (
       <div className="grid flex-1 place-items-center text-sm text-ink-500 dark:text-neutral-300">
-        Loading private room…
+        Loading room…
       </div>
     );
 
@@ -113,7 +130,7 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
           {/* icon on the left, details on the right */}
           <div className="flex items-start gap-4 px-5 py-4">
             <span className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-ember-500/10 text-ember-500 dark:bg-ember-500/15">
-              <FiLock size={26} />
+              {room.isPrivate ? <FiLock size={26} /> : <FiHash size={26} />}
             </span>
 
             <div className="min-w-0 flex-1">
@@ -125,14 +142,14 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
                 {room.description || "No room description yet."}
               </p>
 
-              <span className="mt-1  inline-flex max-w-full items-center gap-1.5 rounded-full border border-fog-200 bg-fog-50 px-3 py-1 text-xs font-semibold tracking-wide text-ink-600 dark:border-white/10 dark:bg-white/5 dark:text-neutral-300">
-                <span className="text-ink-500 dark:text-neutral-400">
-                  ROOM ID -
+              {room.isPrivate ? (
+                <span className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-full border border-fog-200 bg-fog-50 px-3 py-1 text-xs font-semibold tracking-wide text-ink-600 dark:border-white/10 dark:bg-white/5 dark:text-neutral-300">
+                  <span className="text-ink-500 dark:text-neutral-400">ROOM ID -</span>
+                  <span className="truncate text-iris-600 dark:text-iris-300">{room.inviteId}</span>
                 </span>
-                <span className="truncate text-iris-600 dark:text-iris-300">
-                  {room.inviteId}
-                </span>
-              </span>
+              ) : (
+                <span className="mt-1 inline-flex rounded-full border border-fog-200 bg-fog-50 px-3 py-1 text-xs font-semibold tracking-wide text-iris-600 dark:border-white/10 dark:bg-white/5 dark:text-iris-300">PUBLIC ROOM</span>
+              )}
             </div>
           </div>
         </section>
@@ -142,7 +159,7 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
             <FiUsers className="text-iris-600 dark:text-iris-300" />
             <h2 className="font-semibold">Members ({room.members.length})</h2>
           </div>
-          {room.isAdmin && (
+          {room.isPrivate && room.isAdmin && (
             <form onSubmit={addMember} className="mt-4 flex gap-2">
               <input
                 value={username}
@@ -206,22 +223,35 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
                   </button>
                 )}
                 {room.isAdmin && member.id !== room.ownerId && (
-                  <button
-                    type="button"
-                    onClick={() => removeMember(member)}
-                    className="grid h-8 w-8 place-items-center rounded-lg text-red-500 hover:bg-red-500/10"
-                    aria-label={`Remove ${member.displayName}`}
-                    title="Remove member"
-                  >
-                    <FiTrash2 size={15} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => removeMember(member)}
+                      className="grid h-8 w-8 place-items-center rounded-lg text-red-500 hover:bg-red-500/10"
+                      aria-label={`Remove ${member.displayName}`}
+                      title="Remove member"
+                    >
+                      <FiTrash2 size={15} />
+                    </button>
+                    {!room.isPrivate && (
+                      <button
+                        type="button"
+                        onClick={() => banMember(member)}
+                        className="grid h-8 w-8 place-items-center rounded-lg text-red-600 hover:bg-red-500/10"
+                        aria-label={`Ban ${member.displayName}`}
+                        title="Ban member"
+                      >
+                        <FiSlash size={15} />
+                      </button>
+                    )}
+                  </>
                 )}
               </li>
             ))}
           </ul>
           {!room.isAdmin && (
             <p className="mt-4 text-xs text-ink-500 dark:text-neutral-400">
-              Only room admins can add or remove members.
+              Only room admins can manage members.
             </p>
           )}
         </section>

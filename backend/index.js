@@ -97,7 +97,7 @@ io.on("connection", (socket) => {
     if (!text) return;
     if (text.length > 2000) return fail("Messages can be at most 2000 characters.");
     const room = await Room.findOne({ roomName: data.message.room });
-    if (!room || (room.isPrivate && !room.members.some((id) => String(id) === String(socket.data.user._id)))) return fail("You don't have access to that room.");
+    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const newMessage = new Message({
       user: socket.data.user.username,
@@ -137,7 +137,7 @@ io.on("connection", (socket) => {
     if (audio.length > MAX_BYTES || duration > MAX_SECONDS) return fail("Voice messages can be at most 2 minutes long.");
     if (!mimeType.startsWith("audio/") && !mimeType.startsWith("video/")) return fail("That voice message isn't valid.");
     const room = await Room.findOne({ roomName: data.room });
-    if (!room || (room.isPrivate && !room.members.some((id) => String(id) === userId))) return fail("You don't have access to that room.");
+    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const voice = await Voice.create({ room: data.room, userId: socket.data.user._id, data: audio, mimeType, size: audio.length });
     const newMessage = new Message({
@@ -218,7 +218,11 @@ io.on("connection", (socket) => {
 
   handle("joinRoom", async (room) => {
     const requested = await Room.findOne({ roomName: room });
-    if (!requested || (requested.isPrivate && !requested.members.some((id) => String(id) === String(socket.data.user._id)))) return;
+    if (!requested || (requested.isPrivate && !requested.members.some((id) => String(id) === String(socket.data.user._id))) || (requested.bannedMembers || []).some((id) => String(id) === userId)) return;
+    if (!requested.isPrivate && !requested.isDirect && !requested.members.some((id) => String(id) === userId)) {
+      requested.members.push(socket.data.user._id);
+      await requested.save();
+    }
     socket.join(room);
     console.log(`User joined room: ${room}`);
   });

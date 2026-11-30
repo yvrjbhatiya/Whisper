@@ -704,6 +704,19 @@ function Chat({
       return;
     }
 
+    if (!room.isPrivate && !room.isDirect) {
+      apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/join`, {
+        method: "POST",
+        token,
+      })
+        .then(() => {
+          loadRooms();
+          enterRoom(room.name);
+        })
+        .catch((error) => notify.fail(error, "Couldn't join that public room."));
+      return;
+    }
+
     enterRoom(room.name);
   };
 
@@ -987,8 +1000,8 @@ function Chat({
                     )}
                   </span>
                 </button>
-              ) : activeRoomIsPrivate && !activeRoomIsDirect ? (
-                /* Private room: the header opens the room details page */
+              ) : !activeRoomIsDirect ? (
+                /* Room header opens its member and moderation page. */
                 <button
                   type="button"
                   onClick={() => openPrivateRoom(activeRoom)}
@@ -996,7 +1009,7 @@ function Chat({
                   className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
                 >
                   <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
-                    <FiLock size={18} />
+                    {activeRoomIsPrivate ? <FiLock size={18} /> : <FiHash size={18} />}
                   </span>
 
                   <span className="min-w-0">

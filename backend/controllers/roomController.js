@@ -6,6 +6,12 @@ const bcrypt = require("bcrypt");
 const crypto = require("crypto");
 
 const newInviteId = () => crypto.randomBytes(4).toString("hex").toUpperCase();
+const evictMember = async (req, roomName, memberId) => {
+  const io = req.app.get("io");
+  if (!io) return;
+  const sockets = await io.in(roomName).fetchSockets();
+  sockets.filter((socket) => String(socket.data.user?._id) === String(memberId)).forEach((socket) => socket.leave(roomName));
+};
 
 exports.createRoom = async (req, res) => {
   try {
@@ -18,7 +24,7 @@ exports.createRoom = async (req, res) => {
     if (isPrivate) do { inviteId = newInviteId(); } while (await Room.exists({ inviteId }));
     const description = (req.body.description || "").trim();
     if (description.length > 280) return res.status(400).json({ error: "About must be 280 characters or less." });
-    await Room.create({ roomName, isPrivate, owner: isPrivate ? req.user._id : null, inviteId, password: isPrivate ? await bcrypt.hash(req.body.password, 12) : undefined, description, members: isPrivate ? [req.user._id] : [], admins: isPrivate ? [req.user._id] : [] });
+    await Room.create({ roomName, isPrivate, owner: req.user._id, inviteId, password: isPrivate ? await bcrypt.hash(req.body.password, 12) : undefined, description, members: [req.user._id], admins: [req.user._id] });
     res.json({ success: true, inviteId });
   } catch { res.status(500).json({ error: "Failed to create room." }); }
 };
@@ -61,6 +67,17 @@ exports.joinPrivateRoom = async (req, res) => {
   res.json({ success: true, room: { name: room.roomName, isPrivate: true, inviteId: room.inviteId } });
 };
 
+exports.joinPublicRoom = async (req, res) => {
+  const room = await Room.findOne({ roomName: req.params.roomName });
+  if (!room || room.isPrivate || room.isDirect) return res.status(404).json({ error: "Public room not found." });
+  if ((room.bannedMembers || []).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "You have been banned from this room." });
+  if (!room.members.some((id) => String(id) === String(req.user._id))) {
+    room.members.push(req.user._id);
+    await room.save();
+  }
+  res.json({ success: true, room: { name: room.roomName, isPrivate: false } });
+};
+
 exports.deleteRoom = async (req, res) => {
   const room = await Room.findOne({ roomName: req.params.roomName });
   if (!room) return res.status(404).json({ error: "Room not found." });
@@ -71,22 +88,22 @@ exports.deleteRoom = async (req, res) => {
   res.json({ success: true });
 };
 
-const privateRoomForAdmin = async (req, res) => {
+const roomForMember = async (req, res) => {
   const room = await Room.findOne({ roomName: req.params.roomName });
   if (!room) { res.status(404).json({ error: "Room not found." }); return null; }
-  if (!room.isPrivate || room.isDirect || !room.members.some((id) => String(id) === String(req.user._id))) {
-    res.status(403).json({ error: "You don't have access to this private room." }); return null;
+  if (room.isDirect || !room.members.some((id) => String(id) === String(req.user._id))) {
+    res.status(403).json({ error: "You don't have access to this room." }); return null;
   }
   return room;
 };
 
-exports.getPrivateRoom = async (req, res) => {
-  const room = await privateRoomForAdmin(req, res);
+exports.getRoomDetails = async (req, res) => {
+  const room = await roomForMember(req, res);
   if (!room) return;
   await room.populate("members", "username displayName avatar");
   const admins = new Set((room.admins || [room.owner]).map((id) => String(id)));
   res.json({ room: {
-    name: room.roomName, description: room.description || "", inviteId: room.inviteId,
+    name: room.roomName, description: room.description || "", isPrivate: room.isPrivate, inviteId: room.inviteId,
     ownerId: String(room.owner), isOwner: String(room.owner) === String(req.user._id),
     isAdmin: admins.has(String(req.user._id)),
     members: room.members.map((member) => ({ id: String(member._id), username: member.username, displayName: member.displayName || member.username, avatar: member.avatar || "", isAdmin: admins.has(String(member._id)) })),
@@ -94,7 +111,7 @@ exports.getPrivateRoom = async (req, res) => {
 };
 
 exports.addMember = async (req, res) => {
-  const room = await privateRoomForAdmin(req, res);
+  const room = await roomForMember(req, res);
   if (!room) return;
   if (!(room.admins || [room.owner]).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "Only room admins can add members." });
   const username = req.body.username?.trim().toLowerCase();
@@ -105,7 +122,7 @@ exports.addMember = async (req, res) => {
 };
 
 exports.removeMember = async (req, res) => {
-  const room = await privateRoomForAdmin(req, res);
+  const room = await roomForMember(req, res);
   if (!room) return;
   if (!(room.admins || [room.owner]).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "Only room admins can remove members." });
   const memberId = req.params.memberId;
@@ -113,11 +130,12 @@ exports.removeMember = async (req, res) => {
   room.members = room.members.filter((id) => String(id) !== memberId);
   room.admins = (room.admins || [room.owner]).filter((id) => String(id) !== memberId);
   await room.save();
+  await evictMember(req, room.roomName, memberId);
   res.json({ success: true });
 };
 
 exports.setAdmin = async (req, res) => {
-  const room = await privateRoomForAdmin(req, res);
+  const room = await roomForMember(req, res);
   if (!room) return;
   if (String(room.owner) !== String(req.user._id)) return res.status(403).json({ error: "Only the room owner can choose admins." });
   const memberId = req.params.memberId;
@@ -129,5 +147,21 @@ exports.setAdmin = async (req, res) => {
   if (shouldBeAdmin && !isAdmin) room.admins.push(memberId);
   if (!shouldBeAdmin && isAdmin) room.admins = room.admins.filter((id) => String(id) !== memberId);
   await room.save();
+  res.json({ success: true });
+};
+
+exports.banMember = async (req, res) => {
+  const room = await roomForMember(req, res);
+  if (!room) return;
+  if (!(room.admins || [room.owner]).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "Only room admins can ban members." });
+  if (room.isPrivate || room.isDirect) return res.status(400).json({ error: "Banning is available for public rooms only." });
+  const memberId = req.params.memberId;
+  if (String(room.owner) === memberId) return res.status(400).json({ error: "The room owner cannot be banned." });
+  if (!room.members.some((id) => String(id) === memberId)) return res.status(404).json({ error: "That user is not in this room." });
+  room.members = room.members.filter((id) => String(id) !== memberId);
+  room.admins = (room.admins || [room.owner]).filter((id) => String(id) !== memberId);
+  if (!(room.bannedMembers || []).some((id) => String(id) === memberId)) room.bannedMembers.push(memberId);
+  await room.save();
+  await evictMember(req, room.roomName, memberId);
   res.json({ success: true });
 };
