@@ -416,7 +416,7 @@ function Messages({
       {selected &&
         (() => {
           const { msg: target, rect } = selected;
-          const below = rect.top < 64;
+          const below = rect.top < 110;
           const top = below ? rect.bottom + 8 : rect.top - 46;
           const right = Math.max(8, window.innerWidth - rect.right);
 

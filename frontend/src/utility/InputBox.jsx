@@ -313,7 +313,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit })
   const slideProgress = Math.min(1, Math.abs(slide) / CANCEL_DISTANCE);
 
   return (
-    <div className="shrink-0 select-none bg-[#f2f2f2] px-2.5 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))] dark:bg-coal sm:px-5 sm:pb-4">
+    <div className="shrink-0 select-none bg-[#f2f2f2] px-2.5 pt-2 pb-[max(0.625rem,var(--safe-bottom))] dark:bg-coal sm:px-5 sm:pb-4">
       <div className="mx-auto max-w-3xl">
         {editing && !recording && (
           <div className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">

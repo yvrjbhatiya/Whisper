@@ -73,7 +73,7 @@ body {
 
 /* Safe areas */
 .safe-b {
-  padding-bottom: max(env(safe-area-inset-bottom), 0px);
+  padding-bottom: var(--safe-bottom);
 }
 
 .safe-t {
@@ -167,7 +167,7 @@ body {
 
 /* Container: centred, never wider than the screen, clear of notches */
 .Toastify__toast-container.Toastify__toast-container--top-center {
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  top: calc(var(--safe-top) + 12px);
   left: 50%;
   transform: translateX(-50%);
   width: min(380px, calc(100vw - 24px));

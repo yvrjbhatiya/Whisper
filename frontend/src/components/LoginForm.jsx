@@ -83,13 +83,13 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
   }
 
   return (
-    <main className="h-app aurora relative flex items-center justify-center overflow-y-auto bg-fog-50 px-4 text-ink-900 dark:bg-coal dark:text-neutral-100 ">
+    <main className="h-app aurora relative flex items-center justify-center overflow-y-auto bg-fog-50 px-4 text-ink-900 dark:bg-coal dark:text-neutral-100 safe-t">
       {/* Theme toggle */}
       <button
         type="button"
         onClick={toggleTheme}
         aria-label="Toggle theme"
-        className="absolute right-3 top-3 z-10 grid h-9 w-9 place-items-center rounded-full bg-white/70 text-ink-700 shadow-sm transition hover:scale-105 dark:bg-coal dark:text-neutral-200 sm:right-4 sm:top-4 sm:h-11 sm:w-11"
+        className="absolute right-5 top-[calc(var(--safe-top)+5rem)] z-10 grid h-10 w-10 place-items-center rounded-full bg-white/70 text-ink-700 shadow-sm transition hover:scale-105 dark:bg-coal dark:text-neutral-200 sm:right-4 sm:top-6 sm:h-11 sm:w-11"
       >
         {isDarkTheme ? <FiSun size={16} /> : <FiMoon size={16} />}
       </button>
