@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
 import logo from "../images/logo.svg";
 import {
@@ -12,10 +12,11 @@ import {
   FiChevronDown,
   FiBell,
   FiX,
+  FiPlus,
 } from "react-icons/fi";
 import { notify, isRetryable } from "../lib/notify";
 import { apiFetch } from "../lib/api";
-import { formatLastSeen } from "../lib/config";
+import { formatLastSeen, formatTime } from "../lib/config";
 import socket from "../socket";
 import Sidebar from "../utility/Sidebar";
 import Messages from "../utility/Messages";
@@ -69,6 +70,8 @@ function Chat({
   const [messages, setMessages] = useState([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [rooms, setRooms] = useState(() => readCache("whisperRooms", []));
+  const [homeFilter, setHomeFilter] = useState("all");
+  const [roomPreviews, setRoomPreviews] = useState({});
   const [currentRoom, setCurrentRoom] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -305,6 +308,24 @@ function Chat({
         }
       }
 
+      setRoomPreviews((previous) => {
+        const existing = previous[message.room];
+        const incomingAt = new Date(message.timestamp || Date.now()).getTime();
+        const existingAt = new Date(existing?.timestamp || 0).getTime();
+        if (existing && existingAt > incomingAt) return previous;
+
+        return {
+          ...previous,
+          [message.room]: {
+            text: message.text || "",
+            voice: Boolean(message.voice),
+            sender: message.user || "",
+            senderId: message.userId,
+            timestamp: message.timestamp || new Date().toISOString(),
+          },
+        };
+      });
+
       // Also covers rooms the server broadcasts to us while we are not looking at them.
       pushNotification({
         id: message._id,
@@ -539,6 +560,50 @@ function Chat({
   useEffect(() => {
     if (rooms.length) writeCache("whisperRooms", rooms);
   }, [rooms]);
+
+  // The room endpoint intentionally stays lightweight. Fetch a preview only for
+  // rooms this user can open, so the Chat home screen can show a useful inbox.
+  useEffect(() => {
+    if (!token || !rooms.length) return undefined;
+
+    let cancelled = false;
+    const missing = rooms.filter((room) => !roomPreviews[room.name]);
+    if (!missing.length) return undefined;
+
+    Promise.all(
+      missing.map(async (room) => {
+        try {
+          const list = await apiFetch(
+            `/api/messages/getMessages/${encodeURIComponent(room.name)}`,
+            { token },
+          );
+          const latest = [...list].reverse().find((message) => !message.deleted);
+          return latest
+            ? [room.name, {
+                text: latest.text || "",
+                voice: Boolean(latest.voice),
+                sender: latest.user || "",
+                senderId: latest.userId,
+                timestamp: latest.timestamp,
+              }]
+            : null;
+        } catch {
+          // Public rooms not yet joined have no message preview to show.
+          return null;
+        }
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      const entries = results.filter(Boolean);
+      if (entries.length) {
+        setRoomPreviews((previous) => ({ ...previous, ...Object.fromEntries(entries) }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [rooms, roomPreviews, token]);
 
   // Total unread in the browser tab title.
   useEffect(() => {
@@ -872,6 +937,27 @@ function Chat({
   const unreadNotifications = notifications.reduce(
     (sum, item) => sum + (item.count || 1),
     0,
+  );
+
+  const homeFilters = [
+    { id: "all", label: "All" },
+    { id: "unread", label: "Unread" },
+    { id: "rooms", label: "Rooms" },
+  ];
+
+  const homeRooms = useMemo(
+    () => rooms
+      .filter((room) => {
+        if (homeFilter === "all") return true;
+        if (homeFilter === "unread") return (room.unreadCount || 0) > 0;
+        return !isDirectRoom(room);
+      })
+      .sort((a, b) => {
+        const aAt = new Date(roomPreviews[a.name]?.timestamp || 0).getTime();
+        const bAt = new Date(roomPreviews[b.name]?.timestamp || 0).getTime();
+        return bAt - aAt || (b.unreadCount || 0) - (a.unreadCount || 0);
+      }),
+    [rooms, roomPreviews, homeFilter],
   );
 
   const clearNotifications = () => {
@@ -1294,33 +1380,95 @@ function Chat({
               />
             </>
           ) : (
-            <div className="aurora grid min-h-0 flex-1 place-items-center overflow-y-auto px-6 text-center">
-              <div className="max-w-md animate-pop py-10">
-                <img
-                  src={logo}
-                  alt=""
-                  width={72}
-                  height={72}
-                  className="mx-auto mb-6 rounded-3xl"
-                />
+            <main className="min-h-0 flex-1 overflow-y-auto bg-fog-50 px-4 py-4 dark:bg-coal sm:px-6 sm:py-6">
+              <div className="mx-auto max-w-3xl">
+                <div className="mb-3 flex gap-2 rounded-xl bg-fog-100 p-1.5 dark:bg-coal-raised" role="tablist" aria-label="Chat filters">
+                  {homeFilters.map(({ id, label }) => {
+                    const unread = id === "unread"
+                      ? rooms.reduce((sum, room) => sum + (room.unreadCount || 0), 0)
+                      : 0;
+                    const selected = homeFilter === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setHomeFilter(id)}
+                        className={`relative flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2.5 text-xs font-semibold transition-all ${
+                          selected
+                            ? "bg-white text-iris-600 shadow-sm dark:bg-white/10 dark:text-iris-400"
+                            : "text-ink-600/75 hover:text-ink-800 dark:text-neutral-300/80"
+                        }`}
+                      >
+                        {label}
+                        {unread > 0 && <span className={`grid h-4 min-w-4 place-items-center rounded-full px-1 text-[9px] font-bold ${selected ? "bg-iris-600 text-white dark:bg-iris-500" : "bg-ember-500 text-white"}`}>{unread > 99 ? "99+" : unread}</span>}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setShowDirectMessage(true)}
+                    aria-label="Start a new direct chat"
+                    title="New direct chat"
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-iris-600 text-white shadow-sm transition hover:bg-iris-500 active:scale-95"
+                  >
+                    <FiPlus size={19} />
+                  </button>
+                </div>
 
-                <h2 className="font-display text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl">
-                  Hey {displayName}, let's whisper!
-                </h2>
+                <section aria-label="Conversations">
+                  {homeRooms.length ? <ul className="space-y-2">{homeRooms.map((room) => {
+                    const direct = isDirectRoom(room);
+                    const online = direct && room.peerId && presence[String(room.peerId)];
+                    const preview = roomPreviews[room.name];
+                    const ownMessage = preview?.senderId && String(preview.senderId) === String(user?.id);
+                    const subtitle = preview
+                      ? `${!direct && preview.sender ? `${ownMessage ? "You" : preview.sender}: ` : ""}${preview.voice ? "🎤 Voice message" : preview.text || "Message"}`
+                      : online ? "Online" : direct ? "Offline" : room.isPrivate ? "Private room" : "Public room";
 
-                <p className="mt-3 text-ink-600/80 italic dark:text-neutral-300/80">
-                  Join a room or create your own to start chatting.
-                </p>
+                    return (
+                      <li key={room.name}>
+                        <button
+                          type="button"
+                          onClick={() => joinRoom(room)}
+                          className="group flex w-full items-center gap-2.5 rounded-xl bg-fog-100 px-2.5 py-2.5 text-left transition-all duration-200 hover:bg-fog-200 active:scale-[0.99] dark:bg-coal-raised dark:hover:bg-white/10"
+                        >
+                        <span className="relative shrink-0">
+                          {direct ? (
+                            <Avatar name={room.peerUsername || room.displayName} avatar={room.peerAvatar} size={38} />
+                          ) : (
+                            <span className={`grid h-[38px] w-[38px] place-items-center rounded-xl ${room.isPrivate ? "bg-ember-500/10 text-ember-500" : "bg-iris-500/10 text-iris-600 dark:text-iris-300"}`}>
+                              {room.isPrivate ? <FiLock size={16} /> : <FiHash size={17} />}
+                            </span>
+                          )}
+                          {online && <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-fog-100 bg-emerald-500 dark:border-coal-raised" aria-label="Online" />}
+                        </span>
 
-                <button
-                  type="button"
-                  onClick={() => setDrawerOpen(true)}
-                  className="mt-6 rounded-xl bg-iris-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-iris-600/25 transition hover:bg-iris-500 active:scale-95 md:hidden"
-                >
-                  Open chats
-                </button>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="min-w-0 flex-1 truncate text-sm font-semibold">{room.displayName || room.name}</span>
+                            {preview?.timestamp && <span className={`shrink-0 text-[10px] ${room.unreadCount > 0 ? "font-semibold text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-500"}`}>{formatTime(preview.timestamp)}</span>}
+                          </span>
+                          <span className="mt-0.5 flex min-w-0 items-center gap-2">
+                            <span className={`min-w-0 flex-1 truncate text-xs leading-4 ${online && !preview ? "font-medium text-emerald-600 dark:text-emerald-400" : "text-ink-600/80 dark:text-neutral-400"}`}>
+                              {online && !preview && <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />}{subtitle}
+                            </span>
+                            {(room.unreadCount || 0) > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-ember-500 px-1 text-[10px] font-bold text-white">{room.unreadCount > 99 ? "99+" : room.unreadCount}</span>}
+                          </span>
+                        </span>
+                        </button>
+                      </li>
+                    );
+                  })}</ul> : (
+                    <div className="px-6 py-14 text-center">
+                      <p className="font-semibold">No {homeFilter === "all" ? "chats" : homeFilter} chats yet</p>
+                      <p className="mt-1 text-sm text-ink-600/75 dark:text-neutral-400">Start a new conversation to see it here.</p>
+                    </div>
+                  )}
+                </section>
               </div>
-            </div>
+            </main>
           )}
         </div>
       </section>
