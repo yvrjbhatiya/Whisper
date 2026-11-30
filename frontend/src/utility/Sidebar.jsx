@@ -269,7 +269,7 @@ function Sidebar({
       </div>
 
       {/* Room list */}
-      <nav className="scroll-thin mt-3 flex-1 overflow-y-auto px-4 pb-4" aria-label="Conversations">
+      <nav className="scroll-thin mt-3 flex-1 overflow-y-auto px-4 pb-[calc(var(--safe-bottom)+1rem)]" aria-label="Conversations">
         {filteredRooms.length > 0 ? (
           <ul className="space-y-2">{filteredRooms.map(renderRow)}</ul>
         ) : (

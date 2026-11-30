@@ -952,7 +952,7 @@ function Chat({
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* STICKY NAVIGATION HEADER */}
-        <header className="sticky top-0 z-30 flex min-h-[60px] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 px-4 backdrop-blur-xl dark:border-white/15 dark:bg-coal-raised/95 sm:gap-3 sm:px-4 sm:py-2">
+        <header className="safe-t sticky top-0 z-30 flex min-h-[calc(56px+var(--safe-top))] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 px-4 backdrop-blur-xl dark:border-white/15 dark:bg-coal-raised/95 sm:gap-3 sm:px-4 sm:py-2">
           {!currentRoom && (
             <button
               type="button"

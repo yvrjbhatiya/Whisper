@@ -48,7 +48,7 @@ function ProfileModal({ userId, token, cached, onClose }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-6 pb-4 backdrop-blur-sm animate-fade sm:pt-10"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[calc(var(--safe-top)+1.5rem)] pb-[calc(var(--safe-bottom)+1rem)] backdrop-blur-sm animate-fade sm:pt-10"
       onMouseDown={(e) =>
         e.target === e.currentTarget && onClose()
       }

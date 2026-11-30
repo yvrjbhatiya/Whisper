@@ -104,3 +104,16 @@ Whisper/
 ## Deployment
 
 The frontend is deployed on Vercel. Set `VITE_API_URL` to the URL of your deployed backend before building the frontend for production.
+
+## Android
+
+The React client can be packaged as an Android app with Capacitor. Before building, set `VITE_API_URL` to the public **HTTPS** URL of the deployed backend; an Android device cannot reach a local `localhost` backend.
+
+```bash
+cd frontend
+npm install
+npm run android:sync
+npm run android:open
+```
+
+Open the generated `android/` directory in Android Studio to run it on a device or create a signed release bundle. The app requests microphone access only when a user records a voice message.

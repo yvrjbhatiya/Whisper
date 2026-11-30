@@ -107,7 +107,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
   };
 
   return (
-    <div className="scroll-thin flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-coal sm:p-8">
+    <div className="scroll-thin page-pad flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-coal sm:p-8">
       <button
         type="button"
         onClick={onBack}

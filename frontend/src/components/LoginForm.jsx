@@ -83,7 +83,7 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
   }
 
   return (
-    <main className="h-app aurora relative flex items-center justify-center overflow-y-auto bg-fog-50 px-4 text-ink-900 dark:bg-coal dark:text-neutral-100 safe-t">
+    <main className="h-app aurora relative flex items-center justify-center overflow-y-auto bg-fog-50 px-4 text-ink-900 dark:bg-coal dark:text-neutral-100 ">
       {/* Theme toggle */}
       <button
         type="button"

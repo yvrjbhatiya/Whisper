@@ -110,7 +110,7 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
     : null;
 
   return (
-    <div className="scroll-thin flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-coal sm:p-8">
+    <div className="scroll-thin page-pad flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-coal sm:p-8">
       <main className="mx-auto max-w-2xl space-y-5">
         <div className="flex items-center justify-between gap-3">
           <button

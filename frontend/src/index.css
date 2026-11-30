@@ -77,7 +77,20 @@ body {
 }
 
 .safe-t {
-  padding-top: max(env(safe-area-inset-top), 0px);
+  padding-top: var(--safe-top);
+}
+
+/* Single source of truth for the status-bar / nav-bar insets.
+   Falls back to env() for Capacitor <= 7, browsers and iOS. */
+:root {
+  /* Capacitor 8 injects --safe-area-inset-* on Android (old WebViews report env() as 0) */
+  --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+}
+
+/* Full-screen pages: normal padding + status-bar clearance */
+.page-pad {
+  padding-top: calc(var(--safe-top) + 1rem);
 }
 
 /* Ambient backdrop */
