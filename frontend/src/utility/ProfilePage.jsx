@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FiArrowLeft, FiSave, FiCheck, FiEye, FiAlertCircle } from "react-icons/fi";
+import { FiSave, FiCheck, FiEye, FiAlertCircle } from "react-icons/fi";
 import { notify } from "../lib/notify";
 import { apiFetch } from "../lib/api";
 import { AVATARS, getAvatar } from "../lib/avatars";
@@ -108,22 +108,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
 
   return (
     <div className="scroll-thin page-pad flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-coal sm:p-8">
-      <button
-        type="button"
-        onClick={onBack}
-        className="mb-6 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-500 transition hover:bg-red-500/10 hover:text-red-500 dark:text-neutral-300"
-      >
-        <FiArrowLeft size={24} /> 
-      </button>
-
       <form onSubmit={save} className="mx-auto w-full max-w-2xl space-y-5">
-        <div>
-          <h1 className="font-display text-3xl font-extrabold text-ink-900 dark:text-white">Your profile</h1>
-          <p className="mt-1.5 text-sm text-ink-600/80 dark:text-neutral-300/80">
-            Choose how you appear to everyone on Whisper.
-          </p>
-        </div>
-
         {/* Header card: big avatar + current identity */}
         <section className="overflow-hidden rounded-2xl border border-fog-300 bg-white shadow-sm dark:border-white/15 dark:bg-coal">
           <div

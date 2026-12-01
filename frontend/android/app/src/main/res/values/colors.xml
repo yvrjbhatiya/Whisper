@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the web app's fog-50 surface for a seamless first frame. -->
+    <color name="launch_background">#F5F7FD</color>
+    <color name="launch_icon_background">#EEF0FF</color>
+</resources>

@@ -98,6 +98,7 @@ function Sidebar({
                 name={room.peerUsername || room.displayName}
                 avatar={room.peerAvatar}
                 size={28}
+                className={online ? `ring-[3px] ring-emerald-500 ring-offset-2 ${active ? "ring-offset-iris-600" : "ring-offset-fog-100 dark:ring-offset-coal-raised"}` : ""}
               />
             </span>
           ) : (
@@ -115,19 +116,12 @@ function Sidebar({
           )}
 
           <span className="min-w-0 flex-1">
-            {/* avatar | name | green dot all stay on one line */}
+            {/* Avatar and name stay on one line; online state is the avatar ring. */}
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-sm font-semibold">
                 {room.displayName || room.name}
               </span>
 
-              {online && (
-                <span
-                  className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"
-                  title="Online"
-                  aria-label="Online"
-                />
-              )}
             </span>
 
             {room.isPrivate && room.inviteId && (

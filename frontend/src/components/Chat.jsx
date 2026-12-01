@@ -13,6 +13,7 @@ import {
   FiBell,
   FiX,
   FiPlus,
+  FiArrowLeft,
 } from "react-icons/fi";
 import { notify, isRetryable } from "../lib/notify";
 import { apiFetch } from "../lib/api";
@@ -1094,7 +1095,19 @@ function Chat({
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* STICKY NAVIGATION HEADER */}
         <header className="safe-t sticky top-0 z-30 flex min-h-[calc(56px+var(--safe-top))] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 px-4 backdrop-blur-xl dark:border-white/15 dark:bg-coal-raised/95 sm:gap-3 sm:px-4 sm:py-2">
-          {!currentRoom && (
+          {showProfile || privateRoomPage ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (showProfile) setShowProfile(false);
+                else setPrivateRoomPage("");
+              }}
+              aria-label="Back"
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 hover:text-iris-600 active:scale-95 dark:text-neutral-200 dark:hover:bg-white/10 dark:hover:text-iris-300"
+            >
+              <FiArrowLeft size={22} />
+            </button>
+          ) : !currentRoom && (
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
@@ -1107,7 +1120,23 @@ function Chat({
 
           {/* Room information */}
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
-            {currentRoom ? (
+            {showProfile ? (
+              <>
+                <Avatar name={username} avatar={user?.avatar} size={36} />
+                <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">
+                  Your profile
+                </h1>
+              </>
+            ) : privateRoomPage ? (
+              <>
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
+                  {activeRoomIsPrivate ? <FiLock size={18} /> : <FiHash size={18} />}
+                </span>
+                <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">
+                  {activeRoom?.displayName || privateRoomPage}
+                </h1>
+              </>
+            ) : currentRoom ? (
               activeRoomIsDirect && activeRoom?.peerId ? (
                 <button
                   type="button"
@@ -1124,6 +1153,7 @@ function Chat({
                         activeRoom.peerAvatar
                       }
                       size={36}
+                      className={activePeerOnline ? "ring-[3px] ring-emerald-500 ring-offset-2 ring-offset-white dark:ring-offset-coal-raised" : ""}
                     />
                   </span>
 
@@ -1180,7 +1210,7 @@ function Chat({
           </div>
 
           {/* Exit chat */}
-          {currentRoom && (
+          {currentRoom && !showProfile && !privateRoomPage && (
             <button
               type="button"
               onClick={leaveRoom}
@@ -1195,7 +1225,7 @@ function Chat({
           {/* Header actions */}
           <div
             className={`shrink-0 items-center gap-1 sm:gap-2 ${
-              currentRoom ? "hidden md:flex" : "flex"
+              currentRoom && !showProfile && !privateRoomPage ? "hidden md:flex" : "flex"
             }`}
           >
             {/* Notifications */}
@@ -1491,13 +1521,17 @@ function Chat({
                         >
                         <span className="relative shrink-0">
                           {direct ? (
-                            <Avatar name={room.peerUsername || room.displayName} avatar={room.peerAvatar} size={38} />
+                            <Avatar
+                              name={room.peerUsername || room.displayName}
+                              avatar={room.peerAvatar}
+                              size={38}
+                              className={online ? "ring-[3px] ring-emerald-500 ring-offset-2 ring-offset-fog-100 dark:ring-offset-coal" : ""}
+                            />
                           ) : (
                             <span className={`grid h-[38px] w-[38px] place-items-center rounded-xl ${room.isPrivate ? "bg-ember-500/10 text-ember-500" : "bg-iris-500/10 text-iris-600 dark:text-iris-300"}`}>
                               {room.isPrivate ? <FiLock size={16} /> : <FiHash size={17} />}
                             </span>
                           )}
-                          {online && <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-fog-100 bg-emerald-500 dark:border-coal-raised" aria-label="Online" />}
                         </span>
 
                         <span className="min-w-0 flex-1">
@@ -1507,7 +1541,7 @@ function Chat({
                           </span>
                           <span className="mt-0.5 flex min-w-0 items-center gap-2">
                             <span className={`min-w-0 flex-1 truncate text-xs leading-4 ${online && !preview ? "font-medium text-emerald-600 dark:text-emerald-400" : "text-ink-600/80 dark:text-neutral-400"}`}>
-                              {online && !preview && <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />}{subtitle}
+                              {subtitle}
                             </span>
                             {(room.unreadCount || 0) > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-ember-500 px-1 text-[10px] font-bold text-white">{room.unreadCount > 99 ? "99+" : room.unreadCount}</span>}
                           </span>

@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import Chat from "./components/Chat";
 import LoginForm from "./components/LoginForm";
-import LoadingScreen from "./components/LoadingScreen";
 import { notify, Toaster } from "./lib/notify";
 import useViewportHeight from "./lib/useViewportHeight";
 
@@ -22,7 +21,6 @@ function App() {
       return null;
     }
   });
-  const [isLoading, setIsLoading] = useState(true);
   const idleTimer = useRef(null);
 
   const handleLogout = useCallback(() => {
@@ -81,18 +79,6 @@ function App() {
     return () => window.removeEventListener("unhandledrejection", onRejection);
   }, []);
 
-  // Signed-in users already have everything they need locally, so skip the splash screen.
-  // First-time visitors get a very short one.
-  useEffect(() => {
-    if (session) {
-      setIsLoading(false);
-      return;
-    }
-    const t = setTimeout(() => setIsLoading(false), 200);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   // Idle logout: any real interaction (incl. typing and touch) keeps you signed in.
   useEffect(() => {
     if (!session) return;
@@ -109,9 +95,7 @@ function App() {
 
   const isSignedIn = Boolean(session?.token && session?.user?.username);
 
-  const screen = isLoading ? (
-    <LoadingScreen />
-  ) : isSignedIn ? (
+  const screen = isSignedIn ? (
     <Chat
       user={session.user}
       token={session.token}

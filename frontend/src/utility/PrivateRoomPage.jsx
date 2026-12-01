@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  FiArrowLeft,
   FiHash,
   FiLock,
   FiPlus,
@@ -112,17 +111,6 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
   return (
     <div className="scroll-thin page-pad flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-coal sm:p-8">
       <main className="mx-auto max-w-2xl space-y-5">
-        <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="grid h-10 w-10 place-items-center rounded-xl text-ink-500 transition hover:bg-white dark:text-neutral-300 dark:hover:bg-white/10"
-            aria-label="Back to chat"
-          >
-            <FiArrowLeft size={22} />
-          </button>
-        </div>
-
         <section className="overflow-hidden rounded-2xl border border-fog-300 bg-white shadow-sm dark:border-white/15 dark:bg-coal-raised">
           {/* gradient stays at the top */}
           <div className="h-12 bg-gradient-to-br from-ember-500 to-iris-600" />

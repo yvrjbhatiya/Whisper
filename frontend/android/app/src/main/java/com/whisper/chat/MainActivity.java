@@ -2,11 +2,15 @@ package com.whisper.chat;
 
 import android.os.Bundle;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Enables the branded Android 12+ splash and its backward-compatible
+        // handoff on older Android versions before the WebView is created.
+        SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
 
         // OnBackPressedDispatcher handles both the button and gesture Back on
