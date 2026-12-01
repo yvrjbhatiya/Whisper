@@ -1,5 +1,46 @@
 package com.whisper.chat;
 
+import android.os.Bundle;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
-public class MainActivity extends BridgeActivity {}
+public class MainActivity extends BridgeActivity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        // OnBackPressedDispatcher handles both the button and gesture Back on
+        // modern Android. The old Activity.onBackPressed() override is skipped
+        // by predictive Back gestures on newer devices.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                dispatchBackToWeb();
+            }
+        });
+    }
+
+    private void dispatchBackToWeb() {
+        // Keep Back navigation inside the app. The web layer decides what to
+        // close (a modal, drawer, open chat, or detail screen) instead of
+        // Android immediately finishing the activity.
+        if (getBridge() != null) {
+            // Call Whisper's registered navigation function directly. The DOM
+            // event is a fallback while the WebView is still starting.
+            getBridge().eval(
+                "if (window.__whisperHandleBack) { window.__whisperHandleBack(); } " +
+                "else if (window.Capacitor && window.Capacitor.triggerEvent) { " +
+                "window.Capacitor.triggerEvent('whisper:backbutton', 'window'); }",
+                null
+            );
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        // Fallback for Android versions/navigation modes that still invoke the
+        // legacy Activity callback instead of the dispatcher.
+        dispatchBackToWeb();
+    }
+}

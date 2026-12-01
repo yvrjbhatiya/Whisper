@@ -800,6 +800,61 @@ function Chat({
     setPrivateRoomPage("");
   };
 
+  // Android sends Back here for both the system button and the back gesture.
+  // The order deliberately mirrors a navigation stack: overlay → detail → chat → home.
+  const handleAndroidBack = useCallback(() => {
+      if (showDirectMessage) {
+        setShowDirectMessage(false);
+      } else if (viewProfileId) {
+        setViewProfileId(null);
+      } else if (showJoinPrivate) {
+        setShowJoinPrivate(false);
+      } else if (showCreate) {
+        setShowCreate(false);
+      } else if (notificationsOpen) {
+        setNotificationsOpen(false);
+      } else if (accountOpen) {
+        setAccountOpen(false);
+      } else if (showProfile) {
+        setShowProfile(false);
+      } else if (privateRoomPage) {
+        setPrivateRoomPage("");
+      } else if (drawerOpen) {
+        setDrawerOpen(false);
+      } else if (currentRoom) {
+        socket.emit("leaveRoom", currentRoom);
+        setCurrentRoom("");
+        setMessages([]);
+        setPrivateRoomPage("");
+      }
+      // On the chat home screen we intentionally do nothing: Back should not
+      // close the Android app accidentally.
+    }, [
+      showDirectMessage,
+      viewProfileId,
+      showJoinPrivate,
+      showCreate,
+      notificationsOpen,
+      accountOpen,
+      showProfile,
+      privateRoomPage,
+      drawerOpen,
+      currentRoom,
+    ]);
+
+  useEffect(() => {
+    // Native Android calls this directly. Keeping the DOM event listener too
+    // preserves compatibility with older builds of the native shell.
+    window.__whisperHandleBack = handleAndroidBack;
+    window.addEventListener("whisper:backbutton", handleAndroidBack);
+    return () => {
+      window.removeEventListener("whisper:backbutton", handleAndroidBack);
+      if (window.__whisperHandleBack === handleAndroidBack) {
+        delete window.__whisperHandleBack;
+      }
+    };
+  }, [handleAndroidBack]);
+
   const createPrivateRoom = (roomName, isPrivate, password, description) => {
     apiFetch("/api/rooms/createRoom", {
       method: "POST",
