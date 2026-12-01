@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         // Enables the branded Android 12+ splash and its backward-compatible
         // handoff on older Android versions before the WebView is created.
         SplashScreen.installSplashScreen(this);
+        registerPlugin(AppUpdatePlugin.class);
         super.onCreate(savedInstanceState);
 
         // OnBackPressedDispatcher handles both the button and gesture Back on

@@ -2,11 +2,13 @@
 require("dotenv").config();
 const express = require("express");
 const http = require("http");
+const path = require("path");
 const socketIo = require("socket.io");
 const cors = require("cors");
 const userRoutes = require("./routes/userRoutes");
 const roomRoutes = require("./routes/roomRoutes");
 const messageRoutes = require("./routes/messageRoutes");
+const appUpdateRoutes = require("./routes/appUpdateRoutes");
 const errorMiddleware = require("./middlewares/errorMiddleware");
 const Message = require("./models/Message");
 const Room = require("./models/Room");
@@ -18,6 +20,19 @@ const db = require("./config/db");
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+// Versioned signed APKs placed in backend/releases are served directly by the
+// existing Render service. Keep old filenames available so installs in progress
+// never break when the next release is deployed.
+app.use("/downloads", express.static(path.join(__dirname, "releases"), {
+  maxAge: "1h",
+  setHeaders: (res, filePath) => {
+    if (path.extname(filePath).toLowerCase() === ".apk") {
+      res.type("application/vnd.android.package-archive");
+      res.setHeader("Content-Disposition", `attachment; filename="${path.basename(filePath)}"`);
+    }
+  },
+}));
 
 const server = http.createServer(app);
 const io = require("socket.io")(server, {
@@ -58,6 +73,7 @@ console.log("notifyPrivate", room.roomName, "private:", room.isPrivate, "direct:
 app.use("/api/users", userRoutes);
 app.use("/api/rooms", roomRoutes);
 app.use("/api/messages", messageRoutes);
+app.use("/api/app-update", appUpdateRoutes);
 
 io.use(async (socket, next) => {
   const user = await getSessionUser(socket.handshake.auth?.token);
