@@ -1,0 +1,19 @@
+{
+  "project_info": {
+    "project_number": "152587471219",
+    "project_id": "whisper-8efa4",
+    "storage_bucket": "whisper-8efa4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:152587471219:android:c0e0e60f7f1f8353865d06",
+        "android_client_info": { "package_name": "com.whisper.chat" }
+      },
+      "oauth_client": [],
+      "api_key": [{ "current_key": "AIzaSyDhp0T96Kird7Wfs4xm6DPyZoygCiP5Oz4" }],
+      "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+    }
+  ],
+  "configuration_version": "1"
+}

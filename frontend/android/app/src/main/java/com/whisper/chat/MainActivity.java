@@ -1,6 +1,9 @@
 package com.whisper.chat;
 
 import android.os.Bundle;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.os.Build;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
@@ -12,7 +15,9 @@ public class MainActivity extends BridgeActivity {
         // handoff on older Android versions before the WebView is created.
         SplashScreen.installSplashScreen(this);
         registerPlugin(AppUpdatePlugin.class);
+        registerPlugin(WhisperPushPlugin.class);
         super.onCreate(savedInstanceState);
+        createMessageNotificationChannel();
 
         // OnBackPressedDispatcher handles both the button and gesture Back on
         // modern Android. The old Activity.onBackPressed() override is skipped
@@ -23,6 +28,16 @@ public class MainActivity extends BridgeActivity {
                 dispatchBackToWeb();
             }
         });
+    }
+
+    private void createMessageNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                "messages", "Chat messages", NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("New Whisper chat messages");
+            getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        }
     }
 
     private void dispatchBackToWeb() {

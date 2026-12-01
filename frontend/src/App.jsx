@@ -1,15 +1,15 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Chat from "./components/Chat";
 import LoginForm from "./components/LoginForm";
 import { notify, Toaster } from "./lib/notify";
 import useViewportHeight from "./lib/useViewportHeight";
+import { apiFetch } from "./lib/api";
+import { registerAndroidPush } from "./lib/pushNotifications";
 import {
   addUpdateProgressListener,
   checkForAndroidUpdate,
   downloadAndInstallAndroidUpdate,
 } from "./lib/appUpdater";
-
-const IDLE_LOGOUT_MS = 15 * 60 * 1000;
 
 function initialTheme() {
   return localStorage.getItem("whisperTheme") === "dark";
@@ -29,20 +29,15 @@ function App() {
   const [androidUpdate, setAndroidUpdate] = useState(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateProgress, setUpdateProgress] = useState(null);
-  const idleTimer = useRef(null);
-
   const handleLogout = useCallback(() => {
+    const token = session?.token;
     localStorage.removeItem("whisperSession");
     localStorage.removeItem("whisperProfiles"); // cached avatars/rooms belong to the signed-out user
     localStorage.removeItem("whisperRooms");
     setSession(null);
-    clearTimeout(idleTimer.current);
-  }, []);
-
-  const resetIdle = useCallback(() => {
-    clearTimeout(idleTimer.current);
-    idleTimer.current = setTimeout(handleLogout, IDLE_LOGOUT_MS);
-  }, [handleLogout]);
+    // Revoke on the server too. The local logout must still work offline.
+    if (token) apiFetch("/api/users/logout", { method: "POST", token }).catch(() => {});
+  }, [session?.token]);
 
   const handleLogin = (data) => {
     localStorage.setItem("whisperSession", JSON.stringify(data));
@@ -87,20 +82,6 @@ function App() {
     return () => window.removeEventListener("unhandledrejection", onRejection);
   }, []);
 
-  // Idle logout: any real interaction (incl. typing and touch) keeps you signed in.
-  useEffect(() => {
-    if (!session) return;
-    const events = ["mousemove", "keydown", "click", "touchstart"];
-    events.forEach((e) =>
-      window.addEventListener(e, resetIdle, { passive: true }),
-    );
-    resetIdle();
-    return () => {
-      events.forEach((e) => window.removeEventListener(e, resetIdle));
-      clearTimeout(idleTimer.current);
-    };
-  }, [session, resetIdle]);
-
   const isSignedIn = Boolean(session?.token && session?.user?.username);
 
   // Checks on signed-in launch. The server compares this build's version code
@@ -117,6 +98,17 @@ function App() {
       cancelled = true;
     };
   }, [isSignedIn]);
+
+  // A token is per Android app installation. Store it after login so the
+  // backend can target chat notifications even when Whisper is backgrounded.
+  useEffect(() => {
+    if (!isSignedIn) return undefined;
+    let cancelled = false;
+    registerAndroidPush()
+      .then((token) => token && !cancelled && apiFetch("/api/users/push-token", { method: "POST", token: session.token, body: { token } }))
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isSignedIn, session?.token]);
 
   const installAndroidUpdate = async () => {
     if (!androidUpdate || updateBusy) return;

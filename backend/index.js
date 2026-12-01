@@ -15,6 +15,7 @@ const Room = require("./models/Room");
 const Voice = require("./models/Voice");
 const User = require("./models/User");
 const { getSessionUser } = require("./controllers/userController");
+const { sendChatPush } = require("./lib/push");
 const db = require("./config/db");
 
 const app = express();
@@ -67,6 +68,16 @@ console.log("notifyPrivate", room.roomName, "private:", room.isPrivate, "direct:
         timestamp: message.timestamp,
       }),
     );
+};
+
+const notifyRoomMembersByPush = (room, message, preview, senderId) => {
+  room.members
+    .filter((id) => String(id) !== String(senderId))
+    .forEach((id) => sendChatPush(id, {
+      title: room.isDirect ? message.user : room.roomName,
+      body: room.isDirect ? preview : `${message.user}: ${preview}`,
+      room: room.roomName,
+    }).catch((error) => console.error("Push notification failed:", error.message)));
 };
 
 // Routes
@@ -141,6 +152,7 @@ io.on("connection", (socket) => {
 
     // Private rooms: notify members who are not looking at this room.
     notifyPrivateMembers(room, newMessage, newMessage.text, userId);
+    notifyRoomMembersByPush(room, newMessage, newMessage.text, userId);
   });
 
   handle("sendVoice", async (data) => {
@@ -178,6 +190,7 @@ io.on("connection", (socket) => {
 
     // Private rooms: notify members who are not looking at this room.
     notifyPrivateMembers(room, newMessage, "🎤 Voice message", userId);
+    notifyRoomMembersByPush(room, newMessage, "🎤 Voice message", userId);
   });
 
   handle("messageReceived", async ({ messageId }) => {
