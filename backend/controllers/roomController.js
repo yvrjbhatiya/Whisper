@@ -63,7 +63,7 @@ exports.listRooms = async (req, res) => {
     const preview = previews.get(room.roomName);
     const clearedAt = clearedAtByRoom.get(room.roomName);
     const visiblePreview = preview && (!clearedAt || new Date(preview.timestamp) > new Date(clearedAt)) ? preview : null;
-    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.username, peerAvatar: peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: room.isPrivate, isDirect: room.isDirect, unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.isPrivate ? room.inviteId : undefined, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
+    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.username, peerAvatar: peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: room.isPrivate, isDirect: room.isDirect, historyCleared: Boolean(room.isDirect && clearedAt && !visiblePreview), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.isPrivate ? room.inviteId : undefined, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
   }));
 };
 

@@ -328,6 +328,13 @@ function Chat({
         };
       });
 
+      // A new message revives a chat that this user previously cleared.
+      setRooms((previous) => previous.map((room) =>
+        room.name === message.room && room.historyCleared
+          ? { ...room, historyCleared: false }
+          : room,
+      ));
+
       // Also covers rooms the server broadcasts to us while we are not looking at them.
       pushNotification({
         id: message._id,
@@ -881,8 +888,8 @@ function Chat({
           delete next[room.name];
           return next;
         });
-        setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, preview: null, unreadCount: 0 } : item));
-        if (currentRoom === room.name) setMessages([]);
+        setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, preview: null, unreadCount: 0, historyCleared: Boolean(item.isDirect) } : item));
+        if (currentRoom === room.name) leaveRoom();
         notify.success("New messages will appear here.", { title: "History cleared" });
       })
       .catch((error) => notify.fail(error, "Couldn't clear this history."));
@@ -958,6 +965,7 @@ function Chat({
   const homeRooms = useMemo(
     () => rooms
       .filter((room) => {
+        if (room.historyCleared) return false;
         if (homeFilter === "all") return true;
         if (homeFilter === "unread") return (room.unreadCount || 0) > 0;
         return !isDirectRoom(room);
@@ -981,7 +989,7 @@ function Chat({
   };
 
   const sidebarProps = {
-    rooms,
+    rooms: rooms.filter((room) => !room.historyCleared),
     currentRoom,
     joinRoom,
     createPublicRoom: () => {
