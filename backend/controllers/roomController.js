@@ -33,17 +33,25 @@ exports.listRooms = async (req, res) => {
   const rooms = await Room.find({ $or: [{ isPrivate: false }, { members: req.user._id }] }).populate("members", "username displayName avatar lastSeen").sort({ roomName: 1 });
   const roomNames = rooms.map((room) => room.roomName);
   const directRoomNames = rooms.filter((room) => room.isDirect).map((room) => room.roomName);
-  const [latestMessages, unreadCounts] = await Promise.all([
-    Message.aggregate([
-      { $match: { room: { $in: roomNames }, deleted: { $ne: true } } },
-      { $sort: { timestamp: -1 } },
-      { $group: { _id: "$room", message: { $first: "$ROOT" } } },
-    ]),
-    Message.aggregate([
-      { $match: { room: { $in: directRoomNames }, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id }, deleted: false } },
-      { $group: { _id: "$room", count: { $sum: 1 } } },
-    ]),
-  ]);
+  // Previews are an enhancement, never a reason to fail the whole inbox.
+  // This also lets old Mongo deployments keep working while indexes are built.
+  let latestMessages = [];
+  let unreadCounts = [];
+  try {
+    [latestMessages, unreadCounts] = await Promise.all([
+      Message.aggregate([
+        { $match: { room: { $in: roomNames }, deleted: { $ne: true } } },
+        { $sort: { timestamp: -1 } },
+        { $group: { _id: "$room", message: { $first: "$ROOT" } } },
+      ]),
+      Message.aggregate([
+        { $match: { room: { $in: directRoomNames }, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id }, deleted: false } },
+        { $group: { _id: "$room", count: { $sum: 1 } } },
+      ]),
+    ]);
+  } catch (error) {
+    console.error("Room preview query failed; returning room list without previews:", error);
+  }
   const previews = new Map(latestMessages.map(({ _id, message }) => [_id, {
     text: message.text || "", voice: Boolean(message.voice), sender: message.user || "",
     senderId: message.userId, timestamp: message.timestamp,
