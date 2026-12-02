@@ -42,7 +42,7 @@ exports.listRooms = async (req, res) => {
       Message.aggregate([
         { $match: { room: { $in: roomNames }, deleted: { $ne: true } } },
         { $sort: { timestamp: -1 } },
-        { $group: { _id: "$room", message: { $first: "$ROOT" } } },
+        { $group: { _id: "$room", message: { $first: "$$ROOT" } } },
       ]),
       Message.aggregate([
         { $match: { room: { $in: directRoomNames }, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id }, deleted: false } },
@@ -52,7 +52,7 @@ exports.listRooms = async (req, res) => {
   } catch (error) {
     console.error("Room preview query failed; returning room list without previews:", error);
   }
-  const previews = new Map(latestMessages.map(({ _id, message }) => [_id, {
+  const previews = new Map(latestMessages.filter(({ message }) => message).map(({ _id, message }) => [_id, {
     text: message.text || "", voice: Boolean(message.voice), sender: message.user || "",
     senderId: message.userId, timestamp: message.timestamp,
   }]));
