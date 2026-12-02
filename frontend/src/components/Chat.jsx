@@ -91,6 +91,7 @@ function Chat({
   );
   const [viewProfileId, setViewProfileId] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
+  const [clearHistoryTarget, setClearHistoryTarget] = useState(null);
 
   const roomRef = useRef("");
   const requestedProfiles = useRef(new Set());
@@ -735,7 +736,9 @@ function Chat({
   // Android sends Back here for both the system button and the back gesture.
   // The order deliberately mirrors a navigation stack: overlay → detail → chat → home.
   const handleAndroidBack = useCallback(() => {
-      if (showDirectMessage) {
+      if (clearHistoryTarget) {
+        setClearHistoryTarget(null);
+      } else if (showDirectMessage) {
         setShowDirectMessage(false);
       } else if (viewProfileId) {
         setViewProfileId(null);
@@ -762,6 +765,7 @@ function Chat({
       // On the chat home screen we intentionally do nothing: Back should not
       // close the Android app accidentally.
     }, [
+      clearHistoryTarget,
       showDirectMessage,
       viewProfileId,
       showJoinPrivate,
@@ -875,8 +879,13 @@ function Chat({
       .catch((error) => notify.fail(error, "Couldn't delete that room."));
   };
 
-  const clearHistory = (room) => {
-    if (!room?.name || !window.confirm(`Clear the history of “${room.displayName || room.name}” for you? Other members will still have their messages.`)) return;
+  const requestClearHistory = (room) => {
+    if (room?.name) setClearHistoryTarget(room);
+  };
+
+  const clearHistory = () => {
+    const room = clearHistoryTarget;
+    if (!room?.name) return;
 
     apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/clear-history`, {
       method: "POST",
@@ -890,6 +899,7 @@ function Chat({
         });
         setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, preview: null, unreadCount: 0, historyCleared: Boolean(item.isDirect) } : item));
         if (currentRoom === room.name) leaveRoom();
+        setClearHistoryTarget(null);
         notify.success("New messages will appear here.", { title: "History cleared" });
       })
       .catch((error) => notify.fail(error, "Couldn't clear this history."));
@@ -899,7 +909,7 @@ function Chat({
     homeLongPress.current.fired = false;
     homeLongPress.current.timer = setTimeout(() => {
       homeLongPress.current.fired = true;
-      clearHistory(room);
+      requestClearHistory(room);
     }, 550);
   };
 
@@ -1011,7 +1021,7 @@ function Chat({
       setDrawerOpen(false);
     },
     deleteRoom,
-    clearHistory,
+    clearHistory: requestClearHistory,
     presence,
   };
 
@@ -1561,6 +1571,22 @@ function Chat({
           onStart={startDirectMessage}
           onClose={() => setShowDirectMessage(false)}
         />
+      )}
+
+      {clearHistoryTarget && (
+        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 px-4 pb-[calc(var(--safe-bottom)+1rem)] pt-8 sm:items-center sm:pb-8" role="dialog" aria-modal="true" aria-labelledby="clear-history-title">
+          <button type="button" className="absolute inset-0" aria-label="Cancel clear history" onClick={() => setClearHistoryTarget(null)} />
+          <section className="relative w-full max-w-sm rounded-3xl border border-fog-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-coal-raised">
+            <h2 id="clear-history-title" className="font-display text-lg font-bold text-ink-900 dark:text-white">Clear chat history?</h2>
+            <p className="mt-2 text-sm leading-6 text-ink-600 dark:text-neutral-300">
+              Clear the history of <span className="font-semibold text-ink-800 dark:text-white">{clearHistoryTarget.displayName || clearHistoryTarget.name}</span> for you? Other members will still have their messages.
+            </p>
+            <div className="mt-6 flex items-center justify-end gap-3">
+              <button type="button" onClick={() => setClearHistoryTarget(null)} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10">Cancel</button>
+              <button type="button" onClick={clearHistory} className="rounded-xl bg-iris-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-iris-500 active:scale-95">Clear history</button>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   );
