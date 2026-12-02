@@ -5,7 +5,6 @@ const userController = require("../controllers/userController");
 router.post("/signup", userController.signup);
 router.post("/login", userController.login);
 router.post("/logout", userController.authenticate, userController.logout);
-router.post("/push-token", userController.authenticate, userController.registerPushToken);
 router.get("/me", userController.authenticate, userController.me);
 router.patch("/me", userController.authenticate, userController.updateProfile);
 router.get("/profiles", userController.authenticate, userController.getProfiles);

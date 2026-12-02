@@ -4,7 +4,6 @@ import LoginForm from "./components/LoginForm";
 import { notify, Toaster } from "./lib/notify";
 import useViewportHeight from "./lib/useViewportHeight";
 import { apiFetch } from "./lib/api";
-import { registerAndroidPush } from "./lib/pushNotifications";
 import {
   addUpdateProgressListener,
   checkForAndroidUpdate,
@@ -98,17 +97,6 @@ function App() {
       cancelled = true;
     };
   }, [isSignedIn]);
-
-  // A token is per Android app installation. Store it after login so the
-  // backend can target chat notifications even when Whisper is backgrounded.
-  useEffect(() => {
-    if (!isSignedIn) return undefined;
-    let cancelled = false;
-    registerAndroidPush()
-      .then((token) => token && !cancelled && apiFetch("/api/users/push-token", { method: "POST", token: session.token, body: { token } }))
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [isSignedIn, session?.token]);
 
   const installAndroidUpdate = async () => {
     if (!androidUpdate || updateBusy) return;

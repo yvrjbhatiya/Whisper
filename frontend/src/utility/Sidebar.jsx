@@ -8,7 +8,7 @@ import {
   FiLogIn,
   FiEdit,
 } from "react-icons/fi";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Avatar from "./Avatar";
 
 const FILTERS = [
@@ -33,12 +33,23 @@ function Sidebar({
   joinPrivateRoom,
   startDirectMessage,
   deleteRoom,
+  clearHistory,
   presence = {},
   onClose,
   mobile,
 }) {
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState("direct");
+  const longPress = useRef({ timer: null, fired: false });
+
+  const beginLongPress = (room) => () => {
+    longPress.current.fired = false;
+    longPress.current.timer = setTimeout(() => {
+      longPress.current.fired = true;
+      clearHistory?.(room);
+    }, 550);
+  };
+  const endLongPress = () => clearTimeout(longPress.current.timer);
 
   const trimmedQuery = query.trim().toLowerCase();
   const hasQuery = trimmedQuery.length > 0;
@@ -84,7 +95,13 @@ function Sidebar({
       <li key={room.name} className="group flex items-center gap-2">
         <button
           type="button"
-          onClick={() => joinRoom(room)}
+          onClick={() => {
+            if (!longPress.current.fired) joinRoom(room);
+          }}
+          onPointerDown={beginLongPress(room)}
+          onPointerUp={endLongPress}
+          onPointerLeave={endLongPress}
+          onPointerCancel={endLongPress}
           aria-current={active ? "page" : undefined}
           className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
             active

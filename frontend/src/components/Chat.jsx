@@ -105,6 +105,7 @@ function Chat({
   const loadRoomsRef = useRef(() => {});
   const seenNotices = useRef(new Set());
   const enterRoomRef = useRef(() => {});
+  const homeLongPress = useRef({ timer: null, fired: false });
 
   roomRef.current = currentRoom;
   privateRoomPageRef.current = privateRoomPage;
@@ -441,33 +442,11 @@ function Chat({
   }, [user?.id]);
 
   useEffect(() => {
-    let wasDown = false;
-
-    const markDown = (message) => {
-      wasDown = true;
-      notify.warning(message, {
-        title: "Connection lost",
-        icon: "offline",
-        toastId: "socket-down",
-        autoClose: false,
-      });
-    };
-
     const onConnect = () => {
-      if (!wasDown) return;
-      wasDown = false;
-      notify.dismiss("socket-down");
-      notify.success("Messages will send again.", {
-        title: "Back online",
-        toastId: "socket-up",
-      });
       loadRoomsRef.current();
     };
 
-    const onDisconnect = (reason) => {
-      if (reason === "io client disconnect") return;
-      markDown("Trying to reconnect…");
-    };
+    const onDisconnect = () => {};
 
     const onConnectError = (error) => {
       if (/authentication/i.test(error?.message || "")) {
@@ -475,7 +454,8 @@ function Chat({
         return;
       }
 
-      if (!wasDown) markDown("Can't reach the chat server. Retrying…");
+      // Socket.IO retries silently. Connection state remains visible through
+      // the chat UI without interrupting the user with temporary toasts.
     };
 
     const onAppError = ({ message } = {}) =>
@@ -483,35 +463,16 @@ function Chat({
         title: "Action failed",
       });
 
-    const onOffline = () =>
-      notify.warning("Messages can't be sent until you're back online.", {
-        title: "You're offline",
-        icon: "offline",
-        toastId: "browser-offline",
-        autoClose: false,
-      });
-
-    const onOnline = () => notify.dismiss("browser-offline");
-
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     socket.on("connect_error", onConnectError);
     socket.on("appError", onAppError);
-
-    window.addEventListener("offline", onOffline);
-    window.addEventListener("online", onOnline);
-
-    if (navigator.onLine === false) onOffline();
 
     return () => {
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
       socket.off("connect_error", onConnectError);
       socket.off("appError", onAppError);
-      window.removeEventListener("offline", onOffline);
-      window.removeEventListener("online", onOnline);
-      notify.dismiss("socket-down");
-      notify.dismiss("browser-offline");
     };
   }, []);
 
@@ -562,49 +523,12 @@ function Chat({
     if (rooms.length) writeCache("whisperRooms", rooms);
   }, [rooms]);
 
-  // The room endpoint intentionally stays lightweight. Fetch a preview only for
-  // rooms this user can open, so the Chat home screen can show a useful inbox.
   useEffect(() => {
-    if (!token || !rooms.length) return undefined;
-
-    let cancelled = false;
-    const missing = rooms.filter((room) => !roomPreviews[room.name]);
-    if (!missing.length) return undefined;
-
-    Promise.all(
-      missing.map(async (room) => {
-        try {
-          const list = await apiFetch(
-            `/api/messages/getMessages/${encodeURIComponent(room.name)}`,
-            { token },
-          );
-          const latest = [...list].reverse().find((message) => !message.deleted);
-          return latest
-            ? [room.name, {
-                text: latest.text || "",
-                voice: Boolean(latest.voice),
-                sender: latest.user || "",
-                senderId: latest.userId,
-                timestamp: latest.timestamp,
-              }]
-            : null;
-        } catch {
-          // Public rooms not yet joined have no message preview to show.
-          return null;
-        }
-      }),
-    ).then((results) => {
-      if (cancelled) return;
-      const entries = results.filter(Boolean);
-      if (entries.length) {
-        setRoomPreviews((previous) => ({ ...previous, ...Object.fromEntries(entries) }));
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [rooms, roomPreviews, token]);
+    const previews = Object.fromEntries(
+      rooms.filter((room) => room.preview).map((room) => [room.name, room.preview]),
+    );
+    if (Object.keys(previews).length) setRoomPreviews((previous) => ({ ...previous, ...previews }));
+  }, [rooms]);
 
   // Total unread in the browser tab title.
   useEffect(() => {
@@ -944,6 +868,36 @@ function Chat({
       .catch((error) => notify.fail(error, "Couldn't delete that room."));
   };
 
+  const clearHistory = (room) => {
+    if (!room?.name || !window.confirm(`Clear the history of “${room.displayName || room.name}” for you? Other members will still have their messages.`)) return;
+
+    apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/clear-history`, {
+      method: "POST",
+      token,
+    })
+      .then(() => {
+        setRoomPreviews((previous) => {
+          const next = { ...previous };
+          delete next[room.name];
+          return next;
+        });
+        setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, preview: null, unreadCount: 0 } : item));
+        if (currentRoom === room.name) setMessages([]);
+        notify.success("New messages will appear here.", { title: "History cleared" });
+      })
+      .catch((error) => notify.fail(error, "Couldn't clear this history."));
+  };
+
+  const beginHomeLongPress = (room) => () => {
+    homeLongPress.current.fired = false;
+    homeLongPress.current.timer = setTimeout(() => {
+      homeLongPress.current.fired = true;
+      clearHistory(room);
+    }, 550);
+  };
+
+  const endHomeLongPress = () => clearTimeout(homeLongPress.current.timer);
+
   const requireConnection = () => {
     if (socket.connected) return true;
 
@@ -1049,6 +1003,7 @@ function Chat({
       setDrawerOpen(false);
     },
     deleteRoom,
+    clearHistory,
     presence,
   };
 
@@ -1516,7 +1471,13 @@ function Chat({
                       <li key={room.name}>
                         <button
                           type="button"
-                          onClick={() => joinRoom(room)}
+                          onClick={() => {
+                            if (!homeLongPress.current.fired) joinRoom(room);
+                          }}
+                          onPointerDown={beginHomeLongPress(room)}
+                          onPointerUp={endHomeLongPress}
+                          onPointerLeave={endHomeLongPress}
+                          onPointerCancel={endHomeLongPress}
                           className="group flex w-full items-center gap-2.5 rounded-xl bg-fog-100 px-2.5 py-2.5 text-left transition-all duration-200 hover:bg-fog-200 active:scale-[0.99] dark:bg-coal-raised dark:hover:bg-white/10"
                         >
                         <span className="relative shrink-0">

@@ -59,12 +59,6 @@ exports.logout = async (req, res) => {
   if (token) await Session.deleteOne({ tokenHash: hashToken(token) });
   res.json({ success: true });
 };
-exports.registerPushToken = async (req, res) => {
-  const token = String(req.body?.token || "").trim();
-  if (!token || token.length > 4096) return res.status(400).json({ error: "Invalid notification token." });
-  await User.updateOne({ _id: req.user._id }, { $addToSet: { pushTokens: token } });
-  res.json({ success: true });
-};
 exports.updateProfile = async (req, res) => {
   try {
     const { username, displayName, bio, avatar } = req.body;

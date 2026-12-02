@@ -6,7 +6,11 @@ const userSchema = new mongoose.Schema({
   displayName: { type: String, trim: true, maxlength: 40 },
   bio: { type: String, trim: true, maxlength: 180, default: "" },
   avatar: { type: String, trim: true, default: "" },
-  pushTokens: [{ type: String, trim: true }],
+  // Each user can clear a conversation without removing messages for anyone else.
+  clearedRooms: [{
+    room: { type: String, required: true },
+    clearedAt: { type: Date, required: true },
+  }],
   lastSeen: { type: Date }, // set whenever the user's last connection closes
 }, { timestamps: true });
 

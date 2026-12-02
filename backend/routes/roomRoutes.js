@@ -9,6 +9,7 @@ router.post("/createRoom", authenticate, asyncHandler(roomController.createRoom)
 router.post("/join-private", authenticate, asyncHandler(roomController.joinPrivateRoom));
 router.post("/:roomName/join", authenticate, asyncHandler(roomController.joinPublicRoom));
 router.post("/direct", authenticate, asyncHandler(roomController.createDirectRoom));
+router.post("/:roomName/clear-history", authenticate, asyncHandler(roomController.clearHistory));
 router.get("/:roomName/details", authenticate, asyncHandler(roomController.getRoomDetails));
 router.post("/:roomName/members", authenticate, asyncHandler(roomController.addMember));
 router.delete("/:roomName/members/:memberId", authenticate, asyncHandler(roomController.removeMember));

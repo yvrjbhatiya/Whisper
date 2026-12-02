@@ -31,16 +31,50 @@ exports.createRoom = async (req, res) => {
 
 exports.listRooms = async (req, res) => {
   const rooms = await Room.find({ $or: [{ isPrivate: false }, { members: req.user._id }] }).populate("members", "username displayName avatar lastSeen").sort({ roomName: 1 });
-  res.json(await Promise.all(rooms.map(async (room) => {
+  const roomNames = rooms.map((room) => room.roomName);
+  const directRoomNames = rooms.filter((room) => room.isDirect).map((room) => room.roomName);
+  const [latestMessages, unreadCounts] = await Promise.all([
+    Message.aggregate([
+      { $match: { room: { $in: roomNames }, deleted: { $ne: true } } },
+      { $sort: { timestamp: -1 } },
+      { $group: { _id: "$room", message: { $first: "$ROOT" } } },
+    ]),
+    Message.aggregate([
+      { $match: { room: { $in: directRoomNames }, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id }, deleted: false } },
+      { $group: { _id: "$room", count: { $sum: 1 } } },
+    ]),
+  ]);
+  const previews = new Map(latestMessages.map(({ _id, message }) => [_id, {
+    text: message.text || "", voice: Boolean(message.voice), sender: message.user || "",
+    senderId: message.userId, timestamp: message.timestamp,
+  }]));
+  const unreadByRoom = new Map(unreadCounts.map(({ _id, count }) => [_id, count]));
+  const clearedAtByRoom = new Map((req.user.clearedRooms || []).map(({ room, clearedAt }) => [room, clearedAt]));
+  res.json(rooms.map((room) => {
     const peer = room.isDirect && room.members.find((member) => String(member._id) !== String(req.user._id));
-    const unreadCount = room.isDirect ? await Message.countDocuments({
-      room: room.roomName,
-      userId: { $ne: req.user._id },
-      readBy: { $ne: req.user._id },
-      deleted: false,
-    }) : 0;
-    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.username, peerAvatar: peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: room.isPrivate, isDirect: room.isDirect, unreadCount, inviteId: room.isPrivate ? room.inviteId : undefined, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
-  })));
+    const preview = previews.get(room.roomName);
+    const clearedAt = clearedAtByRoom.get(room.roomName);
+    const visiblePreview = preview && (!clearedAt || new Date(preview.timestamp) > new Date(clearedAt)) ? preview : null;
+    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.username, peerAvatar: peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: room.isPrivate, isDirect: room.isDirect, unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.isPrivate ? room.inviteId : undefined, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
+  }));
+};
+
+exports.clearHistory = async (req, res) => {
+  const room = await Room.findOne({ roomName: req.params.roomName });
+  if (!room || !room.members.some((id) => String(id) === String(req.user._id))) {
+    return res.status(403).json({ error: "Room unavailable." });
+  }
+  const clearedAt = new Date();
+  req.user.clearedRooms = (req.user.clearedRooms || []).filter((entry) => entry.room !== room.roomName);
+  req.user.clearedRooms.push({ room: room.roomName, clearedAt });
+  await Promise.all([
+    req.user.save(),
+    Message.updateMany(
+      { room: room.roomName, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id } },
+      { $addToSet: { readBy: req.user._id, deliveredTo: req.user._id } },
+    ),
+  ]);
+  res.json({ success: true, clearedAt });
 };
 
 exports.createDirectRoom = async (req, res) => {

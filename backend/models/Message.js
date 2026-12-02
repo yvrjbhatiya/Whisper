@@ -19,7 +19,9 @@ const messageSchema = new mongoose.Schema({
     readBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   });
 
-  
+messageSchema.index({ room: 1, timestamp: -1 });
+messageSchema.index({ room: 1, userId: 1, readBy: 1, deleted: 1 });
+
 const Message = mongoose.model("Message", messageSchema);
 
 module.exports = Message;
