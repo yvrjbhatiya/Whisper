@@ -4,6 +4,8 @@ import LoginForm from "./components/LoginForm";
 import { notify, Toaster } from "./lib/notify";
 import useViewportHeight from "./lib/useViewportHeight";
 import { apiFetch } from "./lib/api";
+import { firebaseAuth } from "./lib/firebaseAuth";
+import { onIdTokenChanged, signOut } from "firebase/auth";
 import {
   addUpdateProgressListener,
   checkForAndroidUpdate,
@@ -36,6 +38,7 @@ function App() {
     localStorage.removeItem("whisperProfiles"); // cached avatars/rooms belong to the signed-out user
     localStorage.removeItem("whisperRooms");
     setSession(null);
+    signOut(firebaseAuth).catch(() => {});
     // Revoke on the server too. The local logout must still work offline.
     if (token) apiFetch("/api/users/logout", { method: "POST", token }).catch(() => {});
   }, [session?.token]);
@@ -48,6 +51,30 @@ function App() {
   const toggleTheme = () => {
     setIsDarkTheme((prev) => !prev);
   };
+
+  // Firebase renews ID tokens in the background. Keep the token supplied to
+  // Whisper's API in sync, and restore a Firebase session after an app restart.
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = onIdTokenChanged(firebaseAuth, async (firebaseUser) => {
+      if (!firebaseUser) return;
+      try {
+        const token = await firebaseUser.getIdToken();
+        const data = await apiFetch("/api/users/me", { token });
+        if (!cancelled && data?.user) {
+          const next = { token, user: data.user };
+          localStorage.setItem("whisperSession", JSON.stringify(next));
+          setSession(next);
+        }
+      } catch {
+        // The backend may still be deploying; leave the existing session alone.
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", isDarkTheme);
 

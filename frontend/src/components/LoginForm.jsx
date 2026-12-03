@@ -2,6 +2,8 @@ import { useState } from "react";
 import { FiMoon, FiSun, FiArrowRight } from "react-icons/fi";
 import { notify } from "../lib/notify";
 import { apiFetch } from "../lib/api";
+import { firebaseAuth } from "../lib/firebaseAuth";
+import { createUserWithEmailAndPassword, deleteUser, sendPasswordResetEmail, signInWithCustomToken, signInWithEmailAndPassword } from "firebase/auth";
 
 import logo from "../images/logo.svg";
 import LoadingScreen from "./LoadingScreen";
@@ -18,8 +20,6 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
   const [mode, setMode] = useState("login");
   const [form, setForm] = useState({ username: "", email: "", password: "", code: "" });
   const [busy, setBusy] = useState(false);
-  const [resetSent, setResetSent] = useState(false);
-
   const isSignup = mode === "signup";
   const isReset = mode === "reset";
 
@@ -39,23 +39,12 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
         notify.error("Enter the email linked to your account.", { title: "Email needed" });
         return;
       }
-      if (resetSent && (!/^\d{6}$/.test(form.code.trim()) || form.password.length < 8)) {
-        notify.error("Enter the 6-digit code and a password of at least 8 characters.", { title: "Reset details needed" });
-        return;
-      }
       setBusy(true);
       try {
-        if (!resetSent) {
-          await apiFetch("/api/users/forgot-password", { method: "POST", body: { email } });
-          setResetSent(true);
-          notify.success("Check your inbox for a 6-digit code.", { title: "Reset code sent" });
-        } else {
-          await apiFetch("/api/users/reset-password", { method: "POST", body: { email, code: form.code.trim(), password: form.password } });
-          notify.success("Your password has been reset. Sign in with it now.", { title: "Password changed" });
-          setForm({ username: "", email: "", password: "", code: "" });
-          setResetSent(false);
-          setMode("login");
-        }
+        await sendPasswordResetEmail(firebaseAuth, email);
+        notify.success("Check your inbox for Firebase's password reset link.", { title: "Reset email sent" });
+        setForm({ username: "", email: "", password: "", code: "" });
+        setMode("login");
       } catch (error) {
         notify.fail(error, "Couldn't reset your password.");
       } finally {
@@ -85,21 +74,38 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
     setBusy(true);
 
     try {
+      if (isSignup) {
+        let credential;
+        try {
+          credential = await createUserWithEmailAndPassword(firebaseAuth, form.email.trim().toLowerCase(), form.password);
+          const token = await credential.user.getIdToken();
+          const data = await apiFetch("/api/users/firebase-signup", { method: "POST", body: { username, token } });
+          onLogin({ token, user: data.user });
+          return;
+        } catch (error) {
+          // Do not leave an unusable Firebase-only account after a duplicate username.
+          if (credential?.user) await deleteUser(credential.user).catch(() => {});
+          throw error;
+        }
+      }
+
+      if (username.includes("@")) {
+        const credential = await signInWithEmailAndPassword(firebaseAuth, username.toLowerCase(), form.password);
+        const token = await credential.user.getIdToken();
+        const data = await apiFetch("/api/users/me", { token });
+        onLogin({ token, user: data.user });
+        return;
+      }
+
       const data = await apiFetch(`/api/users/${isSignup ? "signup" : "login"}`, {
         method: "POST",
         body: { username, email: form.email.trim().toLowerCase(), password: form.password },
       });
 
-      if (isSignup) {
-        notify.success("Your account is ready. Sign in to start chatting.", {
-          title: "Account created",
-        });
-        setForm({ username, email: "", password: "", code: "" });
-        setMode("login");
-        return;
-      }
-
-      onLogin(data);
+      if (data.firebaseCustomToken) {
+        const credential = await signInWithCustomToken(firebaseAuth, data.firebaseCustomToken);
+        onLogin({ token: await credential.user.getIdToken(), user: data.user });
+      } else onLogin(data);
     } catch (error) {
       notify.fail(error, isSignup ? "Couldn't create your account." : "Couldn't sign you in.", {
         // A wrong password is a 401 from the *login* request, not an expired session.
@@ -142,12 +148,12 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
 
         {/* Heading */}
         <h1 className="font-display text-3xl font-extrabold leading-[1.05] sm:text-5xl">
-          {isReset ? (resetSent ? "Enter your reset code." : "Reset your password.") : isSignup ? "Create your account." : "Welcome back."}
+          {isReset ? "Reset your password." : isSignup ? "Create your account." : "Welcome back."}
         </h1>
 
         <p className="mt-1.5 text-sm italic text-ink-600/80 dark:text-neutral-300/80 sm:mt-2 sm:text-base">
           {isReset
-            ? (resetSent ? "Use the code we emailed you, then choose a new password." : "Enter your account email and we’ll send a reset code.")
+            ? "Enter your account email and Firebase will send a reset link."
             : isSignup
             ? "Pick a unique username. You can update it later from your profile."
             : "Sign in with your username to continue."}
@@ -160,7 +166,7 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
           className="mt-5 rounded-2xl border border-fog-200 bg-white/80 p-4 shadow-xl dark:border-white/10 dark:bg-coal sm:mt-8 sm:rounded-3xl sm:p-5"
         >
           {!isReset && <><label htmlFor="username" className="mb-1.5 block text-xs font-semibold sm:mb-2 sm:text-sm">
-            Username
+            {isSignup ? "Username" : "Email or username"}
           </label>
           <input
             id="username"
@@ -173,7 +179,7 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
             value={form.username}
             onChange={change("username")}
             maxLength={24}
-            placeholder="e.g. moonwalker"
+            placeholder={isSignup ? "e.g. moonwalker" : "you@example.com or username"}
             className={inputClass}
           />
           {isSignup && (
@@ -188,16 +194,11 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
             {isSignup && <p className="mt-1.5 text-[11px] text-ink-600/70 dark:text-neutral-300/80 sm:mt-2 sm:text-xs">Used only for password recovery. It is never shown publicly.</p>}
           </>}
 
-          {isReset && resetSent && <>
-            <label htmlFor="code" className="mb-1.5 mt-3 block text-xs font-semibold sm:mb-2 sm:mt-4 sm:text-sm">6-digit code</label>
-            <input id="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={form.code} onChange={change("code")} placeholder="123456" className={inputClass} />
-          </>}
-
-          {(!isReset || resetSent) && <><label
+          {!isReset && <><label
             htmlFor="password"
             className="mb-1.5 mt-3 block text-xs font-semibold sm:mb-2 sm:mt-4 sm:text-sm"
           >
-            {isReset ? "New password" : "Password"}
+            Password
           </label>
           <input
             id="password"
@@ -216,7 +217,7 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
             disabled={busy}
             className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-iris-600 py-2.5 text-sm font-semibold text-white transition hover:bg-iris-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:mt-5 sm:rounded-xl sm:py-3 sm:text-base"
           >
-            {isReset ? (resetSent ? "Set new password" : "Send reset code") : isSignup ? "Create account" : "Sign in"}
+            {isReset ? "Send reset link" : isSignup ? "Create account" : "Sign in"}
             <FiArrowRight size={16} />
           </button>
 
@@ -224,12 +225,12 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
           <div className="mt-3 flex items-center justify-between gap-3 text-xs sm:mt-4 sm:text-sm">
             <button
               type="button"
-              onClick={() => { setMode(isSignup ? "login" : "signup"); setResetSent(false); }}
+              onClick={() => setMode(isSignup ? "login" : "signup")}
               className="text-iris-600 transition hover:text-iris-700 dark:text-iris-400"
             >
               {isSignup ? "Already have an account? Sign in" : "Create an account"}
             </button>
-            {!isSignup && <button type="button" onClick={() => { setMode(isReset ? "login" : "reset"); setResetSent(false); }} className="text-iris-600 transition hover:text-iris-700 dark:text-iris-400">{isReset ? "Back to sign in" : "Forgot password?"}</button>}
+            {!isSignup && <button type="button" onClick={() => setMode(isReset ? "login" : "reset")} className="text-iris-600 transition hover:text-iris-700 dark:text-iris-400">{isReset ? "Back to sign in" : "Forgot password?"}</button>}
           </div>
         </form>
       </div>
