@@ -2,7 +2,14 @@ const mongoose = require("mongoose");
 
 const userSchema = new mongoose.Schema({
   username: { type: String, required: true, unique: true, trim: true, lowercase: true },
+  email: { type: String, unique: true, sparse: true, trim: true, lowercase: true },
   password: { type: String, required: true },
+  passwordReset: {
+    codeHash: String,
+    expiresAt: Date,
+    requestedAt: Date,
+    attempts: { type: Number, default: 0 },
+  },
   displayName: { type: String, trim: true, maxlength: 40 },
   bio: { type: String, trim: true, maxlength: 180, default: "" },
   avatar: { type: String, trim: true, default: "" },

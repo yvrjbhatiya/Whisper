@@ -37,6 +37,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
   const initial = {
     displayName: user.displayName || user.username,
     username: user.username,
+    email: user.email || "",
     bio: user.bio || "",
     avatar: user.avatar || "",
   };
@@ -50,7 +51,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
     setServerError((previous) => (previous[key] ? { ...previous, [key]: undefined } : previous));
   };
   const changed = Object.keys(initial).some((key) => form[key].trim() !== initial[key]);
-  const valid = form.displayName.trim().length > 0 && /^[a-zA-Z0-9_]{3,24}$/.test(form.username.trim());
+  const valid = form.displayName.trim().length > 0 && /^[a-zA-Z0-9_]{3,24}$/.test(form.username.trim()) && /^\S+@\S+\.\S+$/.test(form.email.trim());
   const picked = getAvatar(form.avatar);
 
   // Show what's wrong right next to the field, not only after pressing Save.
@@ -72,6 +73,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
       ...user,
       displayName: form.displayName.trim(),
       username: form.username.trim().toLowerCase(),
+      email: form.email.trim().toLowerCase(),
       bio: form.bio.trim(),
       avatar: form.avatar,
     };
@@ -84,6 +86,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
         body: {
           displayName: form.displayName.trim(),
           username: form.username.trim(),
+          email: form.email.trim(),
           bio: form.bio.trim(),
           avatar: form.avatar,
         },
@@ -192,6 +195,17 @@ function ProfilePage({ user, token, onSave, onBack }) {
                 className={`${usernameError ? fieldErrorClass : fieldClass} pl-9`}
               />
             </div>
+          </Field>
+
+          <Field label="Recovery email" hint="Private. Used only to reset your password.">
+            <input
+              type="email"
+              autoComplete="email"
+              value={form.email}
+              onChange={(e) => set("email")(e.target.value)}
+              placeholder="you@example.com"
+              className={fieldClass}
+            />
           </Field>
 
           <Field
