@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const messageSchema = new mongoose.Schema({
     user: String,
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    clientMessageId: { type: String, maxlength: 80 },
     text: { type: String, default: "" },
     // Set for voice messages; the audio itself lives in the Voice collection.
     voice: {
@@ -37,6 +38,7 @@ const messageSchema = new mongoose.Schema({
   });
 
 messageSchema.index({ room: 1, timestamp: -1 });
+messageSchema.index({ userId: 1, clientMessageId: 1 }, { unique: true, partialFilterExpression: { clientMessageId: { $type: "string" } } });
 messageSchema.index({ room: 1, userId: 1, readBy: 1, deleted: 1 });
 
 const Message = mongoose.model("Message", messageSchema);

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FiMoon, FiSun, FiArrowRight } from "react-icons/fi";
+import { FiMoon, FiSun, FiArrowRight, FiEye, FiEyeOff } from "react-icons/fi";
 import { notify } from "../lib/notify";
 import { apiFetch } from "../lib/api";
 import { firebaseAuth } from "../lib/firebaseAuth";
@@ -20,9 +20,7 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
   const [mode, setMode] = useState("login");
   const [form, setForm] = useState({ username: "", email: "", password: "", code: "" });
   const [busy, setBusy] = useState(false);
-  const [remembered, setRemembered] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("whisperRememberedUser")); } catch { return null; }
-  });
+  const [showPassword, setShowPassword] = useState(false);
   const isSignup = mode === "signup";
   const isReset = mode === "reset";
 
@@ -168,12 +166,6 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
           noValidate
           className="mt-5 rounded-2xl border border-fog-200 bg-white/80 p-4 shadow-xl dark:border-white/10 dark:bg-coal sm:mt-8 sm:rounded-3xl sm:p-5"
         >
-          {!isReset && !isSignup && remembered?.username && (
-            <div className="mb-4 flex items-center gap-2 rounded-xl border border-fog-200 p-3 dark:border-white/10">
-              <button type="button" onClick={() => { setForm((previous) => ({ ...previous, username: remembered.username, password: "" })); document.getElementById("password")?.focus(); }} className="min-w-0 flex-1 text-left text-sm font-semibold text-iris-600 dark:text-iris-300">Sign in as {remembered.displayName || remembered.username} <span className="block text-xs font-normal text-ink-600 dark:text-neutral-300">@{remembered.username} · Password required</span></button>
-              <button type="button" onClick={() => { localStorage.removeItem("whisperRememberedUser"); setRemembered(null); }} className="text-xs text-ink-600 dark:text-neutral-300">Forget</button>
-            </div>
-          )}
           {!isReset && <><label htmlFor="username" className="mb-1.5 block text-xs font-semibold sm:mb-2 sm:text-sm">
             {isSignup ? "Username" : "Email or username"}
           </label>
@@ -209,16 +201,19 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
           >
             Password
           </label>
+          <div className="relative">
           <input
             id="password"
-            type="password"
+            type={showPassword ? "text" : "password"}
             required
             autoComplete={isSignup ? "new-password" : "current-password"}
             value={form.password}
             onChange={change("password")}
             placeholder={isSignup ? "At least 8 characters" : "Enter your password"}
-            className={inputClass}
-          /></>}
+            className={`${inputClass} pr-12`}
+          />
+          <button type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} title={showPassword ? "Hide password" : "Show password"} className="absolute right-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-lg text-ink-600 transition hover:bg-fog-200 dark:text-neutral-300 dark:hover:bg-white/10">{showPassword ? <FiEyeOff size={19} /> : <FiEye size={19} />}</button>
+          </div></>}
 
           {/* Submit */}
           <button
@@ -234,12 +229,12 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
           <div className="mt-3 flex items-center justify-between gap-3 text-xs sm:mt-4 sm:text-sm">
             <button
               type="button"
-              onClick={() => setMode(isSignup ? "login" : "signup")}
+              onClick={() => { setShowPassword(false); setMode(isSignup ? "login" : "signup"); }}
               className="text-iris-600 transition hover:text-iris-700 dark:text-iris-400"
             >
               {isSignup ? "Already have an account? Sign in" : "Create an account"}
             </button>
-            {!isSignup && <button type="button" onClick={() => setMode(isReset ? "login" : "reset")} className="text-iris-600 transition hover:text-iris-700 dark:text-iris-400">{isReset ? "Back to sign in" : "Forgot password?"}</button>}
+            {!isSignup && <button type="button" onClick={() => { setShowPassword(false); setMode(isReset ? "login" : "reset"); }} className="text-iris-600 transition hover:text-iris-700 dark:text-iris-400">{isReset ? "Back to sign in" : "Forgot password?"}</button>}
           </div>
         </form>
       </div>

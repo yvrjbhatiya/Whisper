@@ -134,17 +134,25 @@ io.on("connection", (socket) => {
   onlineUsers.set(userId, (onlineUsers.get(userId) || 0) + 1);
   if (firstConnection) broadcastPresence(userId, true);
   socket.emit("presenceSnapshot", [...onlineUsers.keys()]);
-  handle("sendMessage", async (data) => {
+  handle("sendMessage", async (data, acknowledge) => {
+    const reply = typeof acknowledge === "function" ? acknowledge : () => {};
+    const reject = (message) => { reply({ ok: false, error: message }); if (typeof acknowledge !== "function") fail(message); };
     console.log("sendMessage received:", data?.message?.room);
     const text = String(data?.message?.text ?? "").trim();
-    if (!text) return;
-    if (text.length > 2000) return fail("Messages can be at most 2000 characters.");
+    if (!text) return reject("Enter a message first.");
+    if (text.length > 2000) return reject("Messages can be at most 2000 characters.");
+    const clientMessageId = typeof data?.message?.clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(data.message.clientMessageId) ? data.message.clientMessageId : undefined;
     const room = await Room.findOne({ roomName: data.message.room });
-    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
+    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that room.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
       const peer = peerId && await User.findById(peerId).select("blockedUsers");
-      if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (socket.data.user.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("This conversation is unavailable.");
+      const sender = await User.findById(userId).select("blockedUsers");
+      if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("This conversation is unavailable.");
+    }
+    if (clientMessageId) {
+      const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
+      if (existing) return reply({ ok: true, message: existing });
     }
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     let replyTo;
@@ -155,6 +163,7 @@ io.on("connection", (socket) => {
     const newMessage = new Message({
       user: socket.data.user.username,
       userId: socket.data.user._id,
+      clientMessageId,
       text,
       timestamp: new Date(),
       room: data.message.room,
@@ -164,7 +173,15 @@ io.on("connection", (socket) => {
       readBy: [socket.data.user._id],
     });
 
-    await newMessage.save();
+    try { await newMessage.save(); }
+    catch (error) {
+      if (error.code === 11000 && clientMessageId) {
+        const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
+        if (existing) return reply({ ok: true, message: existing });
+      }
+      throw error;
+    }
+    reply({ ok: true, message: newMessage });
 
     // Room delivery is instant for the open conversation; user rooms ensure DMs
     // arrive even when the recipient is looking elsewhere.

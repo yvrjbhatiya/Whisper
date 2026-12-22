@@ -23,17 +23,19 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply }) {
+function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onMessageConfirmed }) {
   const [message, setMessage] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
   const [pickerTheme, setPickerTheme] = useState("light");
   const [pickerHeight, setPickerHeight] = useState(360);
   const [recording, setRecording] = useState(false);
+  const [sending, setSending] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [slide, setSlide] = useState(0); // negative px while sliding left
 
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
+  const pendingRef = useRef(null);
   const fileRef = useRef(null);
 
   // Recording state lives in refs so pointer handlers never see stale values.
@@ -281,6 +283,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
   };
 
   const send = () => {
+    if (sending) return;
     const text = message.trim();
     if (!text) return;
 
@@ -302,11 +305,25 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
       });
     }
 
-    socket.emit("sendMessage", { message: { text, room: currentRoom, replyToId: replying?._id } });
-    setMessage("");
-    onCancelReply?.();
-    setShowEmoji(false);
-    textareaRef.current?.focus(); // keep the keyboard open for the next message
+    const replyToId = replying?._id;
+    const previous = pendingRef.current;
+    const same = previous && previous.text === text && previous.room === currentRoom && previous.replyToId === replyToId;
+    const clientMessageId = same ? previous.clientMessageId : (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    pendingRef.current = { text, room: currentRoom, replyToId, clientMessageId };
+    setSending(true);
+    socket.timeout(10000).emit("sendMessage", { message: pendingRef.current }, (error, result) => {
+      setSending(false);
+      if (error || !result?.ok) {
+        notify.error(result?.error || "Couldn't confirm delivery. Your message is still here; tap send to retry.", { title: "Message not confirmed" });
+        return;
+      }
+      onMessageConfirmed?.(result.message);
+      pendingRef.current = null;
+      setMessage((current) => current.trim() === text && roomRef.current === currentRoom ? "" : current);
+      if (roomRef.current === currentRoom) onCancelReply?.();
+      setShowEmoji(false);
+      textareaRef.current?.focus();
+    });
   };
 
   const sendFile = async (event) => {
@@ -454,11 +471,11 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
               type="button"
               onMouseDown={keepFocus}
               onClick={send}
-              disabled={!hasText}
+              disabled={!hasText || sending}
               aria-label={editing ? "Save edit" : "Send message"}
               className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-gradient-to-br from-iris-500 to-iris-700 text-white shadow-md transition active:scale-90 disabled:bg-fog-200 disabled:from-fog-200 disabled:to-fog-200 disabled:text-ink-400 disabled:shadow-none dark:disabled:bg-neutral-700 dark:disabled:from-neutral-700 dark:disabled:to-neutral-700 dark:disabled:text-neutral-500"
             >
-              {editing ? <FiCheck size={21} /> : <FiSend size={20} className="-ml-px mt-px" />}
+              {sending ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : editing ? <FiCheck size={21} /> : <FiSend size={20} className="-ml-px mt-px" />}
             </button>
           ) : (
             <button

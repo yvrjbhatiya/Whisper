@@ -1400,6 +1400,7 @@ function Chat({
                 editing={editingMessage}
                 onCancelEdit={() => setEditingMessage(null)}
                 onSubmitEdit={editMessage}
+                onMessageConfirmed={(message) => { if (message?.room === roomRef.current) setMessages((previous) => previous.some((item) => item._id === message._id) ? previous : [...previous, message]); }}
                 replying={replyingTo}
                 onCancelReply={() => setReplyingTo(null)}
               />
