@@ -9,6 +9,9 @@ const userSchema = new mongoose.Schema({
   displayName: { type: String, trim: true, maxlength: 40 },
   bio: { type: String, trim: true, maxlength: 180, default: "" },
   avatar: { type: String, trim: true, default: "" },
+  // Blocking is enforced by the API and socket handlers; it is never exposed
+  // in public profiles.
+  blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   // Each user can clear a conversation without removing messages for anyone else.
   clearedRooms: [{
     room: { type: String, required: true },

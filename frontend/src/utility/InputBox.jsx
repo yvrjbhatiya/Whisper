@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2 } from "react-icons/fi";
+import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2, FiCornerUpLeft } from "react-icons/fi";
 import socket from "../socket";
 import { notify } from "../lib/notify";
 
@@ -23,7 +23,7 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit }) {
+function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply }) {
   const [message, setMessage] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
   const [pickerTheme, setPickerTheme] = useState("light");
@@ -301,8 +301,9 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit })
       });
     }
 
-    socket.emit("sendMessage", { message: { text, room: currentRoom } });
+    socket.emit("sendMessage", { message: { text, room: currentRoom, replyToId: replying?._id } });
     setMessage("");
+    onCancelReply?.();
     setShowEmoji(false);
     textareaRef.current?.focus(); // keep the keyboard open for the next message
   };
@@ -328,6 +329,13 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit })
             >
               <FiX size={16} />
             </button>
+          </div>
+        )}
+        {replying && !editing && !recording && (
+          <div className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
+            <FiCornerUpLeft size={14} className="shrink-0" />
+            <span className="flex-1 truncate text-sm font-medium">Replying to {replying.user}: {replying.text || (replying.voice ? "Voice message" : "Message")}</span>
+            <button type="button" onMouseDown={keepFocus} onClick={onCancelReply} aria-label="Cancel reply" className="grid h-7 w-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10"><FiX size={16} /></button>
           </div>
         )}
 

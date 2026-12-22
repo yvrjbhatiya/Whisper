@@ -114,13 +114,24 @@ io.on("connection", (socket) => {
     if (text.length > 2000) return fail("Messages can be at most 2000 characters.");
     const room = await Room.findOne({ roomName: data.message.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
+    if (room.isDirect) {
+      const peerId = room.members.find((id) => String(id) !== userId);
+      const peer = peerId && await User.findById(peerId).select("blockedUsers");
+      if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (socket.data.user.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("This conversation is unavailable.");
+    }
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
+    let replyTo;
+    if (data.message.replyToId) {
+      const original = await Message.findOne({ _id: data.message.replyToId, room: room.roomName }).select("user text voice deleted");
+      if (original) replyTo = { id: original._id, user: original.user, text: original.deleted ? "Message deleted" : (original.text || (original.voice ? "Voice message" : "Message")) };
+    }
     const newMessage = new Message({
       user: socket.data.user.username,
       userId: socket.data.user._id,
       text,
       timestamp: new Date(),
       room: data.message.room,
+      replyTo,
       // A message is only "delivered" after the recipient's client confirms it.
       deliveredTo: [],
       readBy: [socket.data.user._id],
@@ -141,6 +152,23 @@ io.on("connection", (socket) => {
 
     // Private rooms: notify members who are not looking at this room.
     notifyPrivateMembers(room, newMessage, newMessage.text, userId);
+  });
+
+  handle("reactMessage", async ({ messageId, emoji }) => {
+    const reaction = String(emoji || "").trim();
+    if (!reaction || reaction.length > 16) return;
+    const message = await Message.findById(messageId);
+    if (!message || message.deleted) return;
+    const room = await Room.findOne({ roomName: message.room });
+    if (!room?.members.some((id) => String(id) === userId)) return;
+    const item = (message.reactions || []).find((entry) => entry.emoji === reaction);
+    if (item) {
+      const reacted = item.userIds.some((id) => String(id) === userId);
+      item.userIds = reacted ? item.userIds.filter((id) => String(id) !== userId) : [...item.userIds, socket.data.user._id];
+      if (!item.userIds.length) message.reactions = message.reactions.filter((entry) => entry.emoji !== reaction);
+    } else message.reactions.push({ emoji: reaction, userIds: [socket.data.user._id] });
+    await message.save();
+    io.to(message.room).emit("messageUpdated", message);
   });
 
   handle("sendVoice", async (data) => {

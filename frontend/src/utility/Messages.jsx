@@ -6,6 +6,8 @@ import {
   FiEdit2,
   FiCheck,
   FiX,
+  FiCornerUpLeft,
+  FiSearch,
 } from "react-icons/fi";
 import Avatar from "./Avatar";
 import VoiceMessage from "./VoiceMessage";
@@ -44,6 +46,8 @@ function Messages({
   loading,
   onStartEdit,
   onDeleteMessage,
+  onReply,
+  onReact,
   profiles = {},
   onOpenProfile,
   token,
@@ -53,6 +57,10 @@ function Messages({
   const [atBottom, setAtBottom] = useState(true);
   const [selected, setSelected] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [search, setSearch] = useState("");
+  const visibleMessages = search.trim()
+    ? messages.filter((message) => `${message.user || ""} ${message.text || ""} ${message.replyTo?.text || ""}`.toLowerCase().includes(search.trim().toLowerCase()))
+    : messages;
 
   const scrollToEnd = (smooth = true) => {
     const el = boxRef.current;
@@ -118,6 +126,13 @@ function Messages({
         className="scroll-thin min-h-0 w-full flex-1 overflow-y-auto px-3 py-3.5 sm:px-6 sm:py-5"
       >
         <div className="mx-auto w-full max-w-3xl p-2 sm:p-4">
+          {!loading && messages.length > 0 && (
+            <label className="mb-3 flex items-center gap-2 rounded-xl border border-fog-200 bg-white px-3 py-2 text-ink-600 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300">
+              <FiSearch size={15} aria-hidden="true" />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search this chat" aria-label="Search this chat" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-500 dark:placeholder:text-neutral-400" />
+              {search && <button type="button" onClick={() => setSearch("")} className="text-xs font-semibold text-iris-600 dark:text-iris-300">Clear</button>}
+            </label>
+          )}
           {/* Loading skeleton */}
           {loading && (
             <div className="space-y-4 py-4" aria-busy="true">
@@ -138,18 +153,18 @@ function Messages({
           )}
 
           {/* Empty state */}
-          {!loading && messages.length === 0 && (
+          {!loading && visibleMessages.length === 0 && (
             <div className="flex min-h-[55vh] w-full flex-col items-center justify-center px-4 text-center animate-fade">
               <div className="mb-5 grid h-20 w-20 place-items-center rounded-3xl border border-iris-500/10 bg-iris-500/10 text-iris-500">
                 <FiHash size={32} />
               </div>
 
               <h3 className="font-display text-2xl font-bold tracking-tight text-ink-900 dark:text-white">
-                Welcome to #{currentRoom}
+                {search ? "No matching messages" : `Welcome to #${currentRoom}`}
               </h3>
 
               <p className="mt-2 max-w-xs text-sm leading-relaxed text-ink-600/75 dark:text-neutral-300/80">
-                This is your space. Start a conversation and make it yours.
+                {search ? "Try a different word or clear your search." : "This is your space. Start a conversation and make it yours."}
               </p>
 
               <div className="mt-5 rounded-full border border-fog-200 bg-white px-4 py-2 text-xs font-medium text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">
@@ -160,13 +175,13 @@ function Messages({
 
           {/* Message list */}
           {!loading &&
-            messages.map((msg, i) => {
+            visibleMessages.map((msg, i) => {
               const mine =
                 (msg.userId && String(msg.userId) === String(userId)) ||
                 msg.user === user;
 
-              const prev = messages[i - 1];
-              const next = messages[i + 1];
+              const prev = visibleMessages[i - 1];
+              const next = visibleMessages[i + 1];
 
               const currentDay = dayLabel(msg.timestamp);
               const showDay = currentDay !== prevDay;
@@ -307,31 +322,22 @@ function Messages({
                       ) : (
                         /* Normal message bubble */
                         <div
-                          role={mine ? "button" : undefined}
-                          tabIndex={mine ? 0 : undefined}
+                          role="button"
+                          tabIndex={0}
                           onKeyDown={(e) => {
-                            if (mine && (e.key === "Enter" || e.key === " ")) e.currentTarget.click();
+                            if (e.key === "Enter" || e.key === " ") e.currentTarget.click();
                           }}
                           onClick={(e) => {
-                            if (mine) {
-                              setSelected({
-                                msg,
-                                rect: e.currentTarget.getBoundingClientRect(),
-                              });
-                              setConfirmDelete(false);
-                            }
+                            setSelected({ msg, rect: e.currentTarget.getBoundingClientRect() });
+                            setConfirmDelete(false);
                           }}
-                          title={
-                            mine ? "Tap for options" : formatTime(msg.timestamp)
-                          }
+                          title="Tap for options"
                           className={`animate-pop relative flex max-w-full flex-col px-3.5 py-2 text-left text-[15px] leading-[1.45] transition-colors duration-200 ${bubbleShape} ${
                             mine
                               ? "bg-[#3e49a6] text-white"
                               : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-100"
                           } ${
-                            mine
-                              ? "cursor-pointer active:scale-[0.99]"
-                              : "cursor-default"
+                            "cursor-pointer active:scale-[0.99]"
                           }`}
                         >
                           {showSenderInsideBubble && (
@@ -351,6 +357,13 @@ function Messages({
                             >
                               {senderUsername}
                             </span>
+                          )}
+
+                          {msg.replyTo?.id && (
+                            <div className={`mb-1.5 border-l-2 pl-2 text-xs ${mine ? "border-white/60 text-white/80" : "border-iris-400 text-ink-600 dark:text-neutral-300"}`}>
+                              <span className="block font-semibold">{msg.replyTo.user}</span>
+                              <span className="block truncate">{msg.replyTo.text}</span>
+                            </div>
                           )}
 
                           {msg.voice?.id ? (
@@ -391,6 +404,14 @@ function Messages({
                           )}
                         </div>
                       )}
+                      {!msg.deleted && (msg.reactions || []).length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {msg.reactions.filter((reaction) => reaction.userIds?.length).map((reaction) => {
+                            const reacted = reaction.userIds.some((id) => String(id) === String(userId));
+                            return <button key={reaction.emoji} type="button" onClick={() => onReact?.(msg._id, reaction.emoji)} className={`rounded-full border px-2 py-0.5 text-xs transition ${reacted ? "border-iris-400 bg-iris-500/15" : "border-fog-200 bg-white dark:border-white/10 dark:bg-white/10"}`}>{reaction.emoji} {reaction.userIds.length}</button>;
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -419,6 +440,7 @@ function Messages({
           const below = rect.top < 110;
           const top = below ? rect.bottom + 8 : rect.top - 46;
           const right = Math.max(8, window.innerWidth - rect.right);
+          const mine = (target.userId && String(target.userId) === String(userId)) || target.user === user;
 
           return (
             <div
@@ -435,6 +457,12 @@ function Messages({
               >
                 {!confirmDelete ? (
                   <>
+                    <button type="button" onClick={() => { onReply?.(target); setSelected(null); }} className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold transition hover:bg-fog-100 dark:hover:bg-white/10"><FiCornerUpLeft size={14} />Reply</button>
+                    <span className="mx-0.5 h-4 w-px bg-fog-200 dark:bg-white/10" />
+                    <span className="flex items-center gap-0.5 px-1" aria-label="React">
+                      {["👍", "❤️", "😂", "😮"].map((emoji) => <button key={emoji} type="button" onClick={() => { onReact?.(target._id, emoji); setSelected(null); }} className="grid h-8 w-8 place-items-center rounded-full text-base transition hover:bg-fog-100 dark:hover:bg-white/10">{emoji}</button>)}
+                    </span>
+                    {mine && <><span className="mx-0.5 h-4 w-px bg-fog-200 dark:bg-white/10" />
                     {!target.voice?.id && (
                       <>
                     <button
@@ -461,6 +489,7 @@ function Messages({
                       <FiTrash2 size={14} />
                       Delete
                     </button>
+                    </>}
                   </>
                 ) : (
                   <>

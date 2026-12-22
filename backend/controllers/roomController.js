@@ -90,6 +90,7 @@ exports.createDirectRoom = async (req, res) => {
   const peer = await User.findOne({ username });
   if (!peer) return res.status(404).json({ error: "No user has that username." });
   if (String(peer._id) === String(req.user._id)) return res.status(400).json({ error: "Choose another person to start a direct message." });
+  if ((peer.blockedUsers || []).some((id) => String(id) === String(req.user._id)) || (req.user.blockedUsers || []).some((id) => String(id) === String(peer._id))) return res.status(403).json({ error: "This conversation is unavailable." });
   const ids = [String(req.user._id), String(peer._id)].sort();
   const directKey = ids.join(":");
   let room = await Room.findOne({ directKey });

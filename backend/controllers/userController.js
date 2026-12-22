@@ -9,7 +9,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 // Full profile – only ever sent to the account owner.
-const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "" });
+const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", blockedUsers: (user.blockedUsers || []).map(String) });
 // What *other* people may see: avatar, name, username, bio.
 const publicProfile = (user) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "" });
 const createSession = async (user) => {
@@ -108,6 +108,20 @@ exports.firebaseSignup = async (req, res) => {
 };
 
 exports.me = (req, res) => res.json({ user: publicUser(req.user) });
+exports.toggleBlock = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.userId)) return res.status(404).json({ error: "User not found." });
+    const target = await User.findById(req.params.userId).select("_id");
+    if (!target) return res.status(404).json({ error: "User not found." });
+    if (String(target._id) === String(req.user._id)) return res.status(400).json({ error: "You can't block yourself." });
+    const alreadyBlocked = (req.user.blockedUsers || []).some((id) => String(id) === String(target._id));
+    req.user.blockedUsers = alreadyBlocked
+      ? req.user.blockedUsers.filter((id) => String(id) !== String(target._id))
+      : [...(req.user.blockedUsers || []), target._id];
+    await req.user.save();
+    res.json({ blocked: !alreadyBlocked, user: publicUser(req.user) });
+  } catch { res.status(500).json({ error: "Couldn't update this privacy setting." }); }
+};
 exports.logout = async (req, res) => {
   const token = req.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (token) await Session.deleteOne({ tokenHash: hashToken(token) });

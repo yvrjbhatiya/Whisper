@@ -91,6 +91,7 @@ function Chat({
   );
   const [viewProfileId, setViewProfileId] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
+  const [replyingTo, setReplyingTo] = useState(null);
   const [clearHistoryTarget, setClearHistoryTarget] = useState(null);
 
   const roomRef = useRef("");
@@ -147,6 +148,7 @@ function Chat({
 
   useEffect(() => {
     setEditingMessage(null);
+    setReplyingTo(null);
   }, [currentRoom]);
 
   useEffect(() => {
@@ -933,6 +935,9 @@ function Chat({
   const deleteMessage = (messageId) =>
     requireConnection() && socket.emit("deleteMessage", { messageId });
 
+  const reactToMessage = (messageId, emoji) =>
+    requireConnection() && socket.emit("reactMessage", { messageId, emoji });
+
   const toggleNotifications = () => {
     // Ask for system-notification permission on a user tap (never automatically).
     if (
@@ -1422,6 +1427,8 @@ function Chat({
                 loading={loadingMessages}
                 onStartEdit={setEditingMessage}
                 onDeleteMessage={deleteMessage}
+                onReply={setReplyingTo}
+                onReact={reactToMessage}
                 peerId={activeRoom?.peerId}
                 isDirect={activeRoomIsDirect}
                 profiles={allProfiles}
@@ -1435,6 +1442,8 @@ function Chat({
                 editing={editingMessage}
                 onCancelEdit={() => setEditingMessage(null)}
                 onSubmitEdit={editMessage}
+                replying={replyingTo}
+                onCancelReply={() => setReplyingTo(null)}
               />
             </>
           ) : (
@@ -1562,6 +1571,8 @@ function Chat({
           userId={viewProfileId}
           token={token}
           cached={allProfiles[String(viewProfileId)]}
+          viewer={user}
+          onViewerChange={onProfileChange}
           onClose={() => setViewProfileId(null)}
         />
       )}

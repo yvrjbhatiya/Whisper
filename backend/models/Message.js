@@ -10,6 +10,17 @@ const messageSchema = new mongoose.Schema({
       duration: Number,
       mimeType: String,
     },
+    // Keep a small immutable preview so replies remain useful if the original
+    // message is edited or deleted later.
+    replyTo: {
+      id: { type: mongoose.Schema.Types.ObjectId, ref: "Message" },
+      user: String,
+      text: { type: String, maxlength: 220 },
+    },
+    reactions: [{
+      emoji: { type: String, maxlength: 16 },
+      userIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    }],
     timestamp: { type: Date, default: Date.now }, // Add default value for timestamp
     room: String,
     edited: { type: Boolean, default: false },
