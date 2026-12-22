@@ -31,7 +31,7 @@ exports.createRoom = async (req, res) => {
 };
 
 exports.listRooms = async (req, res) => {
-  const rooms = await Room.find({ $or: [{ isPrivate: false }, { members: req.user._id }] }).populate("members", "username displayName avatar lastSeen privacySettings").sort({ roomName: 1 });
+  const rooms = await Room.find({ $or: [{ isPrivate: false }, { members: req.user._id }] }).populate("members", "username displayName avatar lastSeen privacySettings isDeleted").sort({ roomName: 1 });
   const roomNames = rooms.map((room) => room.roomName);
   const directRoomNames = rooms.filter((room) => room.isDirect).map((room) => room.roomName);
   // Previews are an enhancement, never a reason to fail the whole inbox.
@@ -64,7 +64,7 @@ exports.listRooms = async (req, res) => {
     const preview = previews.get(room.roomName);
     const clearedAt = clearedAtByRoom.get(room.roomName);
     const visiblePreview = preview && (!clearedAt || new Date(preview.timestamp) > new Date(clearedAt)) ? preview : null;
-    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: room.isPrivate, isDirect: room.isDirect, historyCleared: Boolean(room.isDirect && clearedAt && !visiblePreview), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.isPrivate ? room.inviteId : undefined, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
+    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.isDeleted ? "" : peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: room.isPrivate, isDirect: room.isDirect, historyCleared: Boolean(room.isDirect && clearedAt && !visiblePreview), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.isPrivate ? room.inviteId : undefined, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
   }));
 };
 
@@ -88,7 +88,7 @@ exports.clearHistory = async (req, res) => {
 
 exports.createDirectRoom = async (req, res) => {
   const username = req.body.username?.trim().toLowerCase();
-  const peer = await User.findOne({ username });
+  const peer = await User.findOne({ username, isDeleted: { $ne: true } });
   if (!peer) return res.status(404).json({ error: "No user has that username." });
   if (String(peer._id) === String(req.user._id)) return res.status(400).json({ error: "Choose another person to start a direct message." });
   if ((peer.blockedUsers || []).some((id) => String(id) === String(req.user._id)) || (req.user.blockedUsers || []).some((id) => String(id) === String(peer._id))) return res.status(403).json({ error: "This conversation is unavailable." });

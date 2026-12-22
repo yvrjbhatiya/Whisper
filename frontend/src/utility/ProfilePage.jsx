@@ -37,7 +37,6 @@ function ProfilePage({ user, token, onSave, onBack }) {
   const initial = {
     displayName: user.displayName || user.username,
     username: user.username,
-    email: user.email || "",
     bio: user.bio || "",
     avatar: user.avatar || "",
   };
@@ -51,7 +50,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
     setServerError((previous) => (previous[key] ? { ...previous, [key]: undefined } : previous));
   };
   const changed = Object.keys(initial).some((key) => form[key].trim() !== initial[key]);
-  const valid = form.displayName.trim().length > 0 && /^[a-zA-Z0-9_]{3,24}$/.test(form.username.trim()) && /^\S+@\S+\.\S+$/.test(form.email.trim());
+  const valid = form.displayName.trim().length > 0 && /^[a-zA-Z0-9_]{3,24}$/.test(form.username.trim());
   const picked = getAvatar(form.avatar);
 
   // Show what's wrong right next to the field, not only after pressing Save.
@@ -184,7 +183,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
             />
           </Field>
 
-          <Field label="Username" hint="3–24 letters, numbers, or underscores. Must be unique. People use it to message you." error={usernameError}>
+          <Field label="Username" hint="3–24 letters, numbers, or underscores. Must be unique." error={usernameError}>
             <div className="relative">
               <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 font-semibold text-ink-600/70 dark:text-neutral-300/70">@</span>
               <input
@@ -194,17 +193,6 @@ function ProfilePage({ user, token, onSave, onBack }) {
                 className={`${usernameError ? fieldErrorClass : fieldClass} pl-9`}
               />
             </div>
-          </Field>
-
-          <Field label="Recovery email" hint="Private. Changing this email is not available here.">
-            <input
-              type="email"
-              autoComplete="email"
-              value={form.email}
-              readOnly
-              placeholder="you@example.com"
-              className={fieldClass}
-            />
           </Field>
 
           <Field
@@ -226,11 +214,8 @@ function ProfilePage({ user, token, onSave, onBack }) {
           </Field>
         </section>
 
-        <p className="flex items-center gap-2 text-xs text-ink-600/80 dark:text-neutral-300/80">
-          <FiEye className="shrink-0" /> Other people can see your avatar, name, username and bio.
-        </p>
 
-        <div className="flex items-center gap-3 pb-6">
+        <div className="flex items-center  gap-3 pb-6">
           <button
             disabled={busy || !changed || !valid}
             className="flex items-center gap-2 rounded-xl bg-iris-600 px-5 py-3 font-semibold text-white shadow-lg shadow-iris-600/25 transition hover:bg-iris-500 active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50"

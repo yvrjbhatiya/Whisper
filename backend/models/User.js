@@ -3,6 +3,8 @@ const mongoose = require("mongoose");
 const userSchema = new mongoose.Schema({
   username: { type: String, required: true, unique: true, trim: true, lowercase: true },
   firebaseUid: { type: String, unique: true, sparse: true, trim: true },
+  isDeleted: { type: Boolean, default: false },
+  deletionPending: { type: Boolean, default: false },
   email: { type: String, unique: true, sparse: true, trim: true, lowercase: true },
   // Legacy accounts retain this hash. Firebase accounts keep their password in Firebase.
   password: { type: String },

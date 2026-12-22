@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const userController = require("../controllers/userController");
+const { deleteAccount } = require("../services/accountDeletion");
 
 router.post("/signup", userController.signup);
 router.post("/login", userController.login);
@@ -8,6 +9,9 @@ router.post("/firebase-signup", userController.firebaseSignup);
 router.post("/logout", userController.authenticate, userController.logout);
 router.get("/me", userController.authenticate, userController.me);
 router.patch("/me", userController.authenticate, userController.updateProfile);
+router.delete("/me", userController.authenticate, deleteAccount);
+router.post("/me/prepare-email-change", userController.authenticate, userController.prepareEmailChange);
+router.post("/me/sync-email", userController.authenticate, userController.syncVerifiedEmail);
 router.post("/push-token", userController.authenticate, userController.registerPushToken);
 router.delete("/push-token", userController.authenticate, userController.removePushToken);
 router.post("/blocked/:userId", userController.authenticate, userController.toggleBlock);

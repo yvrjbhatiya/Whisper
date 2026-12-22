@@ -19,10 +19,26 @@ const User = require("./models/User");
 const { getSessionUser } = require("./controllers/userController");
 const { firebaseMessaging } = require("./config/firebaseAdmin");
 const db = require("./config/db");
+const activityGate = require("./config/activityGate");
+const { retryPendingDeletions } = require("./services/accountDeletion");
 
 const app = express();
 app.use(cors());
 app.use(express.json());
+// A cleanup waits for already-running API work and prevents new work from
+// racing it. The delete endpoint acquires the exclusive side itself.
+app.use("/api", async (req, res, next) => {
+  if (req.method === "DELETE" && req.path === "/users/me") return next();
+  const leave = await activityGate.enter();
+  res.once("finish", leave);
+  res.once("close", leave);
+  next();
+});
+db.once("open", () => {
+  const retry = () => retryPendingDeletions().catch((error) => console.error("Account cleanup retry failed:", error.message));
+  retry();
+  setInterval(retry, 60000).unref();
+});
 
 // Versioned signed APKs placed in backend/releases are served directly by the
 // existing Render service. Keep old filenames available so installs in progress
@@ -122,12 +138,14 @@ io.on("connection", (socket) => {
   };
   const handle = (event, handler) =>
     socket.on(event, async (...args) => {
+      const leave = await activityGate.enter();
       try {
+        if (!(await User.exists({ _id: socket.data.user._id, isDeleted: { $ne: true } }))) return;
         await handler(...args);
       } catch (error) {
         console.error(`Socket "${event}" failed:`, error);
         if (fallbackErrors[event]) fail(fallbackErrors[event]);
-      }
+      } finally { leave(); }
     });
   socket.join(userRoom(userId));
   const firstConnection = !onlineUsers.has(userId);
@@ -146,8 +164,9 @@ io.on("connection", (socket) => {
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that room.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
-      const peer = peerId && await User.findById(peerId).select("blockedUsers");
+      const peer = peerId && await User.findById(peerId).select("blockedUsers isDeleted");
       const sender = await User.findById(userId).select("blockedUsers");
+      if (!peer || peer.isDeleted) return reject("This account has been deleted.");
       if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("This conversation is unavailable.");
     }
     if (clientMessageId) {
@@ -227,6 +246,7 @@ io.on("connection", (socket) => {
     if (!mimeType.startsWith("audio/") && !mimeType.startsWith("video/")) return fail("That voice message isn't valid.");
     const room = await Room.findOne({ roomName: data.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
+    if (room.isDirect && await User.exists({ _id: { $in: room.members, $ne: socket.data.user._id }, isDeleted: true })) return fail("This account has been deleted.");
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const voice = await Voice.create({ room: data.room, userId: socket.data.user._id, data: audio, mimeType, size: audio.length });
     const newMessage = new Message({
@@ -265,7 +285,8 @@ io.on("connection", (socket) => {
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
-      const peer = peerId && await User.findById(peerId).select("blockedUsers");
+      const peer = peerId && await User.findById(peerId).select("blockedUsers isDeleted");
+      if (!peer || peer.isDeleted) return fail("This account has been deleted.");
       if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (socket.data.user.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("This conversation is unavailable.");
     }
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];

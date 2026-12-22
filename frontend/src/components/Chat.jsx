@@ -100,6 +100,7 @@ function Chat({
   const [clearHistoryTarget, setClearHistoryTarget] = useState(null);
 
   const roomRef = useRef("");
+  const tokenRef = useRef(token);
   const requestedProfiles = useRef(new Set());
   const accountRef = useRef(null);
   const notificationsRef = useRef(null);
@@ -115,6 +116,7 @@ function Chat({
   const homeLongPress = useRef({ timer: null, fired: false });
 
   roomRef.current = currentRoom;
+  tokenRef.current = token;
   privateRoomPageRef.current = privateRoomPage;
   showProfileRef.current = showProfile || accountOpen;
   roomsRef.current = rooms;
@@ -419,6 +421,17 @@ function Chat({
       loadRoomsRef.current();
     };
 
+    const onAccountDeleted = ({ userId }) => {
+      setProfiles((previous) => ({ ...previous, [String(userId)]: { id: userId, displayName: "Account deleted", username: "", avatar: "", bio: "", isDeleted: true } }));
+      setMessages((previous) => previous.filter((message) => String(message.userId) !== String(userId)).map((message) => ({ ...message, replyTo: message.replyTo ? { ...message.replyTo, text: "Message unavailable", user: "" } : message.replyTo })));
+      setRoomPreviews({});
+      setNotifications((previous) => previous.filter((notice) => String(notice.userId) !== String(userId)));
+      setReplyingTo(null);
+      loadRoomsRef.current();
+      const room = roomRef.current;
+      if (room) apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, { token: tokenRef.current }).then((data) => { if (roomRef.current === room) setMessages(data); }).catch(() => {});
+    };
+
     const onPresence = ({ userId, online, lastSeen: seenAt }) => {
       setPresence((previous) => ({ ...previous, [userId]: online }));
       if (!online && seenAt) {
@@ -440,6 +453,7 @@ function Chat({
     socket.on("userPresence", onPresence);
     socket.on("presenceSnapshot", onPresenceSnapshot);
     socket.on("profileUpdated", onProfileUpdated);
+    socket.on("accountDeleted", onAccountDeleted);
 
     return () => {
       socket.off("message", onMessage);
@@ -453,6 +467,7 @@ function Chat({
       socket.off("userPresence", onPresence);
       socket.off("presenceSnapshot", onPresenceSnapshot);
       socket.off("profileUpdated", onProfileUpdated);
+      socket.off("accountDeleted", onAccountDeleted);
     };
   }, [user?.id]);
 
@@ -1128,7 +1143,7 @@ function Chat({
             {showProfile ? (
               <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">Profile</h1>
             ) : accountOpen ? (
-              settingsSection ? <h1 className="truncate text-base font-bold">{{ notifications: "Notifications", privacy: "Privacy", appearance: "Appearance", help: "Help center", info: "App info" }[settingsSection] || ""}</h1> : null
+              settingsSection ? <h1 className="truncate text-base font-bold">{{ account: "Account", notifications: "Notifications", privacy: "Privacy", appearance: "Appearance", help: "Help center", info: "App info" }[settingsSection] || ""}</h1> : null
             ) : privateRoomPage ? (
               <>
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">

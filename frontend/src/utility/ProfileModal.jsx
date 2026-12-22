@@ -11,6 +11,10 @@ function ProfileModal({ userId, token, cached, viewer, onViewerChange, onClose }
   const [blocking, setBlocking] = useState(false);
   const isBlocked = (viewer?.blockedUsers || []).some((id) => String(id) === String(userId));
 
+  useEffect(() => {
+    if (cached?.isDeleted) setProfile(cached);
+  }, [cached]);
+
   const toggleBlock = async () => {
     setBlocking(true);
     try {
@@ -102,9 +106,9 @@ function ProfileModal({ userId, token, cached, viewer, onViewerChange, onClose }
                     {profile.displayName || profile.username}
                   </h2>
 
-                  <p className="truncate text-sm font-semibold text-iris-600 dark:text-iris-300">
+                  {profile.username && <p className="truncate text-sm font-semibold text-iris-600 dark:text-iris-300">
                     @{profile.username}
-                  </p>
+                  </p>}
                 </div>
               </div>
 
@@ -134,7 +138,7 @@ function ProfileModal({ userId, token, cached, viewer, onViewerChange, onClose }
                   </p>
                 </div>
               </div>
-              {String(viewer?.id) !== String(userId) && (
+              {!profile.isDeleted && String(viewer?.id) !== String(userId) && (
                 <button type="button" disabled={blocking} onClick={toggleBlock} className={`mt-5 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition disabled:opacity-50 ${isBlocked ? "bg-fog-100 text-ink-800 hover:bg-fog-200 dark:bg-white/10 dark:text-white" : "bg-red-500/10 text-red-600 hover:bg-red-500/15 dark:text-red-300"}`}>
                   <FiSlash size={16} /> {blocking ? "Updating…" : isBlocked ? "Unblock user" : "Block user"}
                 </button>

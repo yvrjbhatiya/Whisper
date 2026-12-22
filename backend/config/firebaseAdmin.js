@@ -12,6 +12,6 @@ const firebaseAdmin = () => {
   return admin;
 };
 
-exports.verifyFirebaseToken = (token) => firebaseAdmin().auth().verifyIdToken(token);
+exports.verifyFirebaseToken = (token, checkRevoked = false) => firebaseAdmin().auth().verifyIdToken(token, checkRevoked);
 exports.firebaseAuth = () => firebaseAdmin().auth();
 exports.firebaseMessaging = () => firebaseAdmin().messaging();

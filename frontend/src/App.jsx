@@ -64,7 +64,11 @@ function App() {
       if (!firebaseUser) return;
       try {
         const token = await firebaseUser.getIdToken();
-        const data = await apiFetch("/api/users/me", { token });
+        let data = await apiFetch("/api/users/me", { token });
+        if (firebaseUser.emailVerified && firebaseUser.email && data?.user?.email?.toLowerCase() !== firebaseUser.email.toLowerCase()) {
+          try { data = await apiFetch("/api/users/me/sync-email", { method: "POST", token }); }
+          catch (error) { notify.fail(error, "Couldn't sync your verified email. Open your profile to try again."); }
+        }
         if (!cancelled && data?.user) {
           const next = { token, user: data.user };
           localStorage.setItem("whisperSession", JSON.stringify(next));
@@ -161,9 +165,12 @@ function App() {
       user={session.user}
       token={session.token}
       onProfileChange={(user) => {
-        const next = { ...session, user };
-        localStorage.setItem("whisperSession", JSON.stringify(next));
-        setSession(next);
+        setSession((previous) => {
+          if (!previous) return previous;
+          const next = { ...previous, user };
+          localStorage.setItem("whisperSession", JSON.stringify(next));
+          return next;
+        });
       }}
       isDarkTheme={isDarkTheme}
       toggleTheme={toggleTheme}

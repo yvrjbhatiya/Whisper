@@ -12,7 +12,7 @@ const hashToken = (token) => crypto.createHash("sha256").update(token).digest("h
 // Full profile – only ever sent to the account owner.
 const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", privacySettings: { avatar: user.privacySettings?.avatar || "everyone", bio: user.privacySettings?.bio || "everyone" }, blockedUsers: (user.blockedUsers || []).map(String), notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false } });
 // What *other* people may see: avatar, name, username, bio.
-const publicProfile = (user, viewerId) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, bio: String(user._id) === String(viewerId) || user.privacySettings?.bio !== "nobody" ? user.bio || "" : "", avatar: String(user._id) === String(viewerId) || user.privacySettings?.avatar !== "nobody" ? user.avatar || "" : "" });
+const publicProfile = (user, viewerId) => ({ id: user._id, username: user.isDeleted ? "" : user.username, displayName: user.displayName || user.username, isDeleted: Boolean(user.isDeleted), bio: String(user._id) === String(viewerId) || user.privacySettings?.bio !== "nobody" ? user.bio || "" : "", avatar: String(user._id) === String(viewerId) || user.privacySettings?.avatar !== "nobody" ? user.avatar || "" : "" });
 const createSession = async (user) => {
   const token = crypto.randomBytes(32).toString("hex");
   await Session.create({ tokenHash: hashToken(token), userId: user._id });
@@ -21,19 +21,22 @@ const createSession = async (user) => {
 exports.getSessionUser = async (token) => {
   if (!token) return null;
   const session = await Session.findOne({ tokenHash: hashToken(token) }).select("userId");
-  if (session) return User.findById(session.userId);
+  if (session) return User.findOne({ _id: session.userId, isDeleted: { $ne: true } });
   try {
     const decoded = await verifyFirebaseToken(token);
     let user = await User.findOne({ firebaseUid: decoded.uid });
     // An email match is safe: Firebase verified the caller owns the email.
     if (!user && decoded.email && decoded.email_verified) {
+      // A deleted Firebase account's previously issued token must not be able
+      // to link a different account while that token remains unexpired.
+      await verifyFirebaseToken(token, true);
       user = await User.findOne({ email: String(decoded.email).toLowerCase() });
       if (user && !user.firebaseUid) {
         user.firebaseUid = decoded.uid;
         await user.save();
       }
     }
-    return user;
+    return user?.isDeleted ? null : user;
   } catch {
     return null;
   }
@@ -69,7 +72,7 @@ exports.login = async (req, res) => {
     const username = String(req.body.username ?? req.body.identity ?? "").trim().toLowerCase();
     const { password } = req.body;
     const user = await User.findOne({ username });
-    if (!user || !password) return res.status(401).json({ error: "Incorrect username or password." });
+    if (!user || user.isDeleted || !password) return res.status(401).json({ error: "Incorrect username or password." });
     if (user.firebaseUid) {
       const auth = firebaseAuth();
       const firebaseUser = await auth.getUser(user.firebaseUid);
@@ -113,7 +116,7 @@ exports.login = async (req, res) => {
 
 exports.firebaseSignup = async (req, res) => {
   try {
-    const decoded = await verifyFirebaseToken(req.body?.token);
+    const decoded = await verifyFirebaseToken(req.body?.token, true);
     const username = String(req.body?.username || "").trim().toLowerCase();
     const email = String(decoded.email || "").trim().toLowerCase();
     if (!/^[a-z0-9_]{3,24}$/.test(username)) return res.status(400).json({ error: "Use 3–24 letters, numbers, or underscores for your username." });
@@ -128,12 +131,45 @@ exports.firebaseSignup = async (req, res) => {
 };
 
 exports.me = (req, res) => res.json({ user: publicUser(req.user) });
+exports.prepareEmailChange = async (req, res) => {
+  try {
+    if (!req.user.firebaseUid) return res.status(400).json({ error: "Sign in with a Firebase account to change your email." });
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    if (!EMAIL_RE.test(email) || email.length > 254) return res.status(400).json({ error: "Enter a valid email address." });
+    if (await User.exists({ email, _id: { $ne: req.user._id } })) return res.status(409).json({ error: "That email cannot be used." });
+    return res.json({ success: true });
+  } catch { return res.status(500).json({ error: "Couldn't check that email." }); }
+};
+
+// Read the current verified address from Firebase, never from the request body
+// or a potentially stale token. This also handles a verification link opened
+// on a different device.
+exports.syncVerifiedEmail = async (req, res) => {
+  try {
+    if (!req.user.firebaseUid) return res.status(400).json({ error: "This account is not linked to Firebase." });
+    const account = await firebaseAuth().getUser(req.user.firebaseUid);
+    const email = String(account.email || "").trim().toLowerCase();
+    if (!account.emailVerified || !EMAIL_RE.test(email)) return res.status(400).json({ error: "Your email change has not been verified yet." });
+    const expectedEmail = String(req.body?.expectedEmail || "").trim().toLowerCase();
+    if (expectedEmail && expectedEmail !== email) return res.status(400).json({ error: "Your new email has not been verified yet. Open the link in your new inbox first." });
+    if (email !== req.user.email) {
+      if (await User.exists({ email, _id: { $ne: req.user._id } })) return res.status(409).json({ error: "This verified email conflicts with another Whisper account. Contact the app administrator." });
+      req.user.email = email;
+      await req.user.save();
+    }
+    return res.json({ user: publicUser(req.user) });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ error: "This verified email conflicts with another Whisper account. Contact the app administrator." });
+    console.error("Email synchronization failed:", error.message);
+    return res.status(503).json({ error: "Couldn't check your verified email. Please try again." });
+  }
+};
 exports.searchUsers = async (req, res) => {
   try {
   const query = String(req.query.q || "").trim().replace(/^@/, "").slice(0, 40);
   if (!query) return res.json({ users: [] });
   const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const users = await User.find({ _id: { $ne: req.user._id }, $or: [{ username: { $regex: pattern, $options: "i" } }, { displayName: { $regex: pattern, $options: "i" } }] }).select("username displayName avatar privacySettings").limit(20).lean();
+  const users = await User.find({ _id: { $ne: req.user._id }, isDeleted: { $ne: true }, $or: [{ username: { $regex: pattern, $options: "i" } }, { displayName: { $regex: pattern, $options: "i" } }] }).select("username displayName avatar privacySettings").limit(20).lean();
   res.json({ users: users.map((user) => publicProfile(user, req.user._id)) });
   } catch { res.status(500).json({ error: "Couldn't search users." }); }
 };
@@ -221,7 +257,7 @@ exports.updateProfile = async (req, res) => {
 exports.getProfile = async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "User not found." });
-    const user = await User.findById(req.params.id).select("username displayName bio avatar privacySettings");
+    const user = await User.findById(req.params.id).select("username displayName bio avatar privacySettings isDeleted");
     if (!user) return res.status(404).json({ error: "User not found." });
     res.json({ profile: publicProfile(user, req.user._id) });
   } catch { res.status(500).json({ error: "Could not load profile." }); }
@@ -231,7 +267,7 @@ exports.getProfile = async (req, res) => {
 exports.getProfiles = async (req, res) => {
   try {
     const ids = String(req.query.ids || "").split(",").filter((id) => mongoose.isValidObjectId(id)).slice(0, 100);
-    const users = ids.length ? await User.find({ _id: { $in: ids } }).select("username displayName bio avatar privacySettings") : [];
+    const users = ids.length ? await User.find({ _id: { $in: ids } }).select("username displayName bio avatar privacySettings isDeleted") : [];
     res.json({ profiles: users.map((user) => publicProfile(user, req.user._id)) });
   } catch { res.status(500).json({ error: "Could not load profiles." }); }
 };
