@@ -3,6 +3,11 @@ import { API_URL } from "./config";
 
 const AppUpdater = registerPlugin("AppUpdater");
 
+export async function getAndroidVersion() {
+  if (Capacitor.getPlatform() !== "android") return null;
+  return AppUpdater.getVersion();
+}
+
 export async function checkForAndroidUpdate() {
   if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return null;
 

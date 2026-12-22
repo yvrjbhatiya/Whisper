@@ -8,8 +8,9 @@ import {
   FiLogIn,
   FiEdit,
 } from "react-icons/fi";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Avatar from "./Avatar";
+import { apiFetch } from "../lib/api";
 
 const FILTERS = [
   { id: "direct", label: "Direct", icon: FiMessageCircle },
@@ -26,12 +27,14 @@ const inFilter = (room, id) =>
 
 function Sidebar({
   rooms = [],
+  token,
   currentRoom,
   joinRoom,
   createPublicRoom,
   createPrivateRoom,
   joinPrivateRoom,
   startDirectMessage,
+  searchDirectMessage,
   deleteRoom,
   clearHistory,
   presence = {},
@@ -40,6 +43,9 @@ function Sidebar({
 }) {
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState("direct");
+  const [people, setPeople] = useState([]);
+  const [messageResults, setMessageResults] = useState([]);
+  const [searchError, setSearchError] = useState(false);
   const longPress = useRef({ timer: null, fired: false });
 
   const beginLongPress = (room) => () => {
@@ -51,8 +57,24 @@ function Sidebar({
   };
   const endLongPress = () => clearTimeout(longPress.current.timer);
 
-  const trimmedQuery = query.trim().toLowerCase();
+  const trimmedQuery = query.trim().toLowerCase().replace(/^@/, "");
   const hasQuery = trimmedQuery.length > 0;
+
+  useEffect(() => {
+    if (!hasQuery || !token) { setPeople([]); setMessageResults([]); setSearchError(false); return undefined; }
+    let cancelled = false;
+    setPeople([]);
+    setMessageResults([]);
+    const timer = setTimeout(() => {
+      apiFetch(`/api/users/search?q=${encodeURIComponent(trimmedQuery)}`, { token })
+        .then((data) => { if (!cancelled) setPeople(data.users || []); })
+        .catch(() => { if (!cancelled) setSearchError(true); });
+      apiFetch(`/api/messages/search?q=${encodeURIComponent(query.trim())}`, { token })
+        .then((data) => { if (!cancelled) setMessageResults(data.messages || []); })
+        .catch(() => { if (!cancelled) setSearchError(true); });
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [trimmedQuery, query, hasQuery, token]);
 
   // Every action is one tap away - no menu to open first.
   const run = (action) => () => {
@@ -281,6 +303,9 @@ function Sidebar({
 
       {/* Room list */}
       <nav className="scroll-thin mt-3 flex-1 overflow-y-auto px-4 pb-[calc(var(--safe-bottom)+1rem)]" aria-label="Conversations">
+        {hasQuery && people.length > 0 && <div className="mb-4"><p className="mb-2 text-xs font-semibold text-ink-600 dark:text-neutral-300">People</p><ul className="space-y-2">{people.map((person) => <li key={person.id}><button type="button" onClick={() => { searchDirectMessage?.(person.username); onClose?.(); }} className="flex w-full items-center gap-3 rounded-xl bg-fog-100 p-2.5 text-left dark:bg-coal-raised"><Avatar avatar={person.avatar} size={32} /><span className="min-w-0"><span className="block truncate text-sm font-semibold">{person.displayName}</span><span className="block truncate text-xs text-ink-600 dark:text-neutral-300">@{person.username}</span></span></button></li>)}</ul></div>}
+        {hasQuery && searchError && <p role="alert" className="mb-3 text-xs text-red-500">Couldn't complete search. Please try again.</p>}
+        {hasQuery && messageResults.length > 0 && <div className="mb-4"><p className="mb-2 text-xs font-semibold text-ink-600 dark:text-neutral-300">Messages</p><ul className="space-y-2">{messageResults.map((message) => <li key={message._id}><button type="button" onClick={() => { const room = rooms.find((item) => item.name === message.room); if (room) { joinRoom(room); onClose?.(); } }} className="block w-full rounded-xl bg-fog-100 p-3 text-left dark:bg-coal-raised"><span className="block truncate text-xs font-semibold text-iris-600 dark:text-iris-300">{rooms.find((item) => item.name === message.room)?.displayName || message.room} · {message.user}</span><span className="block truncate text-sm">{message.text}</span></button></li>)}</ul></div>}
         {filteredRooms.length > 0 ? (
           <ul className="space-y-2">{filteredRooms.map(renderRow)}</ul>
         ) : (
@@ -295,7 +320,7 @@ function Sidebar({
               )}
             </div>
 
-            <p className="text-sm font-semibold">{hasQuery ? "No conversations found" : "Nothing here yet"}</p>
+            <p className="text-sm font-semibold">{hasQuery ? "No matching conversations" : "Nothing here yet"}</p>
 
             <p className="mt-1 text-xs text-ink-600/75 dark:text-neutral-300/80">
               {hasQuery ? "Try another search term." : "Get started with one tap:"}

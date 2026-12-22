@@ -3,6 +3,20 @@ const Room = require("../models/Room");
 const Voice = require("../models/Voice");
 const Attachment = require("../models/Attachment");
 
+exports.searchMessages = async (req, res) => {
+  try {
+    const term = String(req.query.q || "").trim().slice(0, 100);
+    if (!term) return res.json({ messages: [] });
+    const rooms = await Room.find({ members: req.user._id, bannedMembers: { $ne: req.user._id } }).select("roomName").lean();
+    const cleared = new Map((req.user.clearedRooms || []).map((item) => [item.room, item.clearedAt]));
+    const accessible = rooms.map(({ roomName }) => ({ room: roomName, ...(cleared.has(roomName) ? { timestamp: { $gt: cleared.get(roomName) } } : {}) }));
+    if (!accessible.length) return res.json({ messages: [] });
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const messages = await Message.find({ $or: accessible, deleted: { $ne: true }, text: { $regex: escaped, $options: "i" } }).select("room user text timestamp").sort({ timestamp: -1 }).limit(50).lean();
+    res.json({ messages });
+  } catch { res.status(500).json({ error: "Couldn't search messages." }); }
+};
+
 // Logic to get messages by room
 exports.getMessages = async (req, res, next) => {
   const room = req.params.room;

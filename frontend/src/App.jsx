@@ -88,16 +88,6 @@ function App() {
       ?.setAttribute("content", isDarkTheme ? "#25272d" : "#f7f8fc");
   }, [isDarkTheme]);
 
-  // Keep Android system theme changes in sync while Whisper is open. A manual
-  // in-app toggle still works, and the next system theme change takes over.
-  useEffect(() => {
-    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
-    if (!media) return undefined;
-    const syncSystemTheme = (event) => setIsDarkTheme(event.matches);
-    media.addEventListener?.("change", syncSystemTheme);
-    return () => media.removeEventListener?.("change", syncSystemTheme);
-  }, []);
-
   // Any request (or the socket) can report an expired/invalid session – sign out once, with a clear message.
   useEffect(() => {
     const onUnauthorized = () => {
@@ -176,6 +166,11 @@ function App() {
       }}
       isDarkTheme={isDarkTheme}
       toggleTheme={toggleTheme}
+      onCheckUpdate={async () => {
+        const update = await checkForAndroidUpdate();
+        if (update) setAndroidUpdate(update);
+        return update;
+      }}
       onLogout={handleLogout}
     />
   ) : (

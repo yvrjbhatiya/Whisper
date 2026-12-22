@@ -8,8 +8,6 @@ import {
   FiHash,
   FiMessageCircle,
   FiLogOut,
-  FiUser,
-  FiChevronDown,
   FiBell,
   FiX,
   FiPlus,
@@ -25,6 +23,7 @@ import InputBox from "../utility/InputBox";
 import CreatePrivateRoomModal from "../utility/CreatePrivateRoomModal";
 import JoinPrivateRoomModal from "../utility/JoinPrivateRoomModal";
 import ProfilePage from "../utility/ProfilePage";
+import SettingsPage from "../utility/SettingsPage";
 import ProfileModal from "../utility/ProfileModal";
 import Avatar from "../utility/Avatar";
 import DirectMessageModal from "../utility/DirectMessageModal";
@@ -64,6 +63,7 @@ function Chat({
   onProfileChange,
   isDarkTheme,
   toggleTheme,
+  onCheckUpdate,
   onLogout,
 }) {
   const username = user?.username || "";
@@ -80,6 +80,7 @@ function Chat({
   const [createPrivate, setCreatePrivate] = useState(false);
   const [showJoinPrivate, setShowJoinPrivate] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState("");
   const [showProfile, setShowProfile] = useState(false);
   const [showDirectMessage, setShowDirectMessage] = useState(false);
   const [privateRoomPage, setPrivateRoomPage] = useState("");
@@ -112,7 +113,7 @@ function Chat({
 
   roomRef.current = currentRoom;
   privateRoomPageRef.current = privateRoomPage;
-  showProfileRef.current = showProfile;
+  showProfileRef.current = showProfile || accountOpen;
   roomsRef.current = rooms;
   profilesRef.current = profiles;
 
@@ -154,9 +155,6 @@ function Chat({
 
   useEffect(() => {
     const handlePointerDown = (event) => {
-      if (accountRef.current && !accountRef.current.contains(event.target)) {
-        setAccountOpen(false);
-      }
 
       if (
         notificationsRef.current &&
@@ -663,6 +661,7 @@ function Chat({
     currentRoom,
     privateRoomPage,
     showProfile,
+    accountOpen,
     messages.length,
     markCurrentRoomRead,
   ]);
@@ -762,10 +761,11 @@ function Chat({
         setShowCreate(false);
       } else if (notificationsOpen) {
         setNotificationsOpen(false);
-      } else if (accountOpen) {
-        setAccountOpen(false);
       } else if (showProfile) {
         setShowProfile(false);
+      } else if (accountOpen) {
+        if (settingsSection) setSettingsSection("");
+        else setAccountOpen(false);
       } else if (privateRoomPage) {
         setPrivateRoomPage("");
       } else if (drawerOpen) {
@@ -786,6 +786,7 @@ function Chat({
       showCreate,
       notificationsOpen,
       accountOpen,
+      settingsSection,
       showProfile,
       privateRoomPage,
       drawerOpen,
@@ -1016,6 +1017,7 @@ function Chat({
   };
 
   const sidebarProps = {
+    token,
     rooms: rooms.filter((room) => !room.historyCleared),
     currentRoom,
     joinRoom,
@@ -1037,6 +1039,7 @@ function Chat({
       setShowDirectMessage(true);
       setDrawerOpen(false);
     },
+    searchDirectMessage: startDirectMessage,
     deleteRoom,
     clearHistory: requestClearHistory,
     presence,
@@ -1085,11 +1088,13 @@ function Chat({
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* STICKY NAVIGATION HEADER */}
         <header className="safe-t sticky top-0 z-30 flex min-h-[calc(56px+var(--safe-top))] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 px-4 backdrop-blur-xl dark:border-white/15 dark:bg-coal-raised/95 sm:gap-3 sm:px-4 sm:py-2">
-          {showProfile || privateRoomPage ? (
+          {showProfile || accountOpen || privateRoomPage ? (
             <button
               type="button"
               onClick={() => {
                 if (showProfile) setShowProfile(false);
+                else if (accountOpen && settingsSection) setSettingsSection("");
+                else if (accountOpen) setAccountOpen(false);
                 else setPrivateRoomPage("");
               }}
               aria-label="Back"
@@ -1117,6 +1122,8 @@ function Chat({
                   Your profile
                 </h1>
               </>
+            ) : accountOpen ? (
+              <h1 className="truncate text-base font-bold">{settingsSection ? settingsSection.charAt(0).toUpperCase() + settingsSection.slice(1) : "Settings"}</h1>
             ) : privateRoomPage ? (
               <>
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
@@ -1200,7 +1207,7 @@ function Chat({
           </div>
 
           {/* Exit chat */}
-          {currentRoom && !showProfile && !privateRoomPage && (
+          {currentRoom && !showProfile && !accountOpen && !privateRoomPage && (
             <button
               type="button"
               onClick={leaveRoom}
@@ -1215,7 +1222,7 @@ function Chat({
           {/* Header actions */}
           <div
             className={`shrink-0 items-center gap-1 sm:gap-2 ${
-              currentRoom && !showProfile && !privateRoomPage ? "hidden md:flex" : "flex"
+              currentRoom && !showProfile && !accountOpen && !privateRoomPage ? "hidden md:flex" : "flex"
             }`}
           >
             {/* Notifications */}
@@ -1332,7 +1339,7 @@ function Chat({
             <div className="relative shrink-0" ref={accountRef}>
               <button
                 type="button"
-                onClick={() => setAccountOpen((open) => !open)}
+                onClick={() => { setAccountOpen(true); setShowProfile(false); setSettingsSection(""); setDrawerOpen(false); }}
                 aria-expanded={accountOpen}
                 aria-label="Account menu"
                 className="flex h-10 items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-white/10 sm:px-2"
@@ -1343,71 +1350,8 @@ function Chat({
                   {displayName}
                 </span>
 
-                <FiChevronDown
-                  size={14}
-                  className={`hidden shrink-0 text-ink-400 transition-transform sm:block ${
-                    accountOpen ? "rotate-180" : ""
-                  }`}
-                />
               </button>
 
-              {accountOpen && (
-                <div className="absolute right-0 top-12 z-50 w-56 overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 shadow-xl animate-pop dark:border-white/10 dark:bg-coal-raised">
-                  <div className="flex items-center gap-3 border-b border-fog-200 px-3 py-3 dark:border-white/15">
-                    <Avatar name={username} avatar={user?.avatar} size={40} />
-
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold capitalize">
-                        {displayName}
-                      </p>
-
-                      {username && (
-                        <p className="truncate text-xs font-medium text-iris-600 dark:text-iris-300">
-                          @{username}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowProfile(true);
-                      setAccountOpen(false);
-                      setDrawerOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition hover:bg-fog-100 dark:hover:bg-white/10"
-                  >
-                    <FiUser size={16} />
-                    My profile
-                  </button>
-
-                  {/* Mobile theme toggle */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      toggleTheme();
-                      setAccountOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition hover:bg-fog-100 dark:hover:bg-white/10 sm:hidden"
-                  >
-                    {isDarkTheme ? <FiSun size={16} /> : <FiMoon size={16} />}
-                    {isDarkTheme ? "Light theme" : "Dark theme"}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAccountOpen(false);
-                      onLogout?.();
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-red-500 transition hover:bg-red-500/10"
-                  >
-                    <FiLogOut size={16} />
-                    Log out
-                  </button>
-                </div>
-              )}
             </div>
           </div>
         </header>
@@ -1421,6 +1365,8 @@ function Chat({
               onSave={onProfileChange}
               onBack={() => setShowProfile(false)}
             />
+          ) : accountOpen ? (
+            <SettingsPage user={user} token={token} onSave={onProfileChange} onProfile={() => setShowProfile(true)} onLogout={onLogout} isDarkTheme={isDarkTheme} toggleTheme={toggleTheme} onCheckUpdate={onCheckUpdate} section={settingsSection} setSection={setSettingsSection} />
           ) : privateRoomPage ? (
             <PrivateRoomPage
               roomName={privateRoomPage}
@@ -1621,6 +1567,7 @@ Chat.propTypes = {
   onProfileChange: PropTypes.func,
   isDarkTheme: PropTypes.bool,
   toggleTheme: PropTypes.func,
+  onCheckUpdate: PropTypes.func,
   onLogout: PropTypes.func,
 };
 

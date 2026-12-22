@@ -128,6 +128,15 @@ exports.firebaseSignup = async (req, res) => {
 };
 
 exports.me = (req, res) => res.json({ user: publicUser(req.user) });
+exports.searchUsers = async (req, res) => {
+  try {
+  const query = String(req.query.q || "").trim().replace(/^@/, "").slice(0, 40);
+  if (!query) return res.json({ users: [] });
+  const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const users = await User.find({ _id: { $ne: req.user._id }, $or: [{ username: { $regex: pattern, $options: "i" } }, { displayName: { $regex: pattern, $options: "i" } }] }).select("username displayName avatar").limit(20).lean();
+  res.json({ users: users.map((user) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, avatar: user.avatar || "" })) });
+  } catch { res.status(500).json({ error: "Couldn't search users." }); }
+};
 exports.registerPushToken = async (req, res) => {
   const token = String(req.body?.token || "").trim();
   const platform = req.body?.platform === "web" ? "web" : "android";
