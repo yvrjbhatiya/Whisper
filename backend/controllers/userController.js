@@ -10,7 +10,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 // Full profile – only ever sent to the account owner.
-const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", usesFirebase: Boolean(user.firebaseUid), displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", privacySettings: { avatar: user.privacySettings?.avatar || "everyone", bio: user.privacySettings?.bio || "everyone" }, blockedUsers: (user.blockedUsers || []).map(String), notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false } });
+const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", privacySettings: { avatar: user.privacySettings?.avatar || "everyone", bio: user.privacySettings?.bio || "everyone" }, blockedUsers: (user.blockedUsers || []).map(String), notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false } });
 // What *other* people may see: avatar, name, username, bio.
 const publicProfile = (user, viewerId) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, bio: String(user._id) === String(viewerId) || user.privacySettings?.bio !== "nobody" ? user.bio || "" : "", avatar: String(user._id) === String(viewerId) || user.privacySettings?.avatar !== "nobody" ? user.avatar || "" : "" });
 const createSession = async (user) => {
@@ -30,13 +30,6 @@ exports.getSessionUser = async (token) => {
       user = await User.findOne({ email: String(decoded.email).toLowerCase() });
       if (user && !user.firebaseUid) {
         user.firebaseUid = decoded.uid;
-        await user.save();
-      }
-    }
-    if (user && user.firebaseUid === decoded.uid && decoded.email_verified && decoded.email) {
-      const verifiedEmail = String(decoded.email).trim().toLowerCase();
-      if (EMAIL_RE.test(verifiedEmail) && verifiedEmail !== user.email && !await User.exists({ email: verifiedEmail, _id: { $ne: user._id } })) {
-        user.email = verifiedEmail;
         await user.save();
       }
     }
@@ -186,7 +179,7 @@ exports.updateProfile = async (req, res) => {
       req.user.username = nextUsername;
     }
     if (typeof email === "string" && email.trim().toLowerCase() !== (req.user.email || "")) {
-      if (req.user.firebaseUid) return res.status(400).json({ error: "Verify your new email through Firebase before updating it here." });
+      if (req.user.firebaseUid) return res.status(400).json({ error: "Changing the sign-in email is not available here." });
       const nextEmail = email.trim().toLowerCase();
       if (!EMAIL_RE.test(nextEmail)) return res.status(400).json({ error: "Enter a valid email address." });
       if (await User.exists({ email: nextEmail, _id: { $ne: req.user._id } })) return res.status(409).json({ error: "That email is already in use." });

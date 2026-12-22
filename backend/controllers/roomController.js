@@ -64,24 +64,8 @@ exports.listRooms = async (req, res) => {
     const preview = previews.get(room.roomName);
     const clearedAt = clearedAtByRoom.get(room.roomName);
     const visiblePreview = preview && (!clearedAt || new Date(preview.timestamp) > new Date(clearedAt)) ? preview : null;
-    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, muted: (req.user.mutedRooms || []).includes(room.roomName), archived: (req.user.archivedRooms || []).includes(room.roomName), isPrivate: room.isPrivate, isDirect: room.isDirect, historyCleared: Boolean(room.isDirect && clearedAt && !visiblePreview), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.isPrivate ? room.inviteId : undefined, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
+    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: room.isPrivate, isDirect: room.isDirect, historyCleared: Boolean(room.isDirect && clearedAt && !visiblePreview), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.isPrivate ? room.inviteId : undefined, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
   }));
-};
-
-exports.updatePreferences = async (req, res) => {
-  const room = await Room.findOne({ roomName: req.params.roomName });
-  if (!room || !room.members.some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "Room unavailable." });
-  const changes = {};
-  for (const [key, field] of [["muted", "mutedRooms"], ["archived", "archivedRooms"]]) {
-    if (req.body?.[key] === undefined) continue;
-    if (typeof req.body[key] !== "boolean") return res.status(400).json({ error: "Invalid chat preference." });
-    changes[field] = req.body[key];
-  }
-  if (!Object.keys(changes).length) return res.status(400).json({ error: "Choose a preference to update." });
-  const update = {};
-  for (const [field, enabled] of Object.entries(changes)) (update[enabled ? "$addToSet" : "$pull"] ||= {})[field] = room.roomName;
-  await User.updateOne({ _id: req.user._id }, update);
-  res.json({ success: true });
 };
 
 exports.clearHistory = async (req, res) => {

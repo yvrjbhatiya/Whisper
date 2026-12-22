@@ -223,7 +223,7 @@ function Chat({
           : body;
 
       // One entry per room, with a running count.
-      if (!room?.muted) setNotifications((previous) => {
+      setNotifications((previous) => {
         const existing = previous.find((item) => item.room === notice.room);
 
         return [
@@ -256,7 +256,6 @@ function Chat({
         }
       }
 
-      if (room?.muted) return;
 
       notify.message(`${title}: ${text}`.slice(0, 140), {
         toastId: `msg-${key || `${notice.room}-${Date.now()}`}`,
@@ -995,7 +994,7 @@ function Chat({
   const homeRooms = useMemo(
     () => rooms
       .filter((room) => {
-        if (room.historyCleared || room.archived) return false;
+        if (room.historyCleared) return false;
         if (homeFilter === "all") return true;
         if (homeFilter === "unread") return (room.unreadCount || 0) > 0;
         return !isDirectRoom(room);
@@ -1011,14 +1010,6 @@ function Chat({
   const clearNotifications = () => {
     setNotifications([]);
     setNotificationsOpen(false);
-  };
-
-  const updateRoomPreferences = async (room, changes) => {
-    try {
-      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/preferences`, { method: "PATCH", token, body: changes });
-      setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, ...changes } : item));
-      notify.success(changes.muted !== undefined ? (changes.muted ? "Chat muted." : "Chat unmuted.") : (changes.archived ? "Chat archived." : "Chat unarchived."));
-    } catch (error) { notify.fail(error, "Couldn't update chat settings."); }
   };
 
   const allProfiles = {
@@ -1050,7 +1041,6 @@ function Chat({
       setDrawerOpen(false);
     },
     searchDirectMessage: startDirectMessage,
-    updatePreferences: updateRoomPreferences,
     deleteRoom,
     clearHistory: requestClearHistory,
     presence,

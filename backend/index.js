@@ -59,9 +59,9 @@ const sendPush = async (room, senderId) => {
   try {
     const kind = room.isDirect ? "direct" : "room";
     const recipients = room.members.filter((id) => String(id) !== String(senderId));
-    const users = await User.find({ _id: { $in: recipients } }).select("notificationSettings mutedRooms");
+    const users = await User.find({ _id: { $in: recipients } }).select("notificationSettings");
     const setting = room.isDirect ? "direct" : "rooms";
-    const allowed = new Set(users.filter((user) => user.notificationSettings?.enabled !== false && user.notificationSettings?.[setting] !== false && !(user.mutedRooms || []).includes(room.roomName)).map((user) => String(user._id)));
+    const allowed = new Set(users.filter((user) => user.notificationSettings?.enabled !== false && user.notificationSettings?.[setting] !== false).map((user) => String(user._id)));
     const tokens = await DeviceToken.find({ userId: { $in: [...allowed] } }).select("token");
     if (!tokens.length) return;
     const response = await firebaseMessaging().sendEachForMulticast({

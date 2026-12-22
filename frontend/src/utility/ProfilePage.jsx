@@ -4,8 +4,6 @@ import { notify } from "../lib/notify";
 import { apiFetch } from "../lib/api";
 import { AVATARS, getAvatar } from "../lib/avatars";
 import Avatar from "./Avatar";
-import { firebaseAuth } from "../lib/firebaseAuth";
-import { verifyBeforeUpdateEmail } from "firebase/auth";
 
 const BIO_MAX = 180;
 const NAME_MAX = 40;
@@ -68,19 +66,6 @@ function ProfilePage({ user, token, onSave, onBack }) {
     event.preventDefault();
     setBusy(true);
 
-    const emailChanged = form.email.trim().toLowerCase() !== (user.email || "").toLowerCase();
-    if (emailChanged && user.usesFirebase) {
-      try {
-        if (!firebaseAuth.currentUser) throw new Error("Sign in again before changing your email.");
-        await verifyBeforeUpdateEmail(firebaseAuth.currentUser, form.email.trim().toLowerCase());
-        notify.info("Open the verification link sent to your new email. Your sign-in email changes after verification; then sign in again.", { title: "Verify your new email", autoClose: 15000 });
-      } catch (error) {
-        notify.fail(error, "Couldn't request an email change. You may need to sign in again.");
-        setBusy(false);
-        return;
-      }
-    }
-
     // Optimistic update: show the new avatar/name everywhere immediately instead of
     // waiting for a slow server round-trip (e.g. a free-tier server waking up).
     const previousUser = user;
@@ -88,7 +73,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
       ...user,
       displayName: form.displayName.trim(),
       username: form.username.trim().toLowerCase(),
-      email: user.usesFirebase ? user.email : form.email.trim().toLowerCase(),
+      email: user.email || "",
       bio: form.bio.trim(),
       avatar: form.avatar,
     };
@@ -101,7 +86,6 @@ function ProfilePage({ user, token, onSave, onBack }) {
         body: {
           displayName: form.displayName.trim(),
           username: form.username.trim(),
-          ...(!user.usesFirebase && { email: form.email.trim() }),
           bio: form.bio.trim(),
           avatar: form.avatar,
         },
@@ -111,7 +95,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
         throw new Error("The server didn't save your changes – it's still running the old backend. Redeploy the updated backend, then try again.");
       }
       onSave(data.user); // replace the optimistic copy with what the server confirmed
-      notify.success(emailChanged && user.usesFirebase ? "Profile saved. Verify the link sent to your new email." : "Your changes are saved.", { title: "Profile updated" });
+      notify.success("Your changes are saved.", { title: "Profile updated" });
       onBack();
     } catch (error) {
       onSave(previousUser); // roll back so the UI matches what's really saved
@@ -212,12 +196,12 @@ function ProfilePage({ user, token, onSave, onBack }) {
             </div>
           </Field>
 
-          <Field label="Recovery email" hint="Private. Changing a Firebase email requires verification and may require signing in again.">
+          <Field label="Recovery email" hint="Private. Changing this email is not available here.">
             <input
               type="email"
               autoComplete="email"
               value={form.email}
-              onChange={(e) => set("email")(e.target.value)}
+              readOnly
               placeholder="you@example.com"
               className={fieldClass}
             />

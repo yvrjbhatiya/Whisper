@@ -7,9 +7,6 @@ import {
   FiMessageCircle,
   FiLogIn,
   FiEdit,
-  FiBell,
-  FiBellOff,
-  FiArchive,
 } from "react-icons/fi";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Avatar from "./Avatar";
@@ -19,11 +16,10 @@ const FILTERS = [
   { id: "direct", label: "Direct", icon: FiMessageCircle },
   { id: "private", label: "Private", icon: FiLock },
   { id: "public", label: "Public", icon: FiHash },
-  { id: "archived", label: "Archived", icon: FiArchive },
 ];
 
 const inFilter = (room, id) =>
-  id === "archived" ? Boolean(room.archived) : room.archived ? false : id === "direct"
+  id === "direct"
     ? room.isDirect
     : id === "private"
       ? room.isPrivate && !room.isDirect
@@ -41,7 +37,6 @@ function Sidebar({
   searchDirectMessage,
   deleteRoom,
   clearHistory,
-  updatePreferences,
   presence = {},
   onClose,
   mobile,
@@ -186,8 +181,6 @@ function Sidebar({
           )}
         </button>
 
-        <button type="button" onClick={() => updatePreferences?.(room, { muted: !room.muted })} aria-label={`${room.muted ? "Unmute" : "Mute"} ${room.displayName || room.name}`} title={room.muted ? "Unmute" : "Mute"} className="rounded-lg p-2 text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10">{room.muted ? <FiBellOff size={15} /> : <FiBell size={15} />}</button>
-        <button type="button" onClick={() => updatePreferences?.(room, { archived: !room.archived })} aria-label={`${room.archived ? "Unarchive" : "Archive"} ${room.displayName || room.name}`} title={room.archived ? "Unarchive" : "Archive"} className="rounded-lg p-2 text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"><FiArchive size={15} /></button>
 
         {room.isPrivate && room.isOwner && (
           <button
@@ -213,7 +206,7 @@ function Sidebar({
             { label: "Create a private room", onClick: run(createPrivateRoom), primary: true },
             { label: "Join with an ID", onClick: run(joinPrivateRoom) },
           ]
-        : activeFilter === "archived" ? [] : [{ label: "Start a message", onClick: run(startDirectMessage), primary: true }];
+        : [{ label: "Start a message", onClick: run(startDirectMessage), primary: true }];
 
   return (
     <aside className="flex h-full w-full flex-col overflow-hidden bg-white safe-t dark:bg-coal">
