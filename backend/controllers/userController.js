@@ -10,9 +10,9 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 // Full profile – only ever sent to the account owner.
-const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", blockedUsers: (user.blockedUsers || []).map(String), notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false } });
+const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", privacySettings: { avatar: user.privacySettings?.avatar || "everyone", bio: user.privacySettings?.bio || "everyone" }, blockedUsers: (user.blockedUsers || []).map(String), notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false } });
 // What *other* people may see: avatar, name, username, bio.
-const publicProfile = (user) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "" });
+const publicProfile = (user, viewerId) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, bio: String(user._id) === String(viewerId) || user.privacySettings?.bio !== "nobody" ? user.bio || "" : "", avatar: String(user._id) === String(viewerId) || user.privacySettings?.avatar !== "nobody" ? user.avatar || "" : "" });
 const createSession = async (user) => {
   const token = crypto.randomBytes(32).toString("hex");
   await Session.create({ tokenHash: hashToken(token), userId: user._id });
@@ -133,8 +133,8 @@ exports.searchUsers = async (req, res) => {
   const query = String(req.query.q || "").trim().replace(/^@/, "").slice(0, 40);
   if (!query) return res.json({ users: [] });
   const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const users = await User.find({ _id: { $ne: req.user._id }, $or: [{ username: { $regex: pattern, $options: "i" } }, { displayName: { $regex: pattern, $options: "i" } }] }).select("username displayName avatar").limit(20).lean();
-  res.json({ users: users.map((user) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, avatar: user.avatar || "" })) });
+  const users = await User.find({ _id: { $ne: req.user._id }, $or: [{ username: { $regex: pattern, $options: "i" } }, { displayName: { $regex: pattern, $options: "i" } }] }).select("username displayName avatar privacySettings").limit(20).lean();
+  res.json({ users: users.map((user) => publicProfile(user, req.user._id)) });
   } catch { res.status(500).json({ error: "Couldn't search users." }); }
 };
 exports.registerPushToken = async (req, res) => {
@@ -170,7 +170,7 @@ exports.logout = async (req, res) => {
 };
 exports.updateProfile = async (req, res) => {
   try {
-    const { username, email, displayName, bio, avatar, notificationSettings } = req.body;
+    const { username, email, displayName, bio, avatar, notificationSettings, privacySettings } = req.body;
 
     if (typeof username === "string" && username.trim().toLowerCase() !== req.user.username) {
       const nextUsername = username.trim().toLowerCase();
@@ -204,6 +204,10 @@ exports.updateProfile = async (req, res) => {
         rooms: notificationSettings.rooms !== false,
       };
     }
+    if (privacySettings && typeof privacySettings === "object") {
+      for (const key of ["avatar", "bio"]) if (privacySettings[key] !== undefined && !["everyone", "nobody"].includes(privacySettings[key])) return res.status(400).json({ error: "Invalid privacy setting." });
+      req.user.privacySettings = { avatar: privacySettings.avatar || req.user.privacySettings?.avatar || "everyone", bio: privacySettings.bio || req.user.privacySettings?.bio || "everyone" };
+    }
 
     await req.user.save();
     // Let everyone who is online refresh this person's avatar/name straight away.
@@ -216,9 +220,9 @@ exports.updateProfile = async (req, res) => {
 exports.getProfile = async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "User not found." });
-    const user = await User.findById(req.params.id).select("username displayName bio avatar");
+    const user = await User.findById(req.params.id).select("username displayName bio avatar privacySettings");
     if (!user) return res.status(404).json({ error: "User not found." });
-    res.json({ profile: publicProfile(user) });
+    res.json({ profile: publicProfile(user, req.user._id) });
   } catch { res.status(500).json({ error: "Could not load profile." }); }
 };
 
@@ -226,7 +230,7 @@ exports.getProfile = async (req, res) => {
 exports.getProfiles = async (req, res) => {
   try {
     const ids = String(req.query.ids || "").split(",").filter((id) => mongoose.isValidObjectId(id)).slice(0, 100);
-    const users = ids.length ? await User.find({ _id: { $in: ids } }).select("username displayName bio avatar") : [];
-    res.json({ profiles: users.map(publicProfile) });
+    const users = ids.length ? await User.find({ _id: { $in: ids } }).select("username displayName bio avatar privacySettings") : [];
+    res.json({ profiles: users.map((user) => publicProfile(user, req.user._id)) });
   } catch { res.status(500).json({ error: "Could not load profiles." }); }
 };

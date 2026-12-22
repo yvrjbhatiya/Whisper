@@ -9,6 +9,10 @@ const userSchema = new mongoose.Schema({
   displayName: { type: String, trim: true, maxlength: 40 },
   bio: { type: String, trim: true, maxlength: 180, default: "" },
   avatar: { type: String, trim: true, default: "" },
+  privacySettings: {
+    avatar: { type: String, enum: ["everyone", "nobody"], default: "everyone" },
+    bio: { type: String, enum: ["everyone", "nobody"], default: "everyone" },
+  },
   // Blocking is enforced by the API and socket handlers; it is never exposed
   // in public profiles.
   blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],

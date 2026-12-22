@@ -31,7 +31,7 @@ exports.createRoom = async (req, res) => {
 };
 
 exports.listRooms = async (req, res) => {
-  const rooms = await Room.find({ $or: [{ isPrivate: false }, { members: req.user._id }] }).populate("members", "username displayName avatar lastSeen").sort({ roomName: 1 });
+  const rooms = await Room.find({ $or: [{ isPrivate: false }, { members: req.user._id }] }).populate("members", "username displayName avatar lastSeen privacySettings").sort({ roomName: 1 });
   const roomNames = rooms.map((room) => room.roomName);
   const directRoomNames = rooms.filter((room) => room.isDirect).map((room) => room.roomName);
   // Previews are an enhancement, never a reason to fail the whole inbox.
@@ -64,7 +64,7 @@ exports.listRooms = async (req, res) => {
     const preview = previews.get(room.roomName);
     const clearedAt = clearedAtByRoom.get(room.roomName);
     const visiblePreview = preview && (!clearedAt || new Date(preview.timestamp) > new Date(clearedAt)) ? preview : null;
-    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.username, peerAvatar: peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: room.isPrivate, isDirect: room.isDirect, historyCleared: Boolean(room.isDirect && clearedAt && !visiblePreview), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.isPrivate ? room.inviteId : undefined, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
+    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: room.isPrivate, isDirect: room.isDirect, historyCleared: Boolean(room.isDirect && clearedAt && !visiblePreview), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.isPrivate ? room.inviteId : undefined, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
   }));
 };
 
@@ -145,13 +145,13 @@ const roomForMember = async (req, res) => {
 exports.getRoomDetails = async (req, res) => {
   const room = await roomForMember(req, res);
   if (!room) return;
-  await room.populate("members", "username displayName avatar");
+  await room.populate("members", "username displayName avatar privacySettings");
   const admins = new Set((room.admins || [room.owner]).map((id) => String(id)));
   res.json({ room: {
     name: room.roomName, description: room.description || "", isPrivate: room.isPrivate, inviteId: room.inviteId,
     ownerId: String(room.owner), isOwner: String(room.owner) === String(req.user._id),
     isAdmin: admins.has(String(req.user._id)),
-    members: room.members.map((member) => ({ id: String(member._id), username: member.username, displayName: member.displayName || member.username, avatar: member.avatar || "", isAdmin: admins.has(String(member._id)) })),
+    members: room.members.map((member) => ({ id: String(member._id), username: member.username, displayName: member.displayName || member.username, avatar: String(member._id) !== String(req.user._id) && member.privacySettings?.avatar === "nobody" ? "" : member.avatar || "", isAdmin: admins.has(String(member._id)) })),
   } });
 };
 
