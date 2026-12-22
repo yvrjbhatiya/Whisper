@@ -362,7 +362,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
         {replying && !editing && !recording && (
           <div className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
             <FiCornerUpLeft size={14} className="shrink-0" />
-            <span className="flex-1 truncate text-sm font-medium">Replying to {replying.user}: {replying.text || (replying.voice ? "Voice message" : "Message")}</span>
+            <span className="flex-1 truncate text-sm font-medium">Replying to: {replying.text || (replying.voice ? "Voice message" : "Message")}</span>
             <button type="button" onMouseDown={keepFocus} onClick={onCancelReply} aria-label="Cancel reply" className="grid h-7 w-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10"><FiX size={16} /></button>
           </div>
         )}

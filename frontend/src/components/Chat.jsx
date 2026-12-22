@@ -12,6 +12,7 @@ import {
   FiX,
   FiPlus,
   FiArrowLeft,
+  FiSearch,
 } from "react-icons/fi";
 import { notify, isRetryable } from "../lib/notify";
 import { apiFetch } from "../lib/api";
@@ -71,6 +72,8 @@ function Chat({
 
   const [messages, setMessages] = useState([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearch, setChatSearch] = useState("");
   const [rooms, setRooms] = useState(() => readCache("whisperRooms", []));
   const [homeFilter, setHomeFilter] = useState("all");
   const [roomPreviews, setRoomPreviews] = useState({});
@@ -151,6 +154,8 @@ function Chat({
   useEffect(() => {
     setEditingMessage(null);
     setReplyingTo(null);
+    setChatSearchOpen(false);
+    setChatSearch("");
   }, [currentRoom]);
 
   useEffect(() => {
@@ -771,6 +776,9 @@ function Chat({
         setPrivateRoomPage("");
       } else if (drawerOpen) {
         setDrawerOpen(false);
+      } else if (chatSearchOpen) {
+        setChatSearchOpen(false);
+        setChatSearch("");
       } else if (currentRoom) {
         socket.emit("leaveRoom", currentRoom);
         setCurrentRoom("");
@@ -792,6 +800,7 @@ function Chat({
       privateRoomPage,
       drawerOpen,
       currentRoom,
+      chatSearchOpen,
     ]);
 
   useEffect(() => {
@@ -1117,14 +1126,9 @@ function Chat({
           {/* Room information */}
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
             {showProfile ? (
-              <>
-                <Avatar name={username} avatar={user?.avatar} size={36} />
-                <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">
-                  Your profile
-                </h1>
-              </>
+              <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">Profile</h1>
             ) : accountOpen ? (
-              <h1 className="truncate text-base font-bold">{settingsSection ? settingsSection.charAt(0).toUpperCase() + settingsSection.slice(1) : "Settings"}</h1>
+              settingsSection ? <h1 className="truncate text-base font-bold">{{ notifications: "Notifications", privacy: "Privacy", appearance: "Appearance", help: "Help center", info: "App info" }[settingsSection] || ""}</h1> : null
             ) : privateRoomPage ? (
               <>
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
@@ -1208,6 +1212,9 @@ function Chat({
           </div>
 
           {/* Exit chat */}
+          {currentRoom && !showProfile && !accountOpen && !privateRoomPage && (
+            <button type="button" onClick={() => { setChatSearchOpen((open) => !open); setChatSearch(""); }} aria-label={chatSearchOpen ? "Close chat search" : "Search this chat"} aria-expanded={chatSearchOpen} title="Search this chat" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"><FiSearch size={19} /></button>
+          )}
           {currentRoom && !showProfile && !accountOpen && !privateRoomPage && (
             <button
               type="button"
@@ -1359,6 +1366,7 @@ function Chat({
 
         {/* Main content: only this area changes/scrolls */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {currentRoom && chatSearchOpen && !showProfile && !accountOpen && !privateRoomPage && <div className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white px-4 py-2 dark:border-white/10 dark:bg-coal-raised"><FiSearch size={17} className="text-ink-500 dark:text-neutral-300" /><input autoFocus value={chatSearch} onChange={(event) => setChatSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { setChatSearchOpen(false); setChatSearch(""); } }} placeholder="Search this chat" aria-label="Search this chat" className="min-w-0 flex-1 bg-transparent py-2 text-base text-ink-900 outline-none dark:text-white" /><button type="button" onClick={() => { setChatSearchOpen(false); setChatSearch(""); }} aria-label="Close chat search" className="rounded-lg p-2 text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"><FiX size={18} /></button></div>}
           {showProfile ? (
             <ProfilePage
               user={user}
@@ -1380,6 +1388,7 @@ function Chat({
             <>
               <Messages
                 messages={messages}
+                search={chatSearch}
                 user={username}
                 userId={user?.id}
                 currentRoom={currentRoom}

@@ -201,7 +201,7 @@ io.on("connection", (socket) => {
 
   handle("reactMessage", async ({ messageId, emoji }) => {
     const reaction = String(emoji || "").trim();
-    if (!reaction || reaction.length > 16) return;
+    if (!reaction || reaction.length > 64) return;
     const message = await Message.findById(messageId);
     if (!message || message.deleted) return;
     const room = await Room.findOne({ roomName: message.room });

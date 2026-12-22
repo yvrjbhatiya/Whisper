@@ -25,7 +25,7 @@ const messageSchema = new mongoose.Schema({
       text: { type: String, maxlength: 220 },
     },
     reactions: [{
-      emoji: { type: String, maxlength: 16 },
+      emoji: { type: String, maxlength: 64 },
       userIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     }],
     timestamp: { type: Date, default: Date.now }, // Add default value for timestamp

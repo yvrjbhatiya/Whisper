@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   FiArrowDown,
   FiHash,
@@ -7,12 +7,16 @@ import {
   FiCheck,
   FiX,
   FiCornerUpLeft,
-  FiSearch,
+  FiPlus,
 } from "react-icons/fi";
 import Avatar from "./Avatar";
 import VoiceMessage from "./VoiceMessage";
 import AttachmentMessage from "./AttachmentMessage";
 import { colorFor, formatTime, dayLabel } from "../lib/config";
+
+const EmojiPicker = lazy(() => import("emoji-picker-react"));
+const DEFAULT_REACTIONS = ["👍", "❤️", "😂", "😮"];
+const MAX_RECENT_REACTIONS = 30;
 
 const hasOther = (list, senderId) =>
   (list || []).some((id) => String(id) !== String(senderId));
@@ -52,13 +56,34 @@ function Messages({
   profiles = {},
   onOpenProfile,
   token,
+  search = "",
 }) {
   const boxRef = useRef(null);
+  const pressRef = useRef({ timer: null, fired: false, x: 0, y: 0 });
 
   const [atBottom, setAtBottom] = useState(true);
   const [selected, setSelected] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [search, setSearch] = useState("");
+  const [recentReactions, setRecentReactions] = useState([]);
+  const [pickerTheme, setPickerTheme] = useState("light");
+  const reactionStorageKey = `whisperRecentReactions:${userId || "guest"}`;
+  const reactions = [...recentReactions, ...DEFAULT_REACTIONS.filter((emoji) => !recentReactions.includes(emoji))];
+
+  useEffect(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(reactionStorageKey) || "[]");
+      setRecentReactions(Array.isArray(stored) ? [...new Set(stored.filter((emoji) => typeof emoji === "string" && emoji.length > 0 && emoji.length <= 64))].slice(0, MAX_RECENT_REACTIONS) : []);
+    } catch { setRecentReactions([]); }
+  }, [reactionStorageKey]);
+
+  const chooseReaction = (messageId, emoji) => {
+    if (!emoji || emoji.length > 64) return;
+    const next = [emoji, ...recentReactions.filter((item) => item !== emoji)].slice(0, MAX_RECENT_REACTIONS);
+    setRecentReactions(next);
+    try { localStorage.setItem(reactionStorageKey, JSON.stringify(next)); } catch { /* Saving recent reactions is optional. */ }
+    onReact?.(messageId, emoji);
+    setSelected(null);
+  };
   const visibleMessages = search.trim()
     ? messages.filter((message) => `${message.user || ""} ${message.text || ""} ${message.replyTo?.text || ""}`.toLowerCase().includes(search.trim().toLowerCase()))
     : messages;
@@ -79,10 +104,39 @@ function Messages({
     if (!el) return;
 
     setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 120);
+    clearTimeout(pressRef.current.timer);
     setSelected(null);
   };
 
+  useEffect(() => () => clearTimeout(pressRef.current.timer), []);
+
   useEffect(() => {
+    if (!selected) return undefined;
+    const closeOnEscape = (event) => { if (event.key === "Escape") setSelected(null); };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [selected]);
+
+  const startPress = (event, msg) => {
+    if (event.button !== 0 || event.target.closest("button, a, [role='slider']")) return;
+    clearTimeout(pressRef.current.timer);
+    pressRef.current.fired = false;
+    pressRef.current.x = event.clientX;
+    pressRef.current.y = event.clientY;
+    const bubble = event.currentTarget;
+    pressRef.current.timer = setTimeout(() => {
+      pressRef.current.fired = true;
+      setConfirmDelete(false);
+      setSelected({ msg, rect: bubble.getBoundingClientRect(), mode: "reactions" });
+    }, 550);
+  };
+
+  const movePress = (event) => {
+    if (Math.hypot(event.clientX - pressRef.current.x, event.clientY - pressRef.current.y) > 10) clearTimeout(pressRef.current.timer);
+  };
+
+  useEffect(() => {
+    clearTimeout(pressRef.current.timer);
     setSelected(null);
     setConfirmDelete(false);
   }, [currentRoom]);
@@ -127,13 +181,6 @@ function Messages({
         className="scroll-thin min-h-0 w-full flex-1 overflow-y-auto px-3 py-3.5 sm:px-6 sm:py-5"
       >
         <div className="mx-auto w-full max-w-3xl p-2 sm:p-4">
-          {!loading && messages.length > 0 && (
-            <label className="mb-3 flex items-center gap-2 rounded-xl border border-fog-200 bg-white px-3 py-2 text-ink-600 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300">
-              <FiSearch size={15} aria-hidden="true" />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search this chat" aria-label="Search this chat" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-ink-500 dark:placeholder:text-neutral-400" />
-              {search && <button type="button" onClick={() => setSearch("")} className="text-xs font-semibold text-iris-600 dark:text-iris-300">Clear</button>}
-            </label>
-          )}
           {/* Loading skeleton */}
           {loading && (
             <div className="space-y-4 py-4" aria-busy="true">
@@ -168,9 +215,9 @@ function Messages({
                 {search ? "Try a different word or clear your search." : "This is your space. Start a conversation and make it yours."}
               </p>
 
-              <div className="mt-5 rounded-full border border-fog-200 bg-white px-4 py-2 text-xs font-medium text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">
+              {!search && <div className="mt-5 rounded-full border border-fog-200 bg-white px-4 py-2 text-xs font-medium text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">
                 Say hello 👋
-              </div>
+              </div>}
             </div>
           )}
 
@@ -326,13 +373,21 @@ function Messages({
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") e.currentTarget.click();
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected({ msg, rect: e.currentTarget.getBoundingClientRect(), mode: "actions" }); setConfirmDelete(false); }
+                            if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); setSelected({ msg, rect: e.currentTarget.getBoundingClientRect(), mode: "reactions" }); setConfirmDelete(false); }
                           }}
+                          onPointerDown={(e) => startPress(e, msg)}
+                          onPointerMove={movePress}
+                          onPointerUp={() => clearTimeout(pressRef.current.timer)}
+                          onPointerCancel={() => clearTimeout(pressRef.current.timer)}
+                          onContextMenu={(e) => { if (e.target.closest("button, a, [role='slider']")) return; e.preventDefault(); clearTimeout(pressRef.current.timer); pressRef.current.fired = true; setSelected({ msg, rect: e.currentTarget.getBoundingClientRect(), mode: "reactions" }); setConfirmDelete(false); }}
                           onClick={(e) => {
-                            setSelected({ msg, rect: e.currentTarget.getBoundingClientRect() });
+                            if (pressRef.current.fired) { pressRef.current.fired = false; return; }
+                            setSelected({ msg, rect: e.currentTarget.getBoundingClientRect(), mode: "actions" });
                             setConfirmDelete(false);
                           }}
-                          title="Tap for options"
+                          title="Tap for actions; hold or right-click to react"
                           className={`animate-pop relative flex max-w-full flex-col px-3.5 py-2 text-left text-[15px] leading-[1.45] transition-colors duration-200 ${bubbleShape} ${
                             mine
                               ? "bg-[#3e49a6] text-white"
@@ -442,58 +497,68 @@ function Messages({
       {/* Message options */}
       {selected &&
         (() => {
-          const { msg: target, rect } = selected;
+          const { msg: target, rect, mode } = selected;
           const below = rect.top < 110;
           const top = below ? rect.bottom + 8 : rect.top - 46;
-          const right = Math.max(8, window.innerWidth - rect.right);
+          const menuWidth = mode === "reactions" ? Math.min(320, window.innerWidth - 16, reactions.length * 42 + 56) : 120;
+          const right = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, window.innerWidth - rect.right));
           const mine = (target.userId && String(target.userId) === String(userId)) || target.user === user;
 
           return (
             <div
               className="fixed inset-0 z-50"
               role="dialog"
-              aria-label="Message options"
+              aria-label={mode === "picker" ? "Choose a reaction" : mode === "reactions" ? "React to message" : "Message actions"}
+              onKeyDown={(e) => { if (e.key === "Escape") setSelected(null); }}
               onMouseDown={(e) => {
                 if (e.target === e.currentTarget) setSelected(null);
               }}
             >
-              <div
+              {mode === "picker" ? (
+                <div className="absolute bottom-[max(1rem,var(--safe-bottom))] left-1/2 w-[min(350px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-coal-raised">
+                  <div className="flex items-center justify-between px-4 py-2"><span className="text-sm font-semibold">Choose a reaction</span><button type="button" aria-label="Close emoji picker" onClick={() => setSelected({ ...selected, mode: "reactions" })} className="rounded-full p-2 hover:bg-fog-100 dark:hover:bg-white/10"><FiX size={18} /></button></div>
+                  <Suspense fallback={<div className="h-72" aria-busy="true" />}><EmojiPicker onEmojiClick={({ emoji }) => chooseReaction(target._id, emoji)} theme={pickerTheme} emojiStyle="native" width="100%" height={Math.min(350, Math.max(200, window.innerHeight - 150))} lazyLoadEmojis previewConfig={{ showPreview: false }} /></Suspense>
+                </div>
+              ) : <div
                 className="absolute flex animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
-                style={{ top, right }}
+                style={{ top, right, ...(mode === "reactions" ? { width: menuWidth } : {}) }}
               >
-                {!confirmDelete ? (
+                {mode === "reactions" ? (
+                  <><div className="scroll-thin flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-1" aria-label="Recent reactions">
+                    {reactions.map((emoji) => <button key={emoji} type="button" aria-label={`React ${emoji}`} onClick={() => chooseReaction(target._id, emoji)} className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-xl transition hover:bg-fog-100 dark:hover:bg-white/10">{emoji}</button>)}
+                  </div><button type="button" aria-label="Choose another emoji" title="Choose another emoji" onClick={() => { setPickerTheme(document.documentElement.classList.contains("dark") ? "dark" : "light"); setSelected({ ...selected, mode: "picker" }); }} className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-700 hover:bg-fog-100 dark:text-white dark:hover:bg-white/10"><FiPlus size={20} /></button></>
+                ) : !confirmDelete ? (
                   <>
-                    <button type="button" onClick={() => { onReply?.(target); setSelected(null); }} className="flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-semibold transition hover:bg-fog-100 dark:hover:bg-white/10"><FiCornerUpLeft size={14} />Reply</button>
-                    <span className="mx-0.5 h-4 w-px bg-fog-200 dark:bg-white/10" />
-                    <span className="flex items-center gap-0.5 px-1" aria-label="React">
-                      {["👍", "❤️", "😂", "😮"].map((emoji) => <button key={emoji} type="button" onClick={() => { onReact?.(target._id, emoji); setSelected(null); }} className="grid h-8 w-8 place-items-center rounded-full text-base transition hover:bg-fog-100 dark:hover:bg-white/10">{emoji}</button>)}
-                    </span>
-                    {mine && <><span className="mx-0.5 h-4 w-px bg-fog-200 dark:bg-white/10" />
-                    {!target.voice?.id && (
+                    <button type="button" aria-label="Reply" title="Reply" onClick={() => { onReply?.(target); setSelected(null); }} className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-fog-100 dark:hover:bg-white/10"><FiCornerUpLeft size={16} /></button>
+                    {mine && <>
+                    <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15" />
+                    {!target.voice?.id && !target.attachment?.id && (
                       <>
                     <button
                       type="button"
+                      aria-label="Edit message"
+                      title="Edit message"
                       onClick={() => {
                         onStartEdit?.(target);
                         setSelected(null);
                       }}
-                      className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold transition-colors duration-300 hover:bg-fog-100 active:scale-95 dark:hover:bg-white/10"
+                      className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-fog-100 active:scale-95 dark:hover:bg-white/10"
                     >
-                      <FiEdit2 size={14} />
-                      Edit
+                      <FiEdit2 size={16} />
                     </button>
+                    <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15" />
 
-                    <span className="mx-0.5 h-4 w-px bg-fog-200 transition-colors duration-300 dark:bg-white/10" />
                       </>
                     )}
 
                     <button
                       type="button"
+                      aria-label="Delete message"
+                      title="Delete message"
                       onClick={() => setConfirmDelete(true)}
-                      className="flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold text-red-500 transition-colors duration-300 hover:bg-red-500/10 active:scale-95 dark:text-red-400"
+                      className="grid h-9 w-9 place-items-center rounded-full text-red-500 transition hover:bg-red-500/10 active:scale-95 dark:text-red-400"
                     >
-                      <FiTrash2 size={14} />
-                      Delete
+                      <FiTrash2 size={16} />
                     </button>
                     </>}
                   </>
@@ -525,7 +590,7 @@ function Messages({
                     </button>
                   </>
                 )}
-              </div>
+              </div>}
             </div>
           );
         })()}
