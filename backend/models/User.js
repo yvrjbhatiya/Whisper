@@ -16,6 +16,8 @@ const userSchema = new mongoose.Schema({
   // Blocking is enforced by the API and socket handlers; it is never exposed
   // in public profiles.
   blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+  mutedRooms: [{ type: String }],
+  archivedRooms: [{ type: String }],
   notificationSettings: {
     enabled: { type: Boolean, default: true },
     direct: { type: Boolean, default: true },

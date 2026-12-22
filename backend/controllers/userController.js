@@ -6,12 +6,11 @@ const mongoose = require("mongoose");
 const AVATARS = require("../config/avatars");
 const { verifyFirebaseToken, firebaseAuth } = require("../config/firebaseAdmin");
 const DeviceToken = require("../models/DeviceToken");
-const Report = require("../models/Report");
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 // Full profile – only ever sent to the account owner.
-const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", privacySettings: { avatar: user.privacySettings?.avatar || "everyone", bio: user.privacySettings?.bio || "everyone" }, blockedUsers: (user.blockedUsers || []).map(String), notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false } });
+const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", usesFirebase: Boolean(user.firebaseUid), displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", privacySettings: { avatar: user.privacySettings?.avatar || "everyone", bio: user.privacySettings?.bio || "everyone" }, blockedUsers: (user.blockedUsers || []).map(String), notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false } });
 // What *other* people may see: avatar, name, username, bio.
 const publicProfile = (user, viewerId) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, bio: String(user._id) === String(viewerId) || user.privacySettings?.bio !== "nobody" ? user.bio || "" : "", avatar: String(user._id) === String(viewerId) || user.privacySettings?.avatar !== "nobody" ? user.avatar || "" : "" });
 const createSession = async (user) => {
@@ -27,10 +26,17 @@ exports.getSessionUser = async (token) => {
     const decoded = await verifyFirebaseToken(token);
     let user = await User.findOne({ firebaseUid: decoded.uid });
     // An email match is safe: Firebase verified the caller owns the email.
-    if (!user && decoded.email) {
+    if (!user && decoded.email && decoded.email_verified) {
       user = await User.findOne({ email: String(decoded.email).toLowerCase() });
       if (user && !user.firebaseUid) {
         user.firebaseUid = decoded.uid;
+        await user.save();
+      }
+    }
+    if (user && user.firebaseUid === decoded.uid && decoded.email_verified && decoded.email) {
+      const verifiedEmail = String(decoded.email).trim().toLowerCase();
+      if (EMAIL_RE.test(verifiedEmail) && verifiedEmail !== user.email && !await User.exists({ email: verifiedEmail, _id: { $ne: user._id } })) {
+        user.email = verifiedEmail;
         await user.save();
       }
     }
@@ -129,20 +135,6 @@ exports.firebaseSignup = async (req, res) => {
 };
 
 exports.me = (req, res) => res.json({ user: publicUser(req.user) });
-exports.reportUser = async (req, res) => {
-  try {
-    const { userId } = req.params;
-    const reason = String(req.body?.reason || "");
-    const details = String(req.body?.details || "").trim();
-    if (!mongoose.isValidObjectId(userId) || !["spam", "harassment", "impersonation", "other"].includes(reason) || details.length > 500) return res.status(400).json({ error: "Choose a valid reason and keep details under 500 characters." });
-    if (String(req.user._id) === userId) return res.status(400).json({ error: "You can't report yourself." });
-    if (!await User.exists({ _id: userId })) return res.status(404).json({ error: "User not found." });
-    const recent = await Report.exists({ reporter: req.user._id, reportedUser: userId, createdAt: { $gte: new Date(Date.now() - 86400000) } });
-    if (recent) return res.status(429).json({ error: "You already reported this user recently." });
-    await Report.create({ reporter: req.user._id, reportedUser: userId, reason, details });
-    res.status(201).json({ success: true });
-  } catch { res.status(500).json({ error: "Couldn't submit your report." }); }
-};
 exports.searchUsers = async (req, res) => {
   try {
   const query = String(req.query.q || "").trim().replace(/^@/, "").slice(0, 40);
@@ -194,6 +186,7 @@ exports.updateProfile = async (req, res) => {
       req.user.username = nextUsername;
     }
     if (typeof email === "string" && email.trim().toLowerCase() !== (req.user.email || "")) {
+      if (req.user.firebaseUid) return res.status(400).json({ error: "Verify your new email through Firebase before updating it here." });
       const nextEmail = email.trim().toLowerCase();
       if (!EMAIL_RE.test(nextEmail)) return res.status(400).json({ error: "Enter a valid email address." });
       if (await User.exists({ email: nextEmail, _id: { $ne: req.user._id } })) return res.status(409).json({ error: "That email is already in use." });

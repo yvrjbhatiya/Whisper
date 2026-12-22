@@ -9,11 +9,6 @@ function ProfileModal({ userId, token, cached, viewer, onViewerChange, onClose }
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [blocking, setBlocking] = useState(false);
-  const [reportOpen, setReportOpen] = useState(false);
-  const [reportReason, setReportReason] = useState("spam");
-  const [reportDetails, setReportDetails] = useState("");
-  const [reportBusy, setReportBusy] = useState(false);
-  const [reportMessage, setReportMessage] = useState("");
   const isBlocked = (viewer?.blockedUsers || []).some((id) => String(id) === String(userId));
 
   const toggleBlock = async () => {
@@ -25,19 +20,6 @@ function ProfileModal({ userId, token, cached, viewer, onViewerChange, onClose }
     } catch (e) {
       setError(e.message || "Couldn't update this privacy setting.");
     } finally { setBlocking(false); }
-  };
-
-  const submitReport = async (event) => {
-    event.preventDefault();
-    setReportBusy(true);
-    setReportMessage("");
-    try {
-      await apiFetch(`/api/users/report/${encodeURIComponent(userId)}`, { method: "POST", token, body: { reason: reportReason, details: reportDetails } });
-      setReportMessage("Report submitted. Blocking is a separate action.");
-      setReportOpen(false);
-      setReportDetails("");
-    } catch (e) { setReportMessage(e.message || "Couldn't submit your report."); }
-    finally { setReportBusy(false); }
   };
 
   useEffect(() => {
@@ -157,11 +139,6 @@ function ProfileModal({ userId, token, cached, viewer, onViewerChange, onClose }
                   <FiSlash size={16} /> {blocking ? "Updating…" : isBlocked ? "Unblock user" : "Block user"}
                 </button>
               )}
-              {String(viewer?.id) !== String(userId) && <>
-                <button type="button" onClick={() => { setReportOpen((open) => !open); setReportMessage(""); }} className="mt-2 w-full rounded-xl px-4 py-3 text-sm font-semibold text-red-600 hover:bg-red-500/10 dark:text-red-300">{reportOpen ? "Cancel report" : "Report user"}</button>
-                {reportOpen && <form onSubmit={submitReport} className="mt-2 space-y-3 rounded-xl border border-fog-200 p-3 dark:border-white/10"><label className="block text-sm font-semibold">Reason<select value={reportReason} onChange={(event) => setReportReason(event.target.value)} className="mt-1 block w-full rounded-lg border border-fog-200 bg-white p-2 dark:border-white/10 dark:bg-coal"><option value="spam">Spam</option><option value="harassment">Harassment</option><option value="impersonation">Impersonation</option><option value="other">Other</option></select></label><label className="block text-sm font-semibold">Details (optional)<textarea value={reportDetails} onChange={(event) => setReportDetails(event.target.value)} maxLength={500} rows={3} className="mt-1 block w-full rounded-lg border border-fog-200 bg-white p-2 dark:border-white/10 dark:bg-coal" /></label><p className="text-xs text-ink-600 dark:text-neutral-300">Your report includes the account and details you enter; messages are not attached automatically.</p><button disabled={reportBusy} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{reportBusy ? "Sending…" : "Submit report"}</button></form>}
-                {reportMessage && <p role="status" className="mt-2 text-sm text-ink-600 dark:text-neutral-300">{reportMessage}</p>}
-              </>}
             </>
           ) : (
             /* Loading / Error State */

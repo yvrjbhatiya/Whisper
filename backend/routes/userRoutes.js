@@ -11,7 +11,6 @@ router.patch("/me", userController.authenticate, userController.updateProfile);
 router.post("/push-token", userController.authenticate, userController.registerPushToken);
 router.delete("/push-token", userController.authenticate, userController.removePushToken);
 router.post("/blocked/:userId", userController.authenticate, userController.toggleBlock);
-router.post("/report/:userId", userController.authenticate, userController.reportUser);
 router.get("/profiles", userController.authenticate, userController.getProfiles);
 router.get("/search", userController.authenticate, userController.searchUsers);
 router.get("/profile/:id", userController.authenticate, userController.getProfile);
