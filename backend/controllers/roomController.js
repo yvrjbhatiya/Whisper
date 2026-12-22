@@ -1,6 +1,7 @@
 const Room = require("../models/Room");
 const Message = require("../models/Message");
 const Voice = require("../models/Voice");
+const Attachment = require("../models/Attachment");
 const User = require("../models/User");
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
@@ -53,7 +54,7 @@ exports.listRooms = async (req, res) => {
     console.error("Room preview query failed; returning room list without previews:", error);
   }
   const previews = new Map(latestMessages.filter(({ message }) => message).map(({ _id, message }) => [_id, {
-    text: message.text || "", voice: Boolean(message.voice), sender: message.user || "",
+    text: message.text || "", voice: Boolean(message.voice), attachment: message.attachment ? { name: message.attachment.name, image: String(message.attachment.mimeType || "").startsWith("image/") } : null, sender: message.user || "",
     senderId: message.userId, timestamp: message.timestamp,
   }]));
   const unreadByRoom = new Map(unreadCounts.map(({ _id, count }) => [_id, count]));
@@ -127,6 +128,7 @@ exports.deleteRoom = async (req, res) => {
   if (!room.isPrivate || room.isDirect || String(room.owner) !== String(req.user._id)) return res.status(403).json({ error: "Only the private-room creator can delete it." });
   await Message.deleteMany({ room: room.roomName });
   await Voice.deleteMany({ room: room.roomName });
+  await Attachment.deleteMany({ room: room.roomName });
   await room.deleteOne();
   res.json({ success: true });
 };

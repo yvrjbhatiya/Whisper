@@ -14,3 +14,4 @@ const firebaseAdmin = () => {
 
 exports.verifyFirebaseToken = (token) => firebaseAdmin().auth().verifyIdToken(token);
 exports.firebaseAuth = () => firebaseAdmin().auth();
+exports.firebaseMessaging = () => firebaseAdmin().messaging();

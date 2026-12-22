@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2, FiCornerUpLeft } from "react-icons/fi";
+import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2, FiCornerUpLeft, FiPaperclip } from "react-icons/fi";
 import socket from "../socket";
 import { notify } from "../lib/notify";
 
@@ -34,6 +34,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
 
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
+  const fileRef = useRef(null);
 
   // Recording state lives in refs so pointer handlers never see stale values.
   const recorderRef = useRef(null);
@@ -308,6 +309,16 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
     textareaRef.current?.focus(); // keep the keyboard open for the next message
   };
 
+  const sendFile = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"];
+    if (!allowed.includes(file.type) || file.size > 3 * 1024 * 1024) return notify.error("Choose an image, PDF, or text file up to 3 MB.", { title: "File not supported" });
+    if (!socket.connected) return notify.error("Wait for the connection to come back, then try again.", { title: "Can't send right now", icon: "offline" });
+    socket.emit("sendAttachment", { room: currentRoom, file: await file.arrayBuffer(), name: file.name, mimeType: file.type });
+  };
+
   // Buttons must not steal focus from the textarea, or the keyboard flickers/closes.
   const keepFocus = (e) => e.preventDefault();
   const willCancel = slide < -CANCEL_DISTANCE;
@@ -409,6 +420,8 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
                 >
                   <FiSmile size={21} />
                 </button>
+                <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain" onChange={sendFile} className="hidden" />
+                <button type="button" onMouseDown={keepFocus} onClick={() => fileRef.current?.click()} aria-label="Attach photo or file" title="Attach photo or file" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"><FiPaperclip size={20} /></button>
 
                 <textarea
                   ref={textareaRef}

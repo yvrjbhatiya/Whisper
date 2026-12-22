@@ -20,6 +20,9 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
   const [mode, setMode] = useState("login");
   const [form, setForm] = useState({ username: "", email: "", password: "", code: "" });
   const [busy, setBusy] = useState(false);
+  const [remembered, setRemembered] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("whisperRememberedUser")); } catch { return null; }
+  });
   const isSignup = mode === "signup";
   const isReset = mode === "reset";
 
@@ -165,6 +168,12 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
           noValidate
           className="mt-5 rounded-2xl border border-fog-200 bg-white/80 p-4 shadow-xl dark:border-white/10 dark:bg-coal sm:mt-8 sm:rounded-3xl sm:p-5"
         >
+          {!isReset && !isSignup && remembered?.username && (
+            <div className="mb-4 flex items-center gap-2 rounded-xl border border-fog-200 p-3 dark:border-white/10">
+              <button type="button" onClick={() => { setForm((previous) => ({ ...previous, username: remembered.username, password: "" })); document.getElementById("password")?.focus(); }} className="min-w-0 flex-1 text-left text-sm font-semibold text-iris-600 dark:text-iris-300">Sign in as {remembered.displayName || remembered.username} <span className="block text-xs font-normal text-ink-600 dark:text-neutral-300">@{remembered.username} · Password required</span></button>
+              <button type="button" onClick={() => { localStorage.removeItem("whisperRememberedUser"); setRemembered(null); }} className="text-xs text-ink-600 dark:text-neutral-300">Forget</button>
+            </div>
+          )}
           {!isReset && <><label htmlFor="username" className="mb-1.5 block text-xs font-semibold sm:mb-2 sm:text-sm">
             {isSignup ? "Username" : "Email or username"}
           </label>
@@ -178,7 +187,7 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
             autoComplete="username"
             value={form.username}
             onChange={change("username")}
-            maxLength={24}
+            maxLength={isSignup ? 24 : 254}
             placeholder={isSignup ? "e.g. moonwalker" : "you@example.com or username"}
             className={inputClass}
           />

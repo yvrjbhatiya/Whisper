@@ -29,6 +29,7 @@ import ProfileModal from "../utility/ProfileModal";
 import Avatar from "../utility/Avatar";
 import DirectMessageModal from "../utility/DirectMessageModal";
 import PrivateRoomPage from "../utility/PrivateRoomPage";
+import { startPushNotifications } from "../lib/pushNotifications";
 
 const APP_TITLE = "Whisper";
 
@@ -322,7 +323,7 @@ function Chat({
         return {
           ...previous,
           [message.room]: {
-            text: message.text || "",
+            text: message.text || (message.attachment ? (message.attachment.mimeType?.startsWith("image/") ? "📷 Photo" : `📎 ${message.attachment.name}`) : ""),
             voice: Boolean(message.voice),
             sender: message.user || "",
             senderId: message.userId,
@@ -348,7 +349,7 @@ function Chat({
           profilesRef.current[String(message.userId)]?.displayName ||
           message.user ||
           "",
-        text: message.text || (message.voice ? "🎤 Voice message" : ""),
+        text: message.text || (message.voice ? "🎤 Voice message" : message.attachment ? (message.attachment.mimeType?.startsWith("image/") ? "📷 Photo" : `📎 ${message.attachment.name}`) : ""),
       });
     };
 
@@ -692,6 +693,17 @@ function Chat({
   }, []);
 
   enterRoomRef.current = enterRoom;
+
+  useEffect(() => {
+    if (!token) return undefined;
+    let cleanup;
+    let cancelled = false;
+    startPushNotifications(token, (room) => enterRoomRef.current(room)).then((dispose) => {
+      if (cancelled) dispose();
+      else cleanup = dispose;
+    }).catch((error) => console.error("Push setup failed:", error));
+    return () => { cancelled = true; cleanup?.(); };
+  }, [token]);
 
   // Sidebar: always opens the chat (also for private rooms).
   const joinRoom = (room) => {
@@ -1491,7 +1503,7 @@ function Chat({
                     const preview = roomPreviews[room.name];
                     const ownMessage = preview?.senderId && String(preview.senderId) === String(user?.id);
                     const subtitle = preview
-                      ? `${!direct && preview.sender ? `${ownMessage ? "You" : preview.sender}: ` : ""}${preview.voice ? "🎤 Voice message" : preview.text || "Message"}`
+                      ? `${!direct && preview.sender ? `${ownMessage ? "You" : preview.sender}: ` : ""}${preview.voice ? "🎤 Voice message" : preview.attachment ? (preview.attachment.image ? "📷 Photo" : `📎 ${preview.attachment.name}`) : preview.text || "Message"}`
                       : online ? "Online" : direct ? "Offline" : room.isPrivate ? "Private room" : "Public room";
 
                     return (

@@ -12,6 +12,11 @@ const userSchema = new mongoose.Schema({
   // Blocking is enforced by the API and socket handlers; it is never exposed
   // in public profiles.
   blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+  notificationSettings: {
+    enabled: { type: Boolean, default: true },
+    direct: { type: Boolean, default: true },
+    rooms: { type: Boolean, default: true },
+  },
   // Each user can clear a conversation without removing messages for anyone else.
   clearedRooms: [{
     room: { type: String, required: true },

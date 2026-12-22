@@ -6,6 +6,7 @@ import useViewportHeight from "./lib/useViewportHeight";
 import { apiFetch } from "./lib/api";
 import { firebaseAuth } from "./lib/firebaseAuth";
 import { onIdTokenChanged, signOut } from "firebase/auth";
+import { removePushNotifications } from "./lib/pushNotifications";
 import {
   addUpdateProgressListener,
   checkForAndroidUpdate,
@@ -34,16 +35,18 @@ function App() {
   const [updateProgress, setUpdateProgress] = useState(null);
   const handleLogout = useCallback(() => {
     const token = session?.token;
+    if (session?.user?.username) localStorage.setItem("whisperRememberedUser", JSON.stringify({ username: session.user.username, displayName: session.user.displayName || session.user.username }));
     localStorage.removeItem("whisperSession");
     localStorage.removeItem("whisperProfiles"); // cached avatars/rooms belong to the signed-out user
     localStorage.removeItem("whisperRooms");
     setSession(null);
     signOut(firebaseAuth).catch(() => {});
     // Revoke on the server too. The local logout must still work offline.
-    if (token) apiFetch("/api/users/logout", { method: "POST", token }).catch(() => {});
-  }, [session?.token]);
+    if (token) removePushNotifications(token).catch((error) => console.error("Push logout cleanup failed:", error)).finally(() => apiFetch("/api/users/logout", { method: "POST", token }).catch(() => {}));
+  }, [session?.token, session?.user]);
 
   const handleLogin = (data) => {
+    if (data?.user?.username) localStorage.setItem("whisperRememberedUser", JSON.stringify({ username: data.user.username, displayName: data.user.displayName || data.user.username }));
     localStorage.setItem("whisperSession", JSON.stringify(data));
     setSession(data);
   };

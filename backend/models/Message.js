@@ -10,6 +10,12 @@ const messageSchema = new mongoose.Schema({
       duration: Number,
       mimeType: String,
     },
+    attachment: {
+      id: { type: mongoose.Schema.Types.ObjectId, ref: "Attachment" },
+      name: { type: String, maxlength: 120 },
+      mimeType: { type: String, maxlength: 100 },
+      size: Number,
+    },
     // Keep a small immutable preview so replies remain useful if the original
     // message is edited or deleted later.
     replyTo: {

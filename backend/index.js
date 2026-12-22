@@ -13,8 +13,11 @@ const errorMiddleware = require("./middlewares/errorMiddleware");
 const Message = require("./models/Message");
 const Room = require("./models/Room");
 const Voice = require("./models/Voice");
+const Attachment = require("./models/Attachment");
+const DeviceToken = require("./models/DeviceToken");
 const User = require("./models/User");
 const { getSessionUser } = require("./controllers/userController");
+const { firebaseMessaging } = require("./config/firebaseAdmin");
 const db = require("./config/db");
 
 const app = express();
@@ -48,6 +51,29 @@ app.set("io", io); // lets controllers broadcast (e.g. profile updates)
 const onlineUsers = new Map();
 const userRoom = (id) => `user:${String(id)}`;
 const broadcastPresence = (userId, online, lastSeen) => io.emit("userPresence", { userId: String(userId), online, lastSeen });
+
+// Push payloads intentionally never contain message text. Notification content
+// stays private on a locked screen and the app loads the message after auth.
+const sendPush = async (room, senderId) => {
+  if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON) return;
+  try {
+    const kind = room.isDirect ? "direct" : "room";
+    const recipients = room.members.filter((id) => String(id) !== String(senderId));
+    const users = await User.find({ _id: { $in: recipients } }).select("notificationSettings");
+    const setting = room.isDirect ? "direct" : "rooms";
+    const allowed = new Set(users.filter((user) => user.notificationSettings?.enabled !== false && user.notificationSettings?.[setting] !== false).map((user) => String(user._id)));
+    const tokens = await DeviceToken.find({ userId: { $in: [...allowed] } }).select("token");
+    if (!tokens.length) return;
+    const response = await firebaseMessaging().sendEachForMulticast({
+      tokens: tokens.map((entry) => entry.token),
+      notification: { title: "Whisper", body: "New message" },
+      data: { room: room.roomName, kind },
+      android: { priority: "high", notification: { channelId: "messages", sound: "default" } },
+    });
+    const expired = response.responses.flatMap((result, index) => ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(result.error?.code) ? [tokens[index].token] : []).filter(Boolean);
+    if (expired.length) await DeviceToken.deleteMany({ token: { $in: expired } });
+  } catch (error) { console.error("Push notification failed:", error.message); }
+};
 
 // Notifies every other member of a private room (they are not joined to its socket room).
 const notifyPrivateMembers = (room, message, preview, senderId) => {
@@ -91,6 +117,7 @@ io.on("connection", (socket) => {
     sendMessage: "Your message couldn't be sent. Please try again.",
     editMessage: "Couldn't edit that message. Please try again.",
     deleteMessage: "Couldn't delete that message. Please try again.",
+    sendAttachment: "Couldn't send that file. Please try again.",
     joinRoom: "Couldn't open that room. Please try again.",
   };
   const handle = (event, handler) =>
@@ -152,6 +179,7 @@ io.on("connection", (socket) => {
 
     // Private rooms: notify members who are not looking at this room.
     notifyPrivateMembers(room, newMessage, newMessage.text, userId);
+    sendPush(room, userId);
   });
 
   handle("reactMessage", async ({ messageId, emoji }) => {
@@ -206,6 +234,33 @@ io.on("connection", (socket) => {
 
     // Private rooms: notify members who are not looking at this room.
     notifyPrivateMembers(room, newMessage, "🎤 Voice message", userId);
+    sendPush(room, userId);
+  });
+
+  handle("sendAttachment", async (data) => {
+    const MAX_BYTES = 3 * 1024 * 1024;
+    const file = data?.file;
+    const name = String(data?.name || "file").replace(/[\\/\r\n]/g, "_").slice(0, 120);
+    const mimeType = String(data?.mimeType || "").toLowerCase().split(";")[0].slice(0, 100);
+    const allowed = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"]);
+    if (!Buffer.isBuffer(file) || !file.length || file.length > MAX_BYTES || !allowed.has(mimeType)) return fail("Send an image, PDF, or text file up to 3 MB.");
+    const room = await Room.findOne({ roomName: data?.room });
+    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
+    if (room.isDirect) {
+      const peerId = room.members.find((id) => String(id) !== userId);
+      const peer = peerId && await User.findById(peerId).select("blockedUsers");
+      if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (socket.data.user.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("This conversation is unavailable.");
+    }
+    const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
+    const attachment = await Attachment.create({ room: room.roomName, userId: socket.data.user._id, data: file, name, mimeType, size: file.length });
+    const newMessage = await Message.create({ user: socket.data.user.username, userId: socket.data.user._id, text: "", attachment: { id: attachment._id, name, mimeType, size: file.length }, timestamp: new Date(), room: room.roomName, deliveredTo: [], readBy: [socket.data.user._id] });
+    io.to(room.roomName).emit("message", newMessage);
+    recipients.forEach((id) => {
+      io.to(userRoom(id)).emit("message", newMessage);
+      io.to(userRoom(id)).emit("directNotification", { id: String(newMessage._id), room: newMessage.room, title: newMessage.user, text: mimeType.startsWith("image/") ? "📷 Photo" : `📎 ${name}`, timestamp: newMessage.timestamp });
+    });
+    notifyPrivateMembers(room, newMessage, mimeType.startsWith("image/") ? "📷 Photo" : `📎 ${name}`, userId);
+    sendPush(room, userId);
   });
 
   handle("messageReceived", async ({ messageId }) => {
@@ -253,6 +308,10 @@ io.on("connection", (socket) => {
     if (message.voice?.id) {
       await Voice.deleteOne({ _id: message.voice.id });
       message.voice = undefined;
+    }
+    if (message.attachment?.id) {
+      await Attachment.deleteOne({ _id: message.attachment.id });
+      message.attachment = undefined;
     }
     message.text = "Message deleted";
     message.deleted = true;

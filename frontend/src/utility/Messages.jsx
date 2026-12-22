@@ -11,6 +11,7 @@ import {
 } from "react-icons/fi";
 import Avatar from "./Avatar";
 import VoiceMessage from "./VoiceMessage";
+import AttachmentMessage from "./AttachmentMessage";
 import { colorFor, formatTime, dayLabel } from "../lib/config";
 
 const hasOther = (list, senderId) =>
@@ -366,7 +367,12 @@ function Messages({
                             </div>
                           )}
 
-                          {msg.voice?.id ? (
+                          {msg.attachment?.id ? (
+                            <>
+                              <AttachmentMessage attachment={msg.attachment} token={token} mine={mine} />
+                              <span className={`mt-1 inline-flex items-center gap-1 self-end whitespace-nowrap text-[11px] leading-none ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}>{formatTime(msg.timestamp)}{mine && <Ticks msg={msg} />}</span>
+                            </>
+                          ) : msg.voice?.id ? (
                             <>
                               <VoiceMessage
                                 id={msg.voice.id}

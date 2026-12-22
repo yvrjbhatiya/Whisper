@@ -42,6 +42,11 @@ function ProfilePage({ user, token, onSave, onBack }) {
     avatar: user.avatar || "",
   };
   const [form, setForm] = useState(initial);
+  const [notificationSettings, setNotificationSettings] = useState({
+    enabled: user.notificationSettings?.enabled !== false,
+    direct: user.notificationSettings?.direct !== false,
+    rooms: user.notificationSettings?.rooms !== false,
+  });
   const [busy, setBusy] = useState(false);
   const [showAvatarChoices, setShowAvatarChoices] = useState(false);
   const [serverError, setServerError] = useState({}); // field -> message from the server (e.g. username taken)
@@ -50,7 +55,8 @@ function ProfilePage({ user, token, onSave, onBack }) {
     setForm((previous) => ({ ...previous, [key]: value }));
     setServerError((previous) => (previous[key] ? { ...previous, [key]: undefined } : previous));
   };
-  const changed = Object.keys(initial).some((key) => form[key].trim() !== initial[key]);
+  const initialNotifications = JSON.stringify({ enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false });
+  const changed = Object.keys(initial).some((key) => form[key].trim() !== initial[key]) || JSON.stringify(notificationSettings) !== initialNotifications;
   const valid = form.displayName.trim().length > 0 && /^[a-zA-Z0-9_]{3,24}$/.test(form.username.trim()) && /^\S+@\S+\.\S+$/.test(form.email.trim());
   const picked = getAvatar(form.avatar);
 
@@ -76,6 +82,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
       email: form.email.trim().toLowerCase(),
       bio: form.bio.trim(),
       avatar: form.avatar,
+      notificationSettings,
     };
     onSave(optimisticUser);
 
@@ -89,6 +96,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
           email: form.email.trim(),
           bio: form.bio.trim(),
           avatar: form.avatar,
+          notificationSettings,
         },
       });
       // An outdated backend ignores the new fields and replies without them.
@@ -134,6 +142,23 @@ function ProfilePage({ user, token, onSave, onBack }) {
               </span>
             </div>
           </div>
+        </section>
+
+        <section className="space-y-3 rounded-2xl border border-fog-300 bg-white p-5 dark:border-white/15 dark:bg-coal">
+          <div>
+            <h2 className="text-sm font-semibold text-ink-900 dark:text-white">Notifications</h2>
+            <p className="mt-1 text-xs text-ink-600/75 dark:text-neutral-300/75">Push notifications never show message text on your lock screen.</p>
+          </div>
+          {[
+            ["enabled", "Enable notifications", "Receive new-message alerts."],
+            ["direct", "Direct messages", "Alerts for one-to-one conversations."],
+            ["rooms", "Rooms", "Alerts for group and private rooms."],
+          ].map(([key, label, hint]) => (
+            <label key={key} className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-fog-200 px-3.5 py-3 dark:border-white/10">
+              <span><span className="block text-sm font-semibold text-ink-900 dark:text-white">{label}</span><span className="block text-xs text-ink-600/75 dark:text-neutral-300/75">{hint}</span></span>
+              <input type="checkbox" checked={notificationSettings[key]} disabled={key !== "enabled" && !notificationSettings.enabled} onChange={(event) => setNotificationSettings((previous) => ({ ...previous, [key]: event.target.checked }))} className="h-5 w-5 accent-[#4f63f6]" />
+            </label>
+          ))}
         </section>
 
         {/* Avatar picker */}
@@ -241,7 +266,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
           {changed && !busy && (
             <button
               type="button"
-              onClick={() => setForm(initial)}
+              onClick={() => { setForm(initial); setNotificationSettings(JSON.parse(initialNotifications)); }}
               className="rounded-xl px-4 py-3 text-sm font-semibold text-ink-700 transition hover:bg-fog-200 dark:text-neutral-200 dark:hover:bg-white/10"
             >
               Reset

@@ -5,11 +5,12 @@ const crypto = require("crypto");
 const mongoose = require("mongoose");
 const AVATARS = require("../config/avatars");
 const { verifyFirebaseToken, firebaseAuth } = require("../config/firebaseAdmin");
+const DeviceToken = require("../models/DeviceToken");
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 // Full profile – only ever sent to the account owner.
-const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", blockedUsers: (user.blockedUsers || []).map(String) });
+const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", blockedUsers: (user.blockedUsers || []).map(String), notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false } });
 // What *other* people may see: avatar, name, username, bio.
 const publicProfile = (user) => ({ id: user._id, username: user.username, displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "" });
 const createSession = async (user) => {
@@ -68,7 +69,26 @@ exports.login = async (req, res) => {
     const username = String(req.body.username ?? req.body.identity ?? "").trim().toLowerCase();
     const { password } = req.body;
     const user = await User.findOne({ username });
-    if (!user || !(await bcrypt.compare(password || "", user.password))) return res.status(401).json({ error: "Incorrect username or password." });
+    if (!user || !password) return res.status(401).json({ error: "Incorrect username or password." });
+    if (user.firebaseUid) {
+      const auth = firebaseAuth();
+      const firebaseUser = await auth.getUser(user.firebaseUid);
+      if (!firebaseUser.email) return res.status(401).json({ error: "Incorrect username or password." });
+      const apiKey = process.env.FIREBASE_WEB_API_KEY || "AIzaSyDhp0T96Kird7Wfs4xm6DPyZoygCiP5Oz4";
+      const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: firebaseUser.email, password, returnSecureToken: true }),
+      });
+      if (!response.ok) {
+        if (response.status >= 500 || response.status === 429) return res.status(503).json({ error: "Sign in is temporarily unavailable. Please try again." });
+        return res.status(401).json({ error: "Incorrect username or password." });
+      }
+      const result = await response.json();
+      const decoded = await verifyFirebaseToken(result.idToken);
+      if (decoded.uid !== user.firebaseUid) return res.status(401).json({ error: "Incorrect username or password." });
+      return res.json({ firebaseCustomToken: await auth.createCustomToken(decoded.uid), user: publicUser(user) });
+    }
+    if (!user.password || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ error: "Incorrect username or password." });
     // Existing password accounts are migrated on their next legacy sign-in if
     // they already added a recovery email. The client exchanges this custom
     // token for a normal Firebase ID token.
@@ -108,6 +128,18 @@ exports.firebaseSignup = async (req, res) => {
 };
 
 exports.me = (req, res) => res.json({ user: publicUser(req.user) });
+exports.registerPushToken = async (req, res) => {
+  const token = String(req.body?.token || "").trim();
+  const platform = req.body?.platform === "web" ? "web" : "android";
+  if (token.length < 40 || token.length > 4096) return res.status(400).json({ error: "That notification token isn't valid." });
+  await DeviceToken.findOneAndUpdate({ token }, { userId: req.user._id, platform }, { upsert: true, new: true, setDefaultsOnInsert: true });
+  res.json({ success: true });
+};
+exports.removePushToken = async (req, res) => {
+  const token = String(req.body?.token || "").trim();
+  if (token) await DeviceToken.deleteOne({ token, userId: req.user._id });
+  res.json({ success: true });
+};
 exports.toggleBlock = async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.userId)) return res.status(404).json({ error: "User not found." });
@@ -129,7 +161,7 @@ exports.logout = async (req, res) => {
 };
 exports.updateProfile = async (req, res) => {
   try {
-    const { username, email, displayName, bio, avatar } = req.body;
+    const { username, email, displayName, bio, avatar, notificationSettings } = req.body;
 
     if (typeof username === "string" && username.trim().toLowerCase() !== req.user.username) {
       const nextUsername = username.trim().toLowerCase();
@@ -155,6 +187,13 @@ exports.updateProfile = async (req, res) => {
     if (typeof avatar === "string") {
       if (avatar && !AVATARS.includes(avatar)) return res.status(400).json({ error: "Choose one of the available avatars." });
       req.user.avatar = avatar;
+    }
+    if (notificationSettings && typeof notificationSettings === "object") {
+      req.user.notificationSettings = {
+        enabled: notificationSettings.enabled !== false,
+        direct: notificationSettings.direct !== false,
+        rooms: notificationSettings.rooms !== false,
+      };
     }
 
     await req.user.save();

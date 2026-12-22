@@ -1,6 +1,7 @@
 const Message = require("../models/Message");
 const Room = require("../models/Room");
 const Voice = require("../models/Voice");
+const Attachment = require("../models/Attachment");
 
 // Logic to get messages by room
 exports.getMessages = async (req, res, next) => {
@@ -35,5 +36,20 @@ exports.getVoice = async (req, res) => {
   } catch (error) {
     console.error("Error fetching voice message:", error);
     res.status(500).json({ error: "Error fetching voice message" });
+  }
+};
+
+exports.getAttachment = async (req, res) => {
+  try {
+    const attachment = await Attachment.findById(req.params.id);
+    if (!attachment) return res.status(404).json({ error: "File not found." });
+    const room = await Room.findOne({ roomName: attachment.room });
+    if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "Room unavailable." });
+    const safeName = attachment.name.replace(/[\\"\r\n]/g, "_");
+    res.set({ "Content-Type": attachment.mimeType, "Content-Length": attachment.size, "Content-Disposition": `inline; filename="${safeName}"`, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" });
+    res.send(attachment.data);
+  } catch (error) {
+    console.error("Error fetching attachment:", error);
+    res.status(500).json({ error: "Error fetching file" });
   }
 };
