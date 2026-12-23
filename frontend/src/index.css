@@ -74,6 +74,20 @@ input, textarea, [contenteditable="true"] {
   background: rgba(255, 255, 255, 0.22);
 }
 
+/* The reaction strip scrolls horizontally while its + button stays in place. */
+.reaction-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 115, 180, 0.45) transparent;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+
+.reaction-scroll::-webkit-scrollbar { height: 3px; }
+.reaction-scroll::-webkit-scrollbar-thumb { background: rgba(100, 115, 180, 0.45); border-radius: 999px; }
+.dark .reaction-scroll { scrollbar-color: rgba(255, 255, 255, 0.3) transparent; }
+.dark .reaction-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.3); }
+
 /* Focus */
 :focus-visible {
   outline-offset: 2px;

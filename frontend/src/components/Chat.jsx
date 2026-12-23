@@ -98,6 +98,8 @@ function Chat({
   const [editingMessage, setEditingMessage] = useState(null);
   const [replyingTo, setReplyingTo] = useState(null);
   const [clearHistoryTarget, setClearHistoryTarget] = useState(null);
+  const [deleteHistoryTarget, setDeleteHistoryTarget] = useState(null);
+  const [deletingHistory, setDeletingHistory] = useState(false);
 
   const roomRef = useRef("");
   const tokenRef = useRef(token);
@@ -114,6 +116,9 @@ function Chat({
   const seenNotices = useRef(new Set());
   const enterRoomRef = useRef(() => {});
   const homeLongPress = useRef({ timer: null, fired: false });
+  const historyVersionRef = useRef({});
+  const historyGenerationRef = useRef(0);
+  const receivedMessagesRef = useRef({ sequence: 0, versions: {} });
 
   roomRef.current = currentRoom;
   tokenRef.current = token;
@@ -121,6 +126,38 @@ function Chat({
   showProfileRef.current = showProfile || accountOpen;
   roomsRef.current = rooms;
   profilesRef.current = profiles;
+
+  const refreshOpenHistory = useCallback((room) => {
+    const version = historyVersionRef.current[room] || 0;
+    const sequence = receivedMessagesRef.current.sequence;
+    apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, { token: tokenRef.current })
+      .then((data) => {
+        if (roomRef.current === room && (historyVersionRef.current[room] || 0) === version) {
+          setMessages((previous) => {
+            const ids = new Set(data.map((message) => String(message._id)));
+            const arrivedDuringRequest = previous.filter((message) => !ids.has(String(message._id)) && (receivedMessagesRef.current.versions[String(message._id)] || 0) > sequence);
+            return [...data, ...arrivedDuringRequest];
+          });
+        }
+      }).catch(() => {});
+  }, []);
+
+  const applySharedHistoryDeleted = useCallback((room) => {
+    if (!room) return;
+    historyGenerationRef.current++;
+    historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
+    setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
+    setRooms((previous) => previous.map((item) => item.name === room ? { ...item, preview: null, unreadCount: 0 } : item));
+    setNotifications((previous) => previous.filter((item) => item.room !== room));
+    if (roomRef.current === room) {
+      receivedMessagesRef.current.versions = {};
+      setMessages([]);
+      setEditingMessage(null);
+      setReplyingTo(null);
+      refreshOpenHistory(room);
+    }
+    loadRoomsRef.current();
+  }, [refreshOpenHistory]);
 
   // Marks the open room as read, but only while the chat is really on screen
   // (tab visible, not on the room-details or profile page).
@@ -300,6 +337,8 @@ function Chat({
       if (!message?._id) return;
 
       if (message.room === roomRef.current) {
+        receivedMessagesRef.current.sequence++;
+        receivedMessagesRef.current.versions[String(message._id)] = receivedMessagesRef.current.sequence;
         setMessages((previous) =>
           previous.some((item) => item._id === message._id)
             ? previous
@@ -361,7 +400,11 @@ function Chat({
 
     const onMessageUpdated = (message) => {
       setMessages((previous) =>
-        previous.map((item) => (item._id === message._id ? message : item)),
+        previous.map((item) => {
+          if (item._id !== message._id) return item;
+          if ((item.deleted && !message.deleted) || (Number.isInteger(item.__v) && Number.isInteger(message.__v) && item.__v > message.__v)) return item;
+          return message;
+        }),
       );
     };
 
@@ -431,6 +474,7 @@ function Chat({
       const room = roomRef.current;
       if (room) apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, { token: tokenRef.current }).then((data) => { if (roomRef.current === room) setMessages(data); }).catch(() => {});
     };
+    const onHistoryDeleted = ({ room }) => applySharedHistoryDeleted(room);
 
     const onPresence = ({ userId, online, lastSeen: seenAt }) => {
       setPresence((previous) => ({ ...previous, [userId]: online }));
@@ -454,6 +498,7 @@ function Chat({
     socket.on("presenceSnapshot", onPresenceSnapshot);
     socket.on("profileUpdated", onProfileUpdated);
     socket.on("accountDeleted", onAccountDeleted);
+    socket.on("historyDeleted", onHistoryDeleted);
 
     return () => {
       socket.off("message", onMessage);
@@ -468,12 +513,15 @@ function Chat({
       socket.off("presenceSnapshot", onPresenceSnapshot);
       socket.off("profileUpdated", onProfileUpdated);
       socket.off("accountDeleted", onAccountDeleted);
+      socket.off("historyDeleted", onHistoryDeleted);
     };
-  }, [user?.id]);
+  }, [user?.id, applySharedHistoryDeleted]);
 
   useEffect(() => {
     const onConnect = () => {
+      setRoomPreviews({});
       loadRoomsRef.current();
+      if (roomRef.current) refreshOpenHistory(roomRef.current);
     };
 
     const onDisconnect = () => {};
@@ -504,7 +552,7 @@ function Chat({
       socket.off("connect_error", onConnectError);
       socket.off("appError", onAppError);
     };
-  }, []);
+  }, [refreshOpenHistory]);
 
   useEffect(() => {
     if (!token) return;
@@ -517,8 +565,9 @@ function Chat({
 
   const loadRooms = useCallback(
     function load() {
+      const generation = historyGenerationRef.current;
       apiFetch("/api/rooms", { token })
-        .then(setRooms)
+        .then((data) => { if (historyGenerationRef.current === generation) setRooms(data); })
         .catch((error) =>
           notify.fail(error, "Couldn't load your rooms.", {
             toastId: "rooms-load",
@@ -580,16 +629,17 @@ function Chat({
 
       missing.forEach((id) => requestedProfiles.current.add(id));
 
-      apiFetch(`/api/users/profiles?ids=${missing.join(",")}`, { token })
-        .then(({ profiles: list }) =>
-          setProfiles((previous) => ({
-            ...previous,
-            ...Object.fromEntries(list.map((item) => [String(item.id), item])),
-          })),
-        )
-        .catch(() =>
-          missing.forEach((id) => requestedProfiles.current.delete(id)),
-        );
+      for (let offset = 0; offset < missing.length; offset += 100) {
+        const batch = missing.slice(offset, offset + 100);
+        apiFetch(`/api/users/profiles?ids=${batch.join(",")}`, { token })
+          .then(({ profiles: list }) =>
+            setProfiles((previous) => ({
+              ...previous,
+              ...Object.fromEntries(list.map((item) => [String(item.id), item])),
+            })),
+          )
+          .catch(() => batch.forEach((id) => requestedProfiles.current.delete(id)));
+      }
     },
     [token],
   );
@@ -606,6 +656,7 @@ function Chat({
     }
 
     let cancelled = false;
+    const historyVersion = historyVersionRef.current[currentRoom] || 0;
 
     setLoadingMessages(true);
     setMessages([]);
@@ -614,7 +665,7 @@ function Chat({
       token,
     })
       .then((data) => {
-        if (!cancelled) {
+        if (!cancelled && (historyVersionRef.current[currentRoom] || 0) === historyVersion) {
           setMessages(data);
 
           data
@@ -770,7 +821,9 @@ function Chat({
   // Android sends Back here for both the system button and the back gesture.
   // The order deliberately mirrors a navigation stack: overlay → detail → chat → home.
   const handleAndroidBack = useCallback(() => {
-      if (clearHistoryTarget) {
+      if (deleteHistoryTarget) {
+        if (!deletingHistory) setDeleteHistoryTarget(null);
+      } else if (clearHistoryTarget) {
         setClearHistoryTarget(null);
       } else if (showDirectMessage) {
         setShowDirectMessage(false);
@@ -804,6 +857,8 @@ function Chat({
       // close the Android app accidentally.
     }, [
       clearHistoryTarget,
+      deleteHistoryTarget,
+      deletingHistory,
       showDirectMessage,
       viewProfileId,
       showJoinPrivate,
@@ -923,6 +978,27 @@ function Chat({
     if (room?.name) setClearHistoryTarget(room);
   };
 
+  const requestDeleteDirectHistory = (peerId) => {
+    const room = roomsRef.current.find((item) => isDirectRoom(item) && String(item.peerId) === String(peerId));
+    if (!room) return notify.error("You don't have a direct conversation with this person yet.");
+    setViewProfileId(null);
+    setDeleteHistoryTarget(room);
+  };
+
+  const deleteHistoryForEveryone = async () => {
+    const room = deleteHistoryTarget;
+    if (!room?.name || deletingHistory) return;
+    const version = historyVersionRef.current[room.name] || 0;
+    setDeletingHistory(true);
+    try {
+      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/delete-history`, { method: "POST", token, timeout: 120000 });
+      if ((historyVersionRef.current[room.name] || 0) === version) applySharedHistoryDeleted(room.name);
+      setDeleteHistoryTarget(null);
+      notify.success("Chat history was deleted for everyone.");
+    } catch (error) { notify.fail(error, "Couldn't delete chat history."); }
+    finally { setDeletingHistory(false); }
+  };
+
   const clearHistory = () => {
     const room = clearHistoryTarget;
     if (!room?.name) return;
@@ -973,8 +1049,8 @@ function Chat({
   const deleteMessage = (messageId) =>
     requireConnection() && socket.emit("deleteMessage", { messageId });
 
-  const reactToMessage = (messageId, emoji) =>
-    requireConnection() && socket.emit("reactMessage", { messageId, emoji });
+  const reactToMessage = (messageId, emoji, action) =>
+    requireConnection() && socket.emit("reactMessage", { messageId, emoji, action });
 
   const toggleNotifications = () => {
     // Ask for system-notification permission on a user tap (never automatically).
@@ -1395,6 +1471,10 @@ function Chat({
             <PrivateRoomPage
               roomName={privateRoomPage}
               token={token}
+              viewer={user}
+              onViewerChange={onProfileChange}
+              onDeleteHistory={setDeleteHistoryTarget}
+              onDeleteDirectHistory={requestDeleteDirectHistory}
               onOpenChat={() => setPrivateRoomPage("")}
               onBack={() => setPrivateRoomPage("")}
               onChanged={loadRooms}
@@ -1415,6 +1495,7 @@ function Chat({
                 peerId={activeRoom?.peerId}
                 isDirect={activeRoomIsDirect}
                 profiles={allProfiles}
+                onEnsureProfiles={ensureProfiles}
                 onOpenProfile={setViewProfileId}
                 token={token}
               />
@@ -1557,6 +1638,7 @@ function Chat({
           cached={allProfiles[String(viewProfileId)]}
           viewer={user}
           onViewerChange={onProfileChange}
+          onDeleteHistory={requestDeleteDirectHistory}
           onClose={() => setViewProfileId(null)}
         />
       )}
@@ -1579,6 +1661,18 @@ function Chat({
             <div className="mt-6 flex items-center justify-end gap-3">
               <button type="button" onClick={() => setClearHistoryTarget(null)} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10">Cancel</button>
               <button type="button" onClick={clearHistory} className="rounded-xl bg-iris-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-iris-500 active:scale-95">Clear history</button>
+            </div>
+          </section>
+        </div>
+      )}
+      {deleteHistoryTarget && (
+        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 px-4 pb-[calc(var(--safe-bottom)+1rem)] pt-8 sm:items-center sm:pb-8" role="dialog" aria-modal="true" aria-labelledby="delete-history-title">
+          <section className="relative w-full max-w-sm rounded-3xl border border-fog-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-coal-raised">
+            <h2 id="delete-history-title" className="font-display text-lg font-bold text-ink-900 dark:text-white">Delete chat history for everyone?</h2>
+            <p className="mt-2 text-sm leading-6 text-ink-600 dark:text-neutral-300">All messages, photos, files, and voice messages in <span className="font-semibold text-ink-800 dark:text-white">{deleteHistoryTarget.displayName || deleteHistoryTarget.name}</span> will be permanently deleted for everyone. The conversation will remain. This cannot be undone.</p>
+            <div className="mt-6 flex items-center justify-end gap-3">
+              <button type="button" disabled={deletingHistory} onClick={() => setDeleteHistoryTarget(null)} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 hover:bg-fog-100 disabled:opacity-50 dark:text-neutral-200 dark:hover:bg-white/10">Cancel</button>
+              <button type="button" disabled={deletingHistory} onClick={deleteHistoryForEveryone} className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">{deletingHistory ? "Deleting…" : "Delete for everyone"}</button>
             </div>
           </section>
         </div>

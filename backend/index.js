@@ -21,6 +21,7 @@ const { firebaseMessaging } = require("./config/firebaseAdmin");
 const db = require("./config/db");
 const activityGate = require("./config/activityGate");
 const { retryPendingDeletions } = require("./services/accountDeletion");
+const { updateReactions } = require("./services/messageReactions");
 
 const app = express();
 app.use(cors());
@@ -28,7 +29,7 @@ app.use(express.json());
 // A cleanup waits for already-running API work and prevents new work from
 // racing it. The delete endpoint acquires the exclusive side itself.
 app.use("/api", async (req, res, next) => {
-  if (req.method === "DELETE" && req.path === "/users/me") return next();
+  if ((req.method === "DELETE" && req.path === "/users/me") || (req.method === "POST" && /^\/rooms\/[^/]+\/delete-history\/?$/i.test(req.path))) return next();
   const leave = await activityGate.enter();
   res.once("finish", leave);
   res.once("close", leave);
@@ -218,21 +219,30 @@ io.on("connection", (socket) => {
     sendPush(room, userId);
   });
 
-  handle("reactMessage", async ({ messageId, emoji }) => {
+  handle("reactMessage", async ({ messageId, emoji, action }) => {
     const reaction = String(emoji || "").trim();
     if (!reaction || reaction.length > 64) return;
-    const message = await Message.findById(messageId);
+    let message = await Message.findById(messageId).lean();
     if (!message || message.deleted) return;
     const room = await Room.findOne({ roomName: message.room });
     if (!room?.members.some((id) => String(id) === userId)) return;
-    const item = (message.reactions || []).find((entry) => entry.emoji === reaction);
-    if (item) {
-      const reacted = item.userIds.some((id) => String(id) === userId);
-      item.userIds = reacted ? item.userIds.filter((id) => String(id) !== userId) : [...item.userIds, socket.data.user._id];
-      if (!item.userIds.length) message.reactions = message.reactions.filter((entry) => entry.emoji !== reaction);
-    } else message.reactions.push({ emoji: reaction, userIds: [socket.data.user._id] });
-    await message.save();
-    io.to(message.room).emit("messageUpdated", message);
+    // Compare the version on update so simultaneous reactions do not overwrite
+    // one another. Retry using the latest state if another update won the race.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const version = message.__v === undefined ? { $exists: false } : message.__v;
+      const updated = await Message.findOneAndUpdate(
+        { _id: message._id, deleted: { $ne: true }, __v: version },
+        { $set: { reactions: updateReactions(message.reactions || [], socket.data.user._id, reaction, action) }, $inc: { __v: 1 } },
+        { new: true },
+      );
+      if (updated) {
+        io.to(updated.room).emit("messageUpdated", updated);
+        return;
+      }
+      message = await Message.findById(messageId).lean();
+      if (!message || message.deleted) return;
+    }
+    fail("Couldn't update your reaction. Please try again.");
   });
 
   handle("sendVoice", async (data) => {

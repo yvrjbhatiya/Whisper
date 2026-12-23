@@ -5,6 +5,8 @@ const Attachment = require("../models/Attachment");
 const User = require("../models/User");
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
+const mongoose = require("mongoose");
+const activityGate = require("../config/activityGate");
 
 const newInviteId = () => crypto.randomBytes(4).toString("hex").toUpperCase();
 const evictMember = async (req, roomName, memberId) => {
@@ -84,6 +86,38 @@ exports.clearHistory = async (req, res) => {
     ),
   ]);
   res.json({ success: true, clearedAt });
+};
+
+// Removing shared history also removes its binary media. The process-local
+// gate prevents in-flight sends from recreating items during the transaction.
+exports.deleteHistoryForEveryone = async (req, res) => {
+  if (process.env.ACCOUNT_DELETION_SINGLE_INSTANCE !== "true") return res.status(503).json({ error: "Shared history deletion is not enabled on this server. Contact the Whisper administrator." });
+  return activityGate.runExclusive(async () => {
+    const session = await mongoose.startSession();
+    let members;
+    try {
+      await session.withTransaction(async () => {
+        const room = await Room.findOne({ roomName: req.params.roomName }).session(session);
+        const id = String(req.user._id);
+        if (!(await User.exists({ _id: req.user._id, isDeleted: { $ne: true } }).session(session)) || !room || !room.members.some((member) => String(member) === id) || (room.bannedMembers || []).some((member) => String(member) === id)) {
+          const error = new Error("Room unavailable."); error.status = 403; throw error;
+        }
+        if (!room.isDirect && String(room.owner) !== id && !(room.admins || []).some((admin) => String(admin) === id)) {
+          const error = new Error("Only room owners and admins can delete history for everyone."); error.status = 403; throw error;
+        }
+        await Message.deleteMany({ room: room.roomName }, { session });
+        await Voice.deleteMany({ room: room.roomName }, { session });
+        await Attachment.deleteMany({ room: room.roomName }, { session });
+        members = room.members.map(String);
+      });
+      const io = req.app.get("io");
+      if (io) io.to([req.params.roomName, ...members.map((id) => `user:${id}`)]).emit("historyDeleted", { room: req.params.roomName });
+      return res.json({ success: true });
+    } catch (error) {
+      console.error("Shared history deletion failed:", error.message);
+      return res.status(error.status || 503).json({ error: error.status ? error.message : "Couldn't delete history. Please try again." });
+    } finally { await session.endSession(); }
+  });
 };
 
 exports.createDirectRoom = async (req, res) => {

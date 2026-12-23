@@ -54,18 +54,21 @@ function Messages({
   onReply,
   onReact,
   profiles = {},
+  onEnsureProfiles,
   onOpenProfile,
   token,
   search = "",
 }) {
   const boxRef = useRef(null);
   const pressRef = useRef({ timer: null, fired: false, x: 0, y: 0 });
+  const reactionPressRef = useRef({ timer: null, fired: false, x: 0, y: 0 });
 
   const [atBottom, setAtBottom] = useState(true);
   const [selected, setSelected] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [recentReactions, setRecentReactions] = useState([]);
   const [pickerTheme, setPickerTheme] = useState("light");
+  const [reactionFilter, setReactionFilter] = useState("all");
   const reactionStorageKey = `whisperRecentReactions:${userId || "guest"}`;
   const reactions = [...recentReactions, ...DEFAULT_REACTIONS.filter((emoji) => !recentReactions.includes(emoji))];
 
@@ -105,10 +108,11 @@ function Messages({
 
     setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 120);
     clearTimeout(pressRef.current.timer);
-    setSelected(null);
+    clearTimeout(reactionPressRef.current.timer);
+    setSelected((current) => ["picker", "reactionDetails"].includes(current?.mode) ? current : null);
   };
 
-  useEffect(() => () => clearTimeout(pressRef.current.timer), []);
+  useEffect(() => () => { clearTimeout(pressRef.current.timer); clearTimeout(reactionPressRef.current.timer); }, []);
 
   useEffect(() => {
     if (!selected) return undefined;
@@ -135,8 +139,32 @@ function Messages({
     if (Math.hypot(event.clientX - pressRef.current.x, event.clientY - pressRef.current.y) > 10) clearTimeout(pressRef.current.timer);
   };
 
+  const showRemoveReaction = (msg, emoji, element) => {
+    setSelected({ msg, emoji, rect: element.getBoundingClientRect(), mode: "removeReaction" });
+  };
+
+  const detailMessage = selected?.mode === "reactionDetails"
+    ? messages.find((message) => message._id === selected.msg._id) || selected.msg
+    : null;
+  useEffect(() => {
+    if (!detailMessage) return;
+    onEnsureProfiles?.((detailMessage.reactions || []).flatMap((reaction) => reaction.userIds || []));
+  }, [detailMessage, onEnsureProfiles]);
+
+  const startReactionPress = (event, msg, emoji, reacted) => {
+    clearTimeout(reactionPressRef.current.timer);
+    reactionPressRef.current = { timer: null, fired: false, x: event.clientX, y: event.clientY };
+    if (!reacted || event.button !== 0) return;
+    const element = event.currentTarget;
+    reactionPressRef.current.timer = setTimeout(() => {
+      reactionPressRef.current.fired = true;
+      showRemoveReaction(msg, emoji, element);
+    }, 550);
+  };
+
   useEffect(() => {
     clearTimeout(pressRef.current.timer);
+    clearTimeout(reactionPressRef.current.timer);
     setSelected(null);
     setConfirmDelete(false);
   }, [currentRoom]);
@@ -147,6 +175,7 @@ function Messages({
 
   // When the keyboard opens/closes the list gets shorter/taller; keep the latest message in view.
   const atBottomRef = useRef(true);
+  const lastMessageIdRef = useRef(null);
   atBottomRef.current = atBottom;
 
   useEffect(() => {
@@ -163,8 +192,10 @@ function Messages({
 
   useEffect(() => {
     const last = messages[messages.length - 1];
-
-    if (atBottom || last?.user === user) {
+    const lastId = last?._id || last?.clientMessageId || null;
+    const isNewMessage = lastId && lastId !== lastMessageIdRef.current;
+    lastMessageIdRef.current = lastId;
+    if (isNewMessage && (atBottom || last?.user === user)) {
       scrollToEnd();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -274,6 +305,9 @@ function Messages({
 
               const showSenderInsideBubble =
                 !mine && !groupedWithPrev && !isDirect;
+              const activeReactions = (msg.reactions || []).filter((reaction) => reaction.userIds?.length);
+              const ownReaction = activeReactions.find((reaction) => reaction.userIds.some((id) => String(id) === String(userId)));
+              const reactionCount = activeReactions.reduce((total, reaction) => total + reaction.userIds.length, 0);
 
               return (
                 <div
@@ -322,7 +356,7 @@ function Messages({
 
                     {/* Message content */}
                     <div
-                      className={`flex min-w-0 flex-col ${
+                      className={`relative flex min-w-0 flex-col ${!msg.deleted && activeReactions.length ? "mb-6 min-w-[120px]" : ""} ${
                         !mine && isDirect
                           ? "max-w-[calc(100%-16px)] sm:max-w-[75%]"
                           : "max-w-[calc(100%-40px)] sm:max-w-[75%]"
@@ -388,7 +422,7 @@ function Messages({
                             setConfirmDelete(false);
                           }}
                           title="Tap for actions; hold or right-click to react"
-                          className={`animate-pop relative flex max-w-full flex-col px-3.5 py-2 text-left text-[15px] leading-[1.45] transition-colors duration-200 ${bubbleShape} ${
+                          className={`animate-pop relative flex max-w-full flex-col px-3.5 py-2 text-left text-[15px] leading-[1.45] transition-colors duration-200 ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
                             mine
                               ? "bg-[#3e49a6] text-white"
                               : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-100"
@@ -465,13 +499,18 @@ function Messages({
                           )}
                         </div>
                       )}
-                      {!msg.deleted && (msg.reactions || []).length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {msg.reactions.filter((reaction) => reaction.userIds?.length).map((reaction) => {
-                            const reacted = reaction.userIds.some((id) => String(id) === String(userId));
-                            return <button key={reaction.emoji} type="button" onClick={() => onReact?.(msg._id, reaction.emoji)} className={`rounded-full border px-2 py-0.5 text-xs transition ${reacted ? "border-iris-400 bg-iris-500/15" : "border-fog-200 bg-white dark:border-white/10 dark:bg-white/10"}`}>{reaction.emoji} {reaction.userIds.length}</button>;
-                          })}
-                        </div>
+                      {!msg.deleted && activeReactions.length > 0 && (
+                        <button type="button" aria-label={`View message reactions${!isDirect ? `, ${reactionCount} total` : ""}`} aria-haspopup="dialog"
+                          onPointerDown={(event) => startReactionPress(event, msg, ownReaction?.emoji, Boolean(ownReaction))}
+                          onPointerMove={(event) => { if (Math.hypot(event.clientX - reactionPressRef.current.x, event.clientY - reactionPressRef.current.y) > 10) clearTimeout(reactionPressRef.current.timer); }}
+                          onPointerUp={() => clearTimeout(reactionPressRef.current.timer)}
+                          onPointerCancel={() => clearTimeout(reactionPressRef.current.timer)}
+                          onContextMenu={(event) => { if (ownReaction) { event.preventDefault(); clearTimeout(reactionPressRef.current.timer); reactionPressRef.current.fired = true; showRemoveReaction(msg, ownReaction.emoji, event.currentTarget); } }}
+                          onClick={(event) => { if (reactionPressRef.current.fired) { reactionPressRef.current.fired = false; return; } setReactionFilter("all"); setSelected({ msg, rect: event.currentTarget.getBoundingClientRect(), mode: "reactionDetails" }); }}
+                          className="absolute -bottom-5 right-1 z-10 inline-flex min-h-7 max-w-[min(100%,280px)] items-center gap-0.5 overflow-hidden rounded-full border border-fog-200 bg-white px-2 py-0.5 text-sm leading-none shadow-sm dark:border-white/10 dark:bg-coal-raised">
+                          {activeReactions.slice(0, 3).map((reaction) => <span key={reaction.emoji}>{reaction.emoji}</span>)}
+                          {!isDirect && <span className="ml-1 text-xs text-ink-600 dark:text-neutral-300">{reactionCount}</span>}
+                        </button>
                       )}
                     </div>
                   </div>
@@ -498,9 +537,11 @@ function Messages({
       {selected &&
         (() => {
           const { msg: target, rect, mode } = selected;
+          const detailReactions = (detailMessage?.reactions || []).filter((reaction) => reaction.userIds?.length);
+          const detailRows = detailReactions.flatMap((reaction) => reaction.userIds.map((id) => ({ id: String(id), emoji: reaction.emoji })));
           const below = rect.top < 110;
-          const top = below ? rect.bottom + 8 : rect.top - 46;
-          const menuWidth = mode === "reactions" ? Math.min(320, window.innerWidth - 16, reactions.length * 42 + 56) : 120;
+          const top = Math.max(8, Math.min(window.innerHeight - 60, below ? rect.bottom + 8 : rect.top - 56));
+          const menuWidth = mode === "reactions" ? Math.min(320, window.innerWidth - 16, reactions.length * 46 + 56) : mode === "removeReaction" ? 160 : 120;
           const right = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, window.innerWidth - rect.right));
           const mine = (target.userId && String(target.userId) === String(userId)) || target.user === user;
 
@@ -508,25 +549,47 @@ function Messages({
             <div
               className="fixed inset-0 z-50"
               role="dialog"
-              aria-label={mode === "picker" ? "Choose a reaction" : mode === "reactions" ? "React to message" : "Message actions"}
+              aria-modal="true"
+              aria-label={mode === "picker" ? "Choose a reaction" : mode === "reactionDetails" ? "Message reactions" : mode === "reactions" ? "React to message" : mode === "removeReaction" ? "Reaction options" : "Message actions"}
               onKeyDown={(e) => { if (e.key === "Escape") setSelected(null); }}
+              onPointerDown={(e) => { if (e.target === e.currentTarget) reactionPressRef.current.fired = false; }}
               onMouseDown={(e) => {
-                if (e.target === e.currentTarget) setSelected(null);
+                if (e.target === e.currentTarget && !reactionPressRef.current.fired) setSelected(null);
               }}
             >
-              {mode === "picker" ? (
+              {mode === "reactionDetails" ? (
+                <div className="absolute bottom-[max(1rem,var(--safe-bottom))] left-1/2 flex max-h-[min(70dvh,480px)] w-[min(380px,calc(100vw-2rem))] -translate-x-1/2 flex-col overflow-hidden rounded-2xl bg-white text-ink-900 shadow-2xl dark:bg-coal-raised dark:text-white">
+                  <div className="flex items-center justify-between px-4 py-3"><h2 className="font-semibold">Reactions</h2><button type="button" aria-label="Close reactions" onClick={() => setSelected(null)} className="rounded-full p-2 hover:bg-fog-100 dark:hover:bg-white/10"><FiX size={18} /></button></div>
+                  {!isDirect && detailReactions.length > 1 && <div className="reaction-scroll flex shrink-0 gap-2 overflow-x-auto border-b border-fog-200 px-4 pb-2 dark:border-white/10">
+                    <button type="button" aria-pressed={reactionFilter === "all"} onClick={() => setReactionFilter("all")} className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${reactionFilter === "all" ? "bg-iris-100 font-semibold text-iris-700 dark:bg-white/15 dark:text-white" : "text-ink-600 dark:text-neutral-300"}`}>All {detailRows.length}</button>
+                    {detailReactions.map((reaction) => <button key={reaction.emoji} type="button" aria-pressed={reactionFilter === reaction.emoji} onClick={() => setReactionFilter(reaction.emoji)} className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${reactionFilter === reaction.emoji ? "bg-iris-100 dark:bg-white/15" : ""}`}>{reaction.emoji} {reaction.userIds.length}</button>)}
+                  </div>}
+                  <div className="scroll-thin min-h-0 overflow-y-auto p-2">
+                    {detailRows.filter((row) => reactionFilter === "all" || reactionFilter === row.emoji).map((row) => {
+                      const own = row.id === String(userId);
+                      const profile = profiles[row.id];
+                      const name = own ? "You" : profile?.displayName || profile?.username || "Whisper user";
+                      const contents = <><Avatar avatar={profile?.avatar} size={40} /><span className="min-w-0 flex-1 text-left"><span className="block truncate font-semibold">{name}</span>{own && <span className="block text-xs text-ink-600 dark:text-neutral-300">Tap to remove</span>}</span><span className="text-xl">{row.emoji}</span></>;
+                      return own ? <button key={`${row.id}:${row.emoji}`} type="button" onClick={() => { onReact?.(target._id, row.emoji, "remove"); setSelected(null); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 hover:bg-fog-100 dark:hover:bg-white/10">{contents}</button> : <div key={`${row.id}:${row.emoji}`} className="flex items-center gap-3 px-3 py-2">{contents}</div>;
+                    })}
+                    {!detailRows.length && <p className="px-3 py-4 text-sm text-ink-600 dark:text-neutral-300">No reactions yet.</p>}
+                  </div>
+                </div>
+              ) : mode === "picker" ? (
                 <div className="absolute bottom-[max(1rem,var(--safe-bottom))] left-1/2 w-[min(350px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-coal-raised">
                   <div className="flex items-center justify-between px-4 py-2"><span className="text-sm font-semibold">Choose a reaction</span><button type="button" aria-label="Close emoji picker" onClick={() => setSelected({ ...selected, mode: "reactions" })} className="rounded-full p-2 hover:bg-fog-100 dark:hover:bg-white/10"><FiX size={18} /></button></div>
-                  <Suspense fallback={<div className="h-72" aria-busy="true" />}><EmojiPicker onEmojiClick={({ emoji }) => chooseReaction(target._id, emoji)} theme={pickerTheme} emojiStyle="native" width="100%" height={Math.min(350, Math.max(200, window.innerHeight - 150))} lazyLoadEmojis previewConfig={{ showPreview: false }} /></Suspense>
+                  <Suspense fallback={<div className="h-72" aria-busy="true" />}><EmojiPicker onEmojiClick={({ emoji }) => chooseReaction(target._id, emoji)} autoFocusSearch={false} theme={pickerTheme} emojiStyle="native" width="100%" height={Math.min(350, Math.max(200, window.innerHeight - 150))} lazyLoadEmojis previewConfig={{ showPreview: false }} /></Suspense>
                 </div>
               ) : <div
                 className="absolute flex animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
                 style={{ top, right, ...(mode === "reactions" ? { width: menuWidth } : {}) }}
               >
-                {mode === "reactions" ? (
-                  <><div className="scroll-thin flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-1" aria-label="Recent reactions">
-                    {reactions.map((emoji) => <button key={emoji} type="button" aria-label={`React ${emoji}`} onClick={() => chooseReaction(target._id, emoji)} className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-xl transition hover:bg-fog-100 dark:hover:bg-white/10">{emoji}</button>)}
-                  </div><button type="button" aria-label="Choose another emoji" title="Choose another emoji" onClick={() => { setPickerTheme(document.documentElement.classList.contains("dark") ? "dark" : "light"); setSelected({ ...selected, mode: "picker" }); }} className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-700 hover:bg-fog-100 dark:text-white dark:hover:bg-white/10"><FiPlus size={20} /></button></>
+                {mode === "removeReaction" ? (
+                  <button type="button" onClick={() => { onReact?.(target._id, selected.emoji, "remove"); setSelected(null); }} className="flex min-h-10 items-center gap-2 rounded-full px-3 text-sm font-semibold text-red-600 hover:bg-red-500/10 dark:text-red-400"><FiTrash2 size={16} />Remove reaction</button>
+                ) : mode === "reactions" ? (
+                  <><div className="reaction-scroll flex min-w-0 flex-1 snap-x snap-proximity items-center gap-0.5 overflow-x-auto px-1" aria-label="Recent reactions">
+                    {reactions.map((emoji) => <button key={emoji} type="button" aria-label={`React ${emoji}`} onClick={() => chooseReaction(target._id, emoji)} className="grid h-11 w-11 shrink-0 snap-start place-items-center rounded-full text-xl transition hover:bg-fog-100 active:scale-95 dark:hover:bg-white/10">{emoji}</button>)}
+                  </div><span aria-hidden="true" className="mx-1 h-6 w-px shrink-0 bg-fog-200 dark:bg-white/15" /><button type="button" aria-label="Choose another emoji" title="Choose another emoji" onClick={() => { setPickerTheme(document.documentElement.classList.contains("dark") ? "dark" : "light"); setSelected({ ...selected, mode: "picker" }); }} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink-700 hover:bg-fog-100 active:scale-95 dark:text-white dark:hover:bg-white/10"><FiPlus size={20} /></button></>
                 ) : !confirmDelete ? (
                   <>
                     <button type="button" aria-label="Reply" title="Reply" onClick={() => { onReply?.(target); setSelected(null); }} className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-fog-100 dark:hover:bg-white/10"><FiCornerUpLeft size={16} /></button>

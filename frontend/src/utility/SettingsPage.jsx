@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import {
-  FiUser,
   FiBell,
   FiShield,
   FiInfo,
@@ -11,10 +10,14 @@ import {
   FiCheck,
   FiHelpCircle,
   FiKey,
+  FiMoon,
+  FiMail,
+  FiUsers,
+  FiRefreshCw,
+  FiEdit3,
 } from "react-icons/fi";
 import Avatar from "./Avatar";
 import AccountPage from "./AccountPage";
-import { AVATARS } from "../lib/avatars";
 import { apiFetch } from "../lib/api";
 import { getAndroidVersion } from "../lib/appUpdater";
 import { notify } from "../lib/notify";
@@ -65,7 +68,6 @@ export default function SettingsPage({
   setSection,
 }) {
   const [busy, setBusy] = useState(false);
-  const [showAvatars, setShowAvatars] = useState(false);
   const [blockedProfiles, setBlockedProfiles] = useState([]);
   const [blockedError, setBlockedError] = useState("");
   const [version, setVersion] = useState(null);
@@ -173,309 +175,375 @@ export default function SettingsPage({
       setBusy(false);
     }
   };
-  const row = (Icon, label, action) => (
+  const card =
+    "rounded-2xl border border-fog-200 bg-white p-4 dark:border-white/10 dark:bg-coal-raised sm:p-5";
+  const muted = "text-sm leading-relaxed text-ink-500 dark:text-neutral-400";
+  const button =
+    "inline-flex items-center justify-center gap-2 rounded-xl border border-fog-300 px-4 py-2.5 text-sm font-semibold transition hover:bg-fog-100 disabled:opacity-50 dark:border-white/15 dark:hover:bg-white/5";
+  const heading = (title, description) => (
+    <div className="space-y-1">
+      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+      <p className={muted}>{description}</p>
+    </div>
+  );
+  const row = (Icon, label, description, action, danger = false) => (
     <button
       type="button"
       onClick={action}
-      className="flex w-full items-center gap-4 rounded-xl px-4 py-4 text-left font-semibold transition hover:bg-fog-100 dark:hover:bg-white/10"
+      className={`group flex min-h-[72px] w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition active:scale-[0.99] sm:px-4 ${danger ? "text-red-600 hover:bg-red-500/5 dark:text-red-400" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
     >
-      <Icon size={20} className="text-iris-500" />
-      <span className="flex-1">{label}</span>
-      <FiChevronRight />
+      <span
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${danger ? "bg-red-500/10 text-red-500" : "bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300"}`}
+      >
+        <Icon size={19} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold">{label}</span>
+        <span className="mt-0.5 block text-xs text-ink-500 dark:text-neutral-400">
+          {description}
+        </span>
+      </span>
+      <FiChevronRight className="shrink-0 text-ink-400 transition-transform group-hover:translate-x-0.5 dark:text-neutral-500" />
     </button>
   );
 
   return (
-    <div className="scroll-thin flex-1 overflow-y-auto bg-fog-50 p-4 text-ink-900 dark:bg-coal dark:text-white sm:p-8">
-      <div className="mx-auto max-w-xl space-y-4">
+    <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 px-3 py-4 text-ink-900 dark:bg-coal dark:text-white sm:p-6">
+      <div className="mx-auto w-full max-w-xl space-y-4 sm:space-y-6">
         {!section ? (
           <>
-            <div className="pt-2 pb-2 py-6 text-center">
-              <button
-                type="button"
-                onClick={() => setShowAvatars((shown) => !shown)}
-                aria-expanded={showAvatars}
-                aria-label="Choose avatar"
-                className="inline-block rounded-full"
-              >
-                <Avatar avatar={user.avatar} size={88} />
-              </button>
-              <h2 className="mt-3 text-xl font-bold">
-                {user.displayName || user.username}
-              </h2>
-              <p className="text-sm text-iris-600 dark:text-iris-300">
-                @{user.username}
-              </p>
-              {showAvatars && (
-                <div className="mt-5 rounded-2xl border border-fog-200 bg-white p-4 text-left dark:border-white/10 dark:bg-coal-raised">
-                  <div className="mb-3 flex items-center justify-between">
-                    <h3 className="font-semibold">Choose your avatar</h3>
-                    <button
-                      type="button"
-                      onClick={() => setShowAvatars(false)}
-                      className="text-sm text-iris-600 dark:text-iris-300"
-                    >
-                      Close
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-4 gap-3 sm:grid-cols-6">
-                    {AVATARS.map((avatar) => (
-                      <button
-                        key={avatar.id}
-                        type="button"
-                        disabled={busy}
-                        onClick={async () => {
-                          if (
-                            await save({ avatar: avatar.id }, "Avatar updated.")
-                          )
-                            setShowAvatars(false);
-                        }}
-                        aria-label={`Choose ${avatar.label}`}
-                        aria-pressed={user.avatar === avatar.id}
-                        className={`relative mx-auto rounded-full p-1 ${user.avatar === avatar.id ? "bg-iris-500" : "hover:bg-fog-200 dark:hover:bg-white/10"}`}
-                      >
-                        <Avatar avatar={avatar.id} size={48} />
-                        {user.avatar === avatar.id && (
-                          <span className="absolute bottom-0 right-0 rounded-full bg-iris-600 p-1 text-white">
-                            <FiCheck size={12} />
-                          </span>
-                        )}
-                      </button>
-                    ))}
+            {/* Modern identity card */}
+            <div className="rounded-2xl border border-fog-200 bg-white p-4 dark:border-white/10 dark:bg-coal-raised sm:p-5">
+              <div className="flex items-center gap-3 sm:gap-4">
+                <div
+                  className="h-[68px] w-[68px] shrink-0 overflow-hidden rounded-2xl bg-fog-100 dark:bg-white/5 sm:h-[76px] sm:w-[76px]"
+                >
+                  <div className="flex h-full w-full items-center justify-center [&_img]:!rounded-none [&_img]:!h-full [&_img]:!w-full [&_img]:object-cover [&>*]:!rounded-none [&>*]:!h-full [&>*]:!w-full">
+                    <Avatar avatar={user.avatar} size={76} />
                   </div>
                 </div>
-              )}
+                <div className="min-w-0 flex-1 space-y-.5">
+                  <h2 className="break-words font-display text-xl font-bold leading-tight tracking-tight sm:text-2xl">
+                    {user.displayName || user.username}
+                  </h2>
+                  <p className="break-all text-sm font-medium text-iris-600 dark:text-iris-300">
+                    @{user.username}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onProfile}
+                  aria-label="Edit profile"
+                  title="Edit profile"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 active:scale-95 dark:bg-white/5 dark:text-iris-300 dark:hover:bg-white/10"
+                >
+                  <FiEdit3 size={17} />
+                </button>
+              </div>
+              <div className="mt-4 rounded-xl bg-fog-50 px-3.5 py-3 dark:bg-white/5 sm:px-4">
+                <p className="text-xs font-medium text-ink-500 dark:text-neutral-400">Bio</p>
+                {user.bio?.trim() ? (
+                  <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200 italic">{user.bio}</p>
+                ) : (
+                  <p className="mt-1 text-sm text-ink-400 dark:text-neutral-500 italic">No bio added yet.</p>
+                )}
+              </div>
             </div>
-            <div className="rounded-2xl border border-fog-200 bg-white p-2 dark:border-white/10 dark:bg-coal-raised">
-              {row(FiUser, "Profile", onProfile)}
-              {row(FiKey, "Account", () => setSection("account"))}
-              {row(FiBell, "Notifications", () => setSection("notifications"))}
-              {row(FiShield, "Privacy", () => setSection("privacy"))}
-              {row(FiSun, "Appearance", () => setSection("appearance"))}
-              {row(FiHelpCircle, "Help center", () => setSection("help"))}
-              {row(FiInfo, "App info", () => setSection("info"))}
-              <button
-                type="button"
-                onClick={onLogout}
-                className="flex w-full items-center gap-4 rounded-xl px-4 py-4 text-left font-semibold text-red-500 hover:bg-red-500/10"
-              >
-                <FiLogOut size={20} />
-                Logout
-              </button>
+            <div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
+              {row(FiKey, "Account", "Email and account management", () =>
+                setSection("account"),
+              )}
+              {row(FiBell, "Notifications", "Manage message alerts", () =>
+                setSection("notifications"),
+              )}
+              {row(FiShield, "Privacy", "Security and blocked users", () =>
+                setSection("privacy"),
+              )}
+              {row(FiSun, "Appearance", "Customize your theme", () =>
+                setSection("appearance"),
+              )}
+              {row(
+                FiHelpCircle,
+                "Help center",
+                "Frequently asked questions",
+                () => setSection("help"),
+              )}
+              {row(FiInfo, "App info", "Version and updates", () =>
+                setSection("info"),
+              )}
+              {row(
+                FiLogOut,
+                "Logout",
+                "Sign out of your account",
+                onLogout,
+                true,
+              )}
             </div>
           </>
         ) : (
-          <section className="space-y-4 rounded-2xl border border-fog-200 bg-white p-5 dark:border-white/10 dark:bg-coal-raised">
-            {section === "account" && <AccountPage user={user} token={token} onSave={onSave} onLogout={onLogout} />}
+          <div className="space-y-4 sm:space-y-6">
+            {section === "account" && (
+              <AccountPage
+                user={user}
+                token={token}
+                onSave={onSave}
+                onLogout={onLogout}
+              />
+            )}
             {section === "notifications" && (
               <>
-                <p className="text-sm text-ink-600 dark:text-neutral-300">
-                  Push alerts show “New message” without message content.
+                <p className={muted}>
+                  {"Push alerts show ‘New message’ without message content."}
                 </p>
-                {[
-                  ["enabled", "Enable notifications"],
-                  ["direct", "Direct messages"],
-                  ["rooms", "Rooms"],
-                ].map(([key, label]) => (
-                  <label
-                    key={key}
-                    className="flex items-center justify-between rounded-xl border border-fog-200 p-4 dark:border-white/10"
-                  >
-                    <span>{label}</span>
-                    <input
-                      type="checkbox"
-                      checked={settings[key]}
-                      disabled={
-                        busy || (key !== "enabled" && !settings.enabled)
-                      }
-                      onChange={(event) =>
-                        save({
-                          notificationSettings: {
-                            ...settings,
-                            [key]: event.target.checked,
-                          },
-                        })
-                      }
-                      className="h-5 w-5 accent-[#4f63f6]"
-                    />
-                  </label>
-                ))}
+                <div
+                  className={`${card} divide-y divide-fog-200 dark:divide-white/10`}
+                >
+                  {[
+                    [
+                      "enabled",
+                      "Enable notifications",
+                      "Allow push notifications",
+                    ],
+                    [
+                      "direct",
+                      "Direct messages",
+                      "Alerts for private conversations",
+                    ],
+                    ["rooms", "Rooms", "Alerts for room messages"],
+                  ].map(([key, label, description]) => (
+                    <label
+                      key={key}
+                      className="flex items-center justify-between gap-3 py-4 first:pt-0 last:pb-0"
+                    >
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold">
+                          {label}
+                        </span>
+                        <span className="mt-1 block text-xs text-ink-500 dark:text-neutral-400">
+                          {description}
+                        </span>
+                      </span>
+                      <span className="relative shrink-0">
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={settings[key]}
+                          disabled={
+                            busy || (key !== "enabled" && !settings.enabled)
+                          }
+                          onChange={(event) =>
+                            save({
+                              notificationSettings: {
+                                ...settings,
+                                [key]: event.target.checked,
+                              },
+                            })
+                          }
+                          className="peer sr-only"
+                        />
+                        <span className="block h-6 w-11 rounded-full bg-fog-300 transition peer-checked:bg-iris-600 peer-focus-visible:ring-2 peer-focus-visible:ring-iris-500 peer-disabled:opacity-50 dark:bg-white/20" />
+                        <span className="pointer-events-none absolute left-1 top-1 h-4 w-4 rounded-full bg-white transition-transform peer-checked:translate-x-5" />
+                      </span>
+                    </label>
+                  ))}
+                </div>
               </>
             )}
             {section === "appearance" && (
               <>
-                <p className="text-sm text-ink-600 dark:text-neutral-300">
-                  Choose how Whisper looks on this device.
+                <p className={muted}>
+                  {"Choose how Whisper looks on this device."}
                 </p>
-                {[
-                  ["Light", false],
-                  ["Dark", true],
-                ].map(([label, dark]) => (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={() => {
-                      if (isDarkTheme !== dark) toggleTheme();
-                    }}
-                    aria-pressed={isDarkTheme === dark}
-                    className="flex w-full items-center justify-between rounded-xl border border-fog-200 p-4 text-left dark:border-white/10"
-                  >
-                    <span>{label}</span>
-                    {isDarkTheme === dark && (
-                      <FiCheck className="text-iris-500" />
-                    )}
-                  </button>
-                ))}
+                <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2">
+                  {[
+                    ["Light", false, FiSun],
+                    ["Dark", true, FiMoon],
+                  ].map(([label, dark, Icon]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-pressed={isDarkTheme === dark}
+                      onClick={() => {
+                        if (isDarkTheme !== dark) toggleTheme();
+                      }}
+                      className={`${card} flex flex-col items-start gap-3 text-left transition ${isDarkTheme === dark ? "ring-2 ring-iris-500" : "hover:border-iris-500"}`}
+                    >
+                      <div
+                        className={`flex h-20 w-full items-center justify-center rounded-xl ${dark ? "bg-ink-950 text-white" : "bg-fog-100 text-ink-900"}`}
+                      >
+                        <Icon size={28} />
+                      </div>
+                      <span className="flex w-full items-center justify-between text-sm font-semibold">
+                        {label}
+                        {isDarkTheme === dark && (
+                          <FiCheck className="text-iris-500" />
+                        )}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </>
             )}
             {section === "privacy" && (
-  <>
-    <div >
-      <h3 className="font-semibold">Account security</h3>
-      <p className="text-sm text-ink-600 dark:text-neutral-300">
-        Send a password reset link to your registered email.
-      </p>
-    </div>
-
-    <button
-      type="button"
-      disabled={busy}
-      onClick={resetPassword}
-      className="rounded-xl border border-fog-200 px-4 py-2 text-sm font-semibold text-iris-600 disabled:opacity-50 dark:border-white/10 dark:text-iris-300"
-    >
-      Send password reset email
-    </button>
-
-    <hr />
-
-    <div className="mt-8">
-      <h3 className="font-semibold">Blocked users</h3>
-      <p className="text-sm text-ink-600 dark:text-neutral-300">
-        Manage accounts you have blocked.
-      </p>
-    </div>
-
-    {blockedError && (
-      <p role="alert" className="text-sm text-red-500">
-        {blockedError}
-      </p>
-    )}
-
-    {!blockedIds && (
-      <p className="text-sm text-ink-600 dark:text-neutral-300">
-        You haven't blocked anyone.
-      </p>
-    )}
-
-    {blockedIds &&
-      !blockedError &&
-      blockedIds.split(",").map((id) => {
-        const profile = blockedProfiles.find(
-          (p) => String(p.id) === id,
-        );
-
-        return (
-          <div
-            key={id}
-            className="flex items-center gap-3 rounded-xl border border-fog-200 p-3 dark:border-white/10"
-          >
-            <Avatar avatar={profile?.avatar} size={36} />
-
-            <span className="min-w-0 flex-1 truncate">
-              {profile ? `@${profile.username}` : "Blocked account"}
-            </span>
-
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => unblock(id)}
-              className="text-sm font-semibold text-iris-600 disabled:opacity-50 dark:text-iris-300"
-            >
-              Unblock
-            </button>
-          </div>
-        );
-      })}
-  </>
-)}
-            {section === "info" && (
               <>
-                <p className="text-sm text-ink-600 dark:text-neutral-300">
-                  Whisper brings direct messages, voice messages and rooms
-                  together.
-                </p>
-                <div className="space-y-3 rounded-xl border border-fog-200 p-4 text-sm dark:border-white/10">
-                  <div className="flex justify-between gap-4">
-                    <span>Platform</span>
-                    <span>
-                      {Capacitor.isNativePlatform() ? "Mobile" : "Web"}
-                    </span>
+                {heading(
+                  "Account security",
+                  "Send a password reset link to your registered email.",
+                )}
+                <div className={`${card} space-y-4`}>
+                  <div className="flex items-center gap-3">
+                    <FiKey className="shrink-0 text-iris-500" size={22} />
+                    <div className="min-w-0">
+                      <span className="text-xs text-ink-500 dark:text-neutral-400">
+                        Registered email
+                      </span>
+                      <p className={`${muted} break-all`}>
+                        {user.email || "No email available"}
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex justify-between gap-4">
-                    <span>Version</span>
-                    <span>
-                      {appVersion
-                        ? `v${String(appVersion).replace(/^v/i, "")}`
-                        : "Unavailable"}
-                    </span>
-                  </div>
-                  {version?.versionCode && (
-                    <div className="flex justify-between gap-4">
-                      <span>Build</span>
-                      <span>{version.versionCode}</span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={resetPassword}
+                    className={`${button} w-full sm:w-auto`}
+                  >
+                    <FiMail size={16} />
+                    Send password reset email
+                  </button>
+                </div>
+                <hr className="border-fog-200 dark:border-white/10" />
+                {heading("Blocked users", "Manage accounts you have blocked.")}
+                <div className={`${card} space-y-3`}>
+                  {blockedError && (
+                    <p role="alert" className="text-sm text-red-500">
+                      {blockedError}
+                    </p>
+                  )}
+                  {!blockedIds && (
+                    <div className="flex flex-col items-center gap-2 py-5 text-center">
+                      <FiUsers size={26} className="text-ink-400" />
+                      <p className={muted}>You haven't blocked anyone.</p>
                     </div>
                   )}
+                  {blockedIds &&
+                    !blockedError &&
+                    blockedIds.split(",").map((id) => {
+                      const profile = blockedProfiles.find(
+                        (p) => String(p.id) === id,
+                      );
+                      return (
+                        <div
+                          key={id}
+                          className="flex flex-wrap items-center gap-3 rounded-xl border border-fog-200 p-3 dark:border-white/10"
+                        >
+                          <Avatar avatar={profile?.avatar} size={36} />
+                          <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                            {profile
+                              ? `@${profile.username}`
+                              : "Blocked account"}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => unblock(id)}
+                            className={button}
+                          >
+                            Unblock
+                          </button>
+                        </div>
+                      );
+                    })}
+                </div>
+              </>
+            )}
+            {section === "info" && (
+              <>
+                <p className={muted}>
+                  {
+                    "Whisper brings direct messages, voice messages and rooms together."
+                  }
+                </p>
+                <div
+                  className={`${card} divide-y divide-fog-200 dark:divide-white/10`}
+                >
+                  {[
+                    [
+                      "Platform",
+                      Capacitor.isNativePlatform() ? "Mobile" : "Web",
+                    ],
+                    [
+                      "Version",
+                      appVersion
+                        ? `v${String(appVersion).replace(/^v/i, "")}`
+                        : "Unavailable",
+                    ],
+                    ...(version?.versionCode
+                      ? [["Build", version.versionCode]]
+                      : []),
+                  ].map(([label, value]) => (
+                    <div
+                      key={label}
+                      className="flex justify-between gap-4 py-3 text-sm first:pt-0 last:pb-0"
+                    >
+                      <span className={muted}>{label}</span>
+                      <span className="break-all font-semibold">{value}</span>
+                    </div>
+                  ))}
                 </div>
                 {Capacitor.getPlatform() === "android" && (
-                  <>
+                  <div className={`${card} space-y-3`}>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={checkUpdate}
-                      className="rounded-xl bg-iris-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 sm:w-auto"
                     >
+                      <FiRefreshCw
+                        size={16}
+                        className={busy ? "animate-spin" : ""}
+                      />
                       {busy ? "Checking…" : "Check for updates"}
                     </button>
                     {updateStatus && (
-                      <p
-                        role="status"
-                        className="text-sm text-ink-600 dark:text-neutral-300"
-                      >
+                      <p role="status" className={muted}>
                         {updateStatus}
                       </p>
                     )}
-                  </>
+                  </div>
                 )}
                 <button
                   type="button"
                   onClick={() => setSection("help")}
-                  className="block text-sm font-semibold text-iris-600 dark:text-iris-300"
+                  className={`${button} w-full`}
                 >
-                  Visit Help center →
+                  <FiHelpCircle size={16} />
+                  Visit Help center
+                  <FiChevronRight size={16} />
                 </button>
               </>
             )}
             {section === "help" && (
               <>
-                <p className="text-sm text-ink-600 dark:text-neutral-300">
-                  Quick guides to using Whisper.
-                </p>
-                {helpTopics.map(([question, answer]) => (
-                  <details
-                    key={question}
-                    className="rounded-xl border border-fog-200 p-4 dark:border-white/10"
-                  >
-                    <summary className="cursor-pointer font-semibold">
-                      {question}
-                    </summary>
-                    <p className="mt-3 text-sm leading-relaxed text-ink-600 dark:text-neutral-300">
-                      {answer}
-                    </p>
-                  </details>
-                ))}
+                <p className={muted}>{"Quick guides to using Whisper."}</p>
+                <div className="space-y-3">
+                  {helpTopics.map(([question, answer]) => (
+                    <details key={question} className={`${card} group`}>
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+                        {question}
+                        <FiChevronRight className="shrink-0 transition-transform group-open:rotate-90" />
+                      </summary>
+                      <p
+                        className={`mt-3 border-t border-fog-200 pt-3 dark:border-white/10 ${muted}`}
+                      >
+                        {answer}
+                      </p>
+                    </details>
+                  ))}
+                </div>
               </>
             )}
-          </section>
+          </div>
         )}
       </div>
     </div>

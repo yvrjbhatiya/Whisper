@@ -13,7 +13,7 @@ import { notify } from "../lib/notify";
 import Avatar from "./Avatar";
 import ProfileModal from "./ProfileModal";
 
-function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
+function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onOpenChat, onBack, onChanged, onDeleteHistory, onDeleteDirectHistory }) {
   const [room, setRoom] = useState(null);
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
@@ -142,6 +142,7 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
           </div>
         </section>
 
+        {(room.isAdmin || room.isOwner) && <button type="button" onClick={() => onDeleteHistory?.({ name: room.name, displayName: room.name, isDirect: false })} className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-white px-4 py-3 text-sm font-semibold text-red-600 hover:bg-red-500/10 dark:bg-coal-raised dark:text-red-400"><FiTrash2 size={16} /> Delete room chat history</button>}
         <section className="rounded-2xl border border-fog-300 bg-white p-5 dark:border-white/15 dark:bg-coal-raised">
           <div className="flex items-center gap-2">
             <FiUsers className="text-iris-600 dark:text-iris-300" />
@@ -250,6 +251,9 @@ function PrivateRoomPage({ roomName, token, onOpenChat, onBack, onChanged }) {
           userId={viewProfileId}
           token={token}
           cached={profileMember}
+          viewer={viewer}
+          onViewerChange={onViewerChange}
+          onDeleteHistory={(id) => { setViewProfileId(null); onDeleteDirectHistory?.(id); }}
           onClose={() => setViewProfileId(null)}
         />
       )}
