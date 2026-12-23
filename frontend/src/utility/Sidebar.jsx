@@ -167,11 +167,13 @@ function Sidebar({
           <span className="min-w-0 flex-1">
             {/* Avatar and name stay on one line; online state is the avatar ring. */}
             <span className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate text-sm font-semibold">
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold">
                 {room.displayName || room.name}
               </span>
-              {room.pinned && <FiMapPin size={14} aria-label="Pinned chat" title="Pinned chat" className="shrink-0" />}
-              {room.muted && <FiBellOff size={14} aria-label="Muted notifications" title="Muted notifications" className="shrink-0" />}
+              {(room.pinned || room.muted) && <span className={`inline-flex shrink-0 items-center gap-1 ${active ? "text-white/80" : "text-ink-500 dark:text-neutral-400"}`}>
+                {room.pinned && <FiMapPin size={13} aria-label="Pinned chat" title="Pinned chat" />}
+                {room.muted && <FiBellOff size={13} aria-label="Muted notifications" title="Muted notifications" />}
+              </span>}
 
             </span>
 

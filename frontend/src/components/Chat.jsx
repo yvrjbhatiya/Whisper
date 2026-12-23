@@ -111,7 +111,7 @@ function Chat({
   const [replyingTo, setReplyingTo] = useState(null);
   const [clearHistoryTarget, setClearHistoryTarget] = useState(null);
   const [chatActionTarget, setChatActionTarget] = useState(null);
-  const [chatActionBusy, setChatActionBusy] = useState(false);
+  const [pendingChatPreferences, setPendingChatPreferences] = useState({});
   const [deletingChatForMe, setDeletingChatForMe] = useState(false);
   const [deleteHistoryTarget, setDeleteHistoryTarget] = useState(null);
   const [deletingHistory, setDeletingHistory] = useState(false);
@@ -136,6 +136,7 @@ function Chat({
   const homeLongPress = useRef({ timer: null, fired: false });
   const historyVersionRef = useRef({});
   const historyGenerationRef = useRef(0);
+  const pendingChatPreferencesRef = useRef(new Map());
   const receivedMessagesRef = useRef({ sequence: 0, versions: {} });
 
   roomRef.current = currentRoom;
@@ -289,7 +290,7 @@ function Chat({
       if (chatVisible) return;
 
       const room = roomsRef.current.find((item) => item.name === notice.room);
-      const muted = Boolean(room?.muted || mutedRoomsRef.current.has(notice.room));
+      const muted = mutedRoomsRef.current.has(notice.room);
       const title = notice.title || room?.displayName || notice.room;
       const body = notice.text || "Sent you a message";
       const text =
@@ -514,10 +515,12 @@ function Chat({
     const onHistoryDeleted = ({ room }) => applySharedHistoryDeleted(room);
     const onChatPreferencesUpdated = ({ room, pinned, muted, deleted }) => {
       historyGenerationRef.current++;
-      if (muted === true) mutedRoomsRef.current.add(room);
-      if (muted === false) mutedRoomsRef.current.delete(room);
-      setRooms((previous) => previous.map((item) => item.name === room ? { ...item, ...(typeof pinned === "boolean" && { pinned }), ...(typeof muted === "boolean" && { muted }), ...(deleted && { historyCleared: true, pinned: false, preview: null, unreadCount: 0 }) } : item));
-      if (muted || deleted) setNotifications((previous) => previous.filter((item) => item.room !== room));
+      const pendingPinned = pendingChatPreferencesRef.current.has(JSON.stringify([room, "pinned"]));
+      const pendingMuted = pendingChatPreferencesRef.current.has(JSON.stringify([room, "muted"]));
+      if (!pendingMuted && muted === true) mutedRoomsRef.current.add(room);
+      if (!pendingMuted && muted === false) mutedRoomsRef.current.delete(room);
+      setRooms((previous) => previous.map((item) => item.name === room ? { ...item, ...(!pendingPinned && typeof pinned === "boolean" && { pinned }), ...(!pendingMuted && typeof muted === "boolean" && { muted }), ...(deleted && { historyCleared: true, pinned: false, preview: null, unreadCount: 0 }) } : item));
+      if ((!pendingMuted && muted) || deleted) setNotifications((previous) => previous.filter((item) => item.room !== room));
       if (deleted) {
         historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
         setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
@@ -623,7 +626,15 @@ function Chat({
     function load() {
       const generation = historyGenerationRef.current;
       apiFetch("/api/rooms", { token })
-        .then((data) => { if (historyGenerationRef.current === generation) { mutedRoomsRef.current = new Set(data.filter((room) => room.muted).map((room) => room.name)); setRooms(data); } })
+        .then((data) => { if (historyGenerationRef.current === generation) {
+          const merged = data.map((room) => {
+            const pinned = pendingChatPreferencesRef.current.get(JSON.stringify([room.name, "pinned"]));
+            const muted = pendingChatPreferencesRef.current.get(JSON.stringify([room.name, "muted"]));
+            return { ...room, ...(pinned && { pinned: pinned.value }), ...(muted && { muted: muted.value }) };
+          });
+          mutedRoomsRef.current = new Set(merged.filter((room) => room.muted).map((room) => room.name));
+          setRooms(merged);
+        } })
         .catch((error) =>
           notify.fail(error, "Couldn't load your rooms.", {
             toastId: "rooms-load",
@@ -867,7 +878,7 @@ function Chat({
   // The order deliberately mirrors a navigation stack: overlay → detail → chat → home.
   const handleAndroidBack = useCallback(() => {
       if (chatActionTarget) {
-        if (!chatActionBusy) setChatActionTarget(null);
+        setChatActionTarget(null);
       } else if (deleteHistoryTarget) {
         if (!deletingHistory) setDeleteHistoryTarget(null);
       } else if (clearHistoryTarget) {
@@ -907,7 +918,6 @@ function Chat({
     }, [
       clearHistoryTarget,
       chatActionTarget,
-      chatActionBusy,
       deleteHistoryTarget,
       deletingHistory,
       deletingChatForMe,
@@ -1050,17 +1060,29 @@ function Chat({
   };
 
   const updateChatPreference = async (room, key, value) => {
-    if (!room?.name || chatActionBusy) return;
-    setChatActionBusy(true);
+    if (!room?.name) return;
+    const preferenceId = JSON.stringify([room.name, key]);
+    if (pendingChatPreferencesRef.current.has(preferenceId)) return;
+    const previousValue = Boolean(room[key]);
+    pendingChatPreferencesRef.current.set(preferenceId, { value });
+    setPendingChatPreferences((previous) => ({ ...previous, [preferenceId]: true }));
+    historyGenerationRef.current++;
+    if (key === "muted") { if (value) mutedRoomsRef.current.add(room.name); else mutedRoomsRef.current.delete(room.name); }
+    setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, [key]: value } : item));
+    setChatActionTarget(null);
     try {
       await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/preferences`, { method: "PATCH", token, body: { [key]: value } });
-      if (key === "muted") { if (value) mutedRoomsRef.current.add(room.name); else mutedRoomsRef.current.delete(room.name); }
-      setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, [key]: value } : item));
       if (key === "muted" && value) setNotifications((previous) => previous.filter((item) => item.room !== room.name));
-      setChatActionTarget(null);
-      notify.success(key === "pinned" ? (value ? "Chat pinned." : "Chat unpinned.") : (value ? "Notifications muted." : "Notifications unmuted."));
-    } catch (error) { notify.fail(error, "Couldn't update this chat."); }
-    finally { setChatActionBusy(false); }
+    } catch (error) {
+      historyGenerationRef.current++;
+      if (key === "muted") { if (previousValue) mutedRoomsRef.current.add(room.name); else mutedRoomsRef.current.delete(room.name); }
+      setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, [key]: previousValue } : item));
+      notify.fail(error, "Couldn't save this chat setting.");
+    } finally {
+      pendingChatPreferencesRef.current.delete(preferenceId);
+      setPendingChatPreferences((previous) => { const next = { ...previous }; delete next[preferenceId]; return next; });
+      loadRoomsRef.current();
+    }
   };
 
   const requestDeleteDirectHistory = (peerId) => {
@@ -1129,10 +1151,10 @@ function Chat({
   useEffect(() => () => clearTimeout(homeLongPress.current.timer), []);
   useEffect(() => {
     if (!chatActionTarget) return undefined;
-    const closeOnEscape = (event) => { if (event.key === "Escape" && !chatActionBusy) setChatActionTarget(null); };
+    const closeOnEscape = (event) => { if (event.key === "Escape") setChatActionTarget(null); };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [chatActionTarget, chatActionBusy]);
+  }, [chatActionTarget]);
 
   const requireConnection = () => {
     if (socket.connected) return true;
@@ -1693,14 +1715,16 @@ function Chat({
                         <span className="min-w-0 flex-1">
                           <span className="flex min-w-0 items-center gap-2">
                             <span className="min-w-0 flex-1 truncate text-sm font-semibold">{room.displayName || room.name}</span>
-                            {room.pinned && <FiMapPin size={14} aria-label="Pinned chat" title="Pinned chat" className="shrink-0 text-ink-500 dark:text-neutral-400" />}
-                            {room.muted && <FiBellOff size={14} aria-label="Muted notifications" title="Muted notifications" className="shrink-0 text-ink-500 dark:text-neutral-400" />}
                             {preview?.timestamp && <span className={`shrink-0 text-[10px] ${room.unreadCount > 0 ? "font-semibold text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-500"}`}>{formatTime(preview.timestamp)}</span>}
                           </span>
                           <span className="mt-0.5 flex min-w-0 items-center gap-2">
                             <span className={`min-w-0 flex-1 truncate text-xs leading-4 ${online && !preview ? "font-medium text-emerald-600 dark:text-emerald-400" : "text-ink-600/80 dark:text-neutral-400"}`}>
                               {subtitle}
                             </span>
+                            {(room.pinned || room.muted) && <span className="inline-flex shrink-0 items-center gap-1 text-ink-500 dark:text-neutral-400">
+                              {room.pinned && <FiMapPin size={13} aria-label="Pinned chat" title="Pinned chat" />}
+                              {room.muted && <FiBellOff size={13} aria-label="Muted notifications" title="Muted notifications" />}
+                            </span>}
                             {(room.unreadCount || 0) > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-ember-500 px-1 text-[10px] font-bold text-white">{room.unreadCount > 99 ? "99+" : room.unreadCount}</span>}
                           </span>
                         </span>
@@ -1762,13 +1786,15 @@ function Chat({
         const left = rect ? Math.max(8, Math.min(window.innerWidth - barWidth - 8, rect.left + (rect.width - barWidth) / 2)) : Math.max(8, (window.innerWidth - barWidth) / 2);
         const top = rect ? Math.max(8, Math.min(window.innerHeight - 60, rect.top >= 60 ? rect.top - 56 : rect.bottom + 8)) : Math.max(8, (window.innerHeight - 52) / 2);
         const actionClass = "grid h-11 w-11 shrink-0 place-items-center rounded-full transition hover:bg-fog-100 active:scale-95 disabled:opacity-50 dark:hover:bg-white/10";
-        return <div className="fixed inset-0 z-[80] bg-black/10" role="dialog" aria-modal="true" aria-label={`Chat options for ${room.displayName || room.name}`} onPointerDown={(event) => { if (event.target === event.currentTarget && !chatActionBusy) setChatActionTarget(null); }}>
+        const pinPending = Boolean(pendingChatPreferences[JSON.stringify([room.name, "pinned"])]);
+        const mutePending = Boolean(pendingChatPreferences[JSON.stringify([room.name, "muted"])]);
+        return <div className="fixed inset-0 z-[80] bg-black/10" role="dialog" aria-modal="true" aria-label={`Chat options for ${room.displayName || room.name}`} onPointerDown={(event) => { if (event.target === event.currentTarget) setChatActionTarget(null); }}>
           <section style={{ top, left }} className="fixed flex items-center gap-0.5 rounded-full border border-fog-200 bg-white p-1 text-ink-700 shadow-xl dark:border-white/10 dark:bg-coal-raised dark:text-neutral-200">
-            <button type="button" disabled={chatActionBusy} aria-label={room.pinned ? "Unpin chat" : "Pin chat"} title={room.pinned ? "Unpin chat" : "Pin chat"} onClick={() => updateChatPreference(room, "pinned", !room.pinned)} className={`${actionClass} ${room.pinned ? "text-iris-600 dark:text-iris-300" : ""}`}><FiMapPin size={19} /></button>
+            <button type="button" disabled={pinPending} aria-label={room.pinned ? "Unpin chat" : "Pin chat"} title={room.pinned ? "Unpin chat" : "Pin chat"} onClick={() => updateChatPreference(room, "pinned", !room.pinned)} className={`${actionClass} ${room.pinned ? "text-iris-600 dark:text-iris-300" : ""}`}><FiMapPin size={19} /></button>
             <span aria-hidden="true" className="h-6 w-px bg-fog-200 dark:bg-white/15" />
-            <button type="button" disabled={chatActionBusy} aria-label={room.muted ? "Unmute notifications" : "Mute notifications"} title={room.muted ? "Unmute notifications" : "Mute notifications"} onClick={() => updateChatPreference(room, "muted", !room.muted)} className={actionClass}>{room.muted ? <FiBell size={19} /> : <FiBellOff size={19} />}</button>
+            <button type="button" disabled={mutePending} aria-label={room.muted ? "Unmute notifications" : "Mute notifications"} title={room.muted ? "Unmute notifications" : "Mute notifications"} onClick={() => updateChatPreference(room, "muted", !room.muted)} className={actionClass}>{room.muted ? <FiBell size={19} /> : <FiBellOff size={19} />}</button>
             <span aria-hidden="true" className="h-6 w-px bg-fog-200 dark:bg-white/15" />
-            <button type="button" disabled={chatActionBusy} aria-label="Delete chat" title="Delete chat" onClick={() => { setChatActionTarget(null); requestClearHistory(room); }} className={`${actionClass} text-red-600 dark:text-red-400`}><FiTrash2 size={19} /></button>
+            <button type="button" disabled={pinPending || mutePending} aria-label="Delete chat" title="Delete chat" onClick={() => { setChatActionTarget(null); requestClearHistory(room); }} className={`${actionClass} text-red-600 dark:text-red-400`}><FiTrash2 size={19} /></button>
           </section>
         </div>;
       })()}
