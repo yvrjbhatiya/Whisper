@@ -57,8 +57,10 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
   }, [load]);
   useEffect(() => {
     const refresh = (event) => { if (event?.room === roomName) load(); };
+    const refreshAfterDeletion = () => load();
     socket.on("roomPermissionsUpdated", refresh);
-    return () => socket.off("roomPermissionsUpdated", refresh);
+    socket.on("accountDeleted", refreshAfterDeletion);
+    return () => { socket.off("roomPermissionsUpdated", refresh); socket.off("accountDeleted", refreshAfterDeletion); };
   }, [load, roomName]);
   useEffect(() => {
     if (!editingProfile) return undefined;

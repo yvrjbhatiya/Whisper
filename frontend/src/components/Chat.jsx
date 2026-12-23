@@ -538,15 +538,24 @@ function Chat({
     };
 
     const onAccountDeleted = ({ userId }) => {
-      setProfiles((previous) => ({ ...previous, [String(userId)]: { id: userId, displayName: "Account deleted", username: "", avatar: "", bio: "", isDeleted: true } }));
-      setMessages((previous) => previous.filter((message) => String(message.userId) !== String(userId)).map((message) => ({ ...message, replyTo: message.replyTo ? { ...message.replyTo, text: "Message unavailable", user: "" } : message.replyTo })));
+      setProfiles((previous) => { const next = { ...previous }; delete next[String(userId)]; return next; });
+      const removedDirect = roomsRef.current.filter((room) => room.isDirect && String(room.peerId) === String(userId));
+      const removedNames = new Set(removedDirect.map((room) => room.name));
+      setRooms((previous) => previous.filter((room) => !removedNames.has(room.name)));
+      setViewProfileId((previous) => String(previous) === String(userId) ? null : previous);
+      if (removedNames.has(roomRef.current)) { socket.emit("leaveRoom", roomRef.current); setCurrentRoom(""); setPrivateRoomPage(""); setEditingMessage(null); }
+      setMessages((previous) => {
+        if (removedNames.has(roomRef.current)) return [];
+        const removedIds = new Set(previous.filter((message) => String(message.userId) === String(userId) || String(message.originUserId) === String(userId) || (message.systemTargets || []).some((id) => String(id) === String(userId))).map((message) => String(message._id)));
+        return previous.filter((message) => !removedIds.has(String(message._id))).map((message) => removedIds.has(String(message.replyTo?.id)) ? { ...message, replyTo: undefined } : message);
+      });
       setRoomPreviews({});
       setNotifications((previous) => previous.filter((notice) => String(notice.userId) !== String(userId)));
       setReplyingTo(null);
       loadRoomsRef.current();
       loadRequestsRef.current();
       const room = roomRef.current;
-      if (room) apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, { token: tokenRef.current }).then((data) => { if (roomRef.current === room) setMessages(data); }).catch(() => {});
+      if (room && !removedNames.has(room)) apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, { token: tokenRef.current }).then((data) => { if (roomRef.current === room) setMessages(data); }).catch(() => {});
     };
     const onHistoryDeleted = ({ room }) => applySharedHistoryDeleted(room);
     const onMessageHidden = ({ messageId, room }) => {

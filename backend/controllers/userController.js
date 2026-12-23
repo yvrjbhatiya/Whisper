@@ -273,7 +273,7 @@ exports.getProfile = async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "User not found." });
     const user = await User.findById(req.params.id).select("username displayName bio avatar privacySettings isDeleted");
-    if (!user) return res.status(404).json({ error: "User not found." });
+    if (!user || user.isDeleted) return res.status(404).json({ error: "User not found." });
     res.json({ profile: publicProfile(user, req.user._id) });
   } catch { res.status(500).json({ error: "Could not load profile." }); }
 };
@@ -289,7 +289,7 @@ exports.getCommonGroups = async (req, res) => {
 exports.getProfiles = async (req, res) => {
   try {
     const ids = String(req.query.ids || "").split(",").filter((id) => mongoose.isValidObjectId(id)).slice(0, 100);
-    const users = ids.length ? await User.find({ _id: { $in: ids } }).select("username displayName bio avatar privacySettings isDeleted") : [];
+    const users = ids.length ? await User.find({ _id: { $in: ids }, isDeleted: { $ne: true } }).select("username displayName bio avatar privacySettings isDeleted") : [];
     res.json({ profiles: users.map((user) => publicProfile(user, req.user._id)) });
   } catch { res.status(500).json({ error: "Could not load profiles." }); }
 };

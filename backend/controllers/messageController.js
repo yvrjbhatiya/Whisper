@@ -33,7 +33,7 @@ exports.forwardMessage = async (req, res) => {
         if (existing.room !== target.roomName || !existing.forwarded) { const e = new Error("This forwarding request conflicts with another message."); e.status = 409; throw e; }
         forwarded = existing; alreadyForwarded = true; return;
       }
-      const data = { room: target.roomName, user: req.user.username, userId: req.user._id, clientMessageId, text: original.text || "", forwarded: true, readBy: [req.user._id], deliveredTo: [] };
+      const data = { room: target.roomName, user: req.user.username, userId: req.user._id, originUserId: original.originUserId || original.userId, clientMessageId, text: original.text || "", forwarded: true, readBy: [req.user._id], deliveredTo: [] };
       if (original.attachment?.id) {
         const file = await Attachment.findOne({ _id: original.attachment.id, room: original.room }).session(session);
         if (!file) { const e = new Error("The file is no longer available."); e.status = 404; throw e; }

@@ -1,0 +1,46 @@
+const { test, after } = require("node:test");
+const assert = require("node:assert/strict");
+const mongoose = require("mongoose");
+const bcrypt = require("bcrypt");
+const User = require("../models/User");
+const Room = require("../models/Room");
+const Message = require("../models/Message");
+const Voice = require("../models/Voice");
+const Attachment = require("../models/Attachment");
+const Session = require("../models/Session");
+const DeviceToken = require("../models/DeviceToken");
+const { deleteAccount } = require("../services/accountDeletion");
+
+const originals = [];
+const replace = (object, key, value) => { originals.push([object, key, object[key]]); object[key] = value; };
+after(() => { for (const [object, key, value] of originals.reverse()) object[key] = value; delete process.env.ACCOUNT_DELETION_SINGLE_INSTANCE; });
+const chain = (value) => ({ select() { return this; }, limit() { return this; }, session() { return this; }, lean: async () => value });
+
+test("account cleanup removes direct rooms, their messages, and references in groups", async () => {
+  const calls = [];
+  const user = { _id: "user", password: "hash", isDeleted: false };
+  const group = { roomName: "group", owner: "user", members: ["user", "other"], admins: ["user"], bannedMembers: ["user"], mutedMembers: ["user"], removedMembers: ["user"], save: async () => {} };
+  process.env.ACCOUNT_DELETION_SINGLE_INSTANCE = "true";
+  replace(bcrypt, "compare", async () => true);
+  replace(mongoose, "startSession", async () => ({ withTransaction: async (fn) => fn(), endSession: async () => {} }));
+  replace(User, "findById", () => Object.assign(Promise.resolve(user), { session: async () => user }));
+  replace(Room, "find", (query) => query.isDirect === true ? chain([{ roomName: "dm-test" }]) : { session: async () => [group] });
+  let batches = 0;
+  replace(Message, "exists", () => ({ session: async () => false }));
+  replace(Message, "find", (query) => { calls.push(["findMessages", query]); return chain(batches++ ? [] : [{ _id: "message", attachment: { id: "file" }, voice: { id: "voice" } }]); });
+  for (const [name, model, method] of [["messages", Message, "deleteMany"], ["rooms", Room, "deleteMany"], ["voices", Voice, "deleteMany"], ["files", Attachment, "deleteMany"], ["sessions", Session, "deleteMany"], ["tokens", DeviceToken, "deleteMany"], ["users", User, "deleteOne"], ["updateMessages", Message, "updateMany"], ["updateUsers", User, "updateMany"], ["tombstone", User, "updateOne"]]) replace(model, method, async (...args) => { calls.push([name, ...args]); });
+  const req = { user, body: { password: "password" }, app: { get: () => null } };
+  const res = { code: 200, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+  await deleteAccount(req, res);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.success, true);
+  assert.deepEqual(calls.find(([name]) => name === "rooms")[1], { isDirect: true, members: "user" });
+  assert.deepEqual(calls.find(([name]) => name === "findMessages")[1].$or, [{ userId: "user" }, { originUserId: "user" }, { system: true, systemTargets: "user" }, { room: { $in: ["dm-test"] } }]);
+  assert(calls.some(([name, query]) => name === "files" && query._id?.$in?.includes("file")));
+  assert(calls.some(([name, query]) => name === "voices" && query._id?.$in?.includes("voice")));
+  assert(calls.some(([name, , update]) => name === "updateMessages" && update.$unset?.replyTo === 1));
+  assert.deepEqual(group.members, ["other"]);
+  assert.deepEqual(group.removedMembers, []);
+  assert.equal(group.owner, "other");
+  assert(calls.some(([name]) => name === "users"));
+});

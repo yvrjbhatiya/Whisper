@@ -6,6 +6,7 @@ const messageSchema = new mongoose.Schema({
     clientMessageId: { type: String, maxlength: 80 },
     text: { type: String, default: "" },
     system: { type: Boolean, default: false },
+    systemTargets: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     // Set for voice messages; the audio itself lives in the Voice collection.
     voice: {
       id: { type: mongoose.Schema.Types.ObjectId, ref: "Voice" },
@@ -33,6 +34,7 @@ const messageSchema = new mongoose.Schema({
     room: String,
     edited: { type: Boolean, default: false },
     forwarded: { type: Boolean, default: false },
+    originUserId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     deleted: { type: Boolean, default: false },
     // These arrays make delivery state durable, so it survives refreshes/reconnects.
     deliveredTo: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],

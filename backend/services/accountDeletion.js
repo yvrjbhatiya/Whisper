@@ -17,9 +17,7 @@ async function finishFirebaseDeletion(user) {
     try { await firebaseAuth().deleteUser(user.firebaseUid); }
     catch (error) { if (error.code !== "auth/user-not-found") throw error; }
   }
-  await User.updateOne({ _id: user._id, deletionPending: true }, {
-    $unset: { firebaseUid: 1 }, $set: { deletionPending: false },
-  });
+  await User.deleteOne({ _id: user._id, deletionPending: true });
 }
 
 async function cleanup(userId, io) {
@@ -37,33 +35,44 @@ async function cleanup(userId, io) {
         throw error;
       }
 
+      const directRooms = await Room.find({ isDirect: true, members: userId }).select("roomName").session(session).lean();
+      const directNames = directRooms.map((room) => room.roomName);
+      const removedMessages = { $or: [{ userId }, { originUserId: userId }, { system: true, systemTargets: userId }, { room: { $in: directNames } }] };
       for (;;) {
-        const batch = await Message.find({ userId }).select("_id").limit(500).session(session).lean();
+        const batch = await Message.find(removedMessages).select("_id attachment.id voice.id").limit(500).session(session).lean();
         if (!batch.length) break;
         const ids = batch.map((message) => message._id);
-        await Message.updateMany({ "replyTo.id": { $in: ids } }, { $set: { "replyTo.user": "Account deleted", "replyTo.text": "Message deleted" } }, { session });
+        const attachmentIds = batch.map((message) => message.attachment?.id).filter(Boolean);
+        const voiceIds = batch.map((message) => message.voice?.id).filter(Boolean);
+        await Message.updateMany({ "replyTo.id": { $in: ids } }, { $unset: { replyTo: 1 } }, { session });
+        await User.updateMany({ hiddenMessages: { $in: ids } }, { $pull: { hiddenMessages: { $in: ids } } }, { session });
+        if (attachmentIds.length) await Attachment.deleteMany({ _id: { $in: attachmentIds } }, { session });
+        if (voiceIds.length) await Voice.deleteMany({ _id: { $in: voiceIds } }, { session });
         await Message.deleteMany({ _id: { $in: ids } }, { session });
       }
-      await Voice.deleteMany({ userId }, { session });
-      await Attachment.deleteMany({ userId }, { session });
+      await Voice.deleteMany({ $or: [{ userId }, { room: { $in: directNames } }] }, { session });
+      await Attachment.deleteMany({ $or: [{ userId }, { room: { $in: directNames } }] }, { session });
+      await Room.deleteMany({ isDirect: true, members: userId }, { session });
       await Message.updateMany({ $or: [{ readBy: userId }, { deliveredTo: userId }, { "reactions.userIds": userId }] }, { $pull: { readBy: userId, deliveredTo: userId, "reactions.$[].userIds": userId } }, { session });
-      await User.updateMany({ blockedUsers: userId }, { $pull: { blockedUsers: userId } }, { session });
+      await User.updateMany({}, { $pull: { blockedUsers: userId, pinnedRooms: { $in: directNames }, mutedRooms: { $in: directNames }, clearedRooms: { room: { $in: directNames } } } }, { session });
       await Session.deleteMany({ userId }, { session });
       await DeviceToken.deleteMany({ userId }, { session });
 
-      const groups = await Room.find({ isDirect: { $ne: true }, $or: [{ members: userId }, { admins: userId }, { owner: userId }, { bannedMembers: userId }] }).session(session);
+      const groups = await Room.find({ isDirect: { $ne: true }, $or: [{ members: userId }, { admins: userId }, { owner: userId }, { bannedMembers: userId }, { mutedMembers: userId }, { removedMembers: userId }] }).session(session);
       for (const room of groups) {
         const keep = (ids) => (ids || []).filter((id) => String(id) !== String(userId));
         room.members = keep(room.members);
         room.admins = keep(room.admins);
         room.bannedMembers = keep(room.bannedMembers);
+        room.mutedMembers = keep(room.mutedMembers);
+        room.removedMembers = keep(room.removedMembers);
         if (String(room.owner) === String(userId)) {
           room.owner = room.admins[0] || room.members[0] || null;
           if (room.owner && !room.admins.some((id) => String(id) === String(room.owner))) room.admins.push(room.owner);
         }
         await room.save({ session });
       }
-      // Direct rooms retain this anonymous placeholder for the other member.
+      // A temporary disabled record is retained only until Firebase deletion succeeds.
       await User.updateOne({ _id: userId }, {
         $set: { username: `deleted_${userId}`, displayName: "Account deleted", bio: "", avatar: "", blockedUsers: [], clearedRooms: [], pinnedRooms: [], mutedRooms: [], hiddenMessages: [], isDeleted: true, deletionPending: true },
         $unset: { email: 1, password: 1, lastSeen: 1 },

@@ -5,7 +5,7 @@ import { FiLock } from "react-icons/fi";
 
 export default function ForwardMessageModal({ rooms, busy, onForward, onClose }) {
   const [query, setQuery] = useState("");
-  const matches = rooms.filter((room) => `${room.displayName || ""} ${room.name || ""} ${room.peerUsername || ""}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const matches = rooms.filter((room) => !(room.isDirect && (room.peerDeleted || room.peerUsername === "")) && `${room.displayName || ""} ${room.name || ""} ${room.peerUsername || ""}`.toLowerCase().includes(query.trim().toLowerCase()));
   return <Modal title="Forward to" subtitle="Choose a chat or private room." onClose={onClose}>
     <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search chats" aria-label="Search chats" className={fieldClass} />
     <div className="scroll-thin mt-3 max-h-[45dvh] space-y-1 overflow-y-auto">

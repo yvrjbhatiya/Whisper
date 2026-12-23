@@ -17,6 +17,7 @@ import {
 
 import { firebaseAuth } from "../lib/firebaseAuth";
 import { apiFetch } from "../lib/api";
+import { clearCachedAttachments } from "../lib/attachmentCache";
 
 const inputClass =
   "mt-2 w-full rounded-xl border border-fog-300 bg-fog-50 px-3 py-2 text-base text-ink-900 outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/10 dark:border-white/15 dark:bg-coal dark:text-white";
@@ -92,6 +93,7 @@ export default function AccountPage({
         timeout: 120000,
       });
 
+      await clearCachedAttachments(user.id).catch(() => {});
       onLogout();
     } catch (err) {
       const credentialError = [
@@ -396,7 +398,7 @@ export default function AccountPage({
                   </h3>
 
                   <p className="text-xs leading-relaxed text-ink-600 dark:text-neutral-300">
-                    Your account and messages will be deleted for everyone. Others will see “Account deleted”. This cannot be undone.
+                    Your account, direct chats and messages will be deleted for everyone. This cannot be undone.
                   </p>
                 </div>
 
