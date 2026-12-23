@@ -1,12 +1,14 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Chat from "./components/Chat";
 import LoginForm from "./components/LoginForm";
+import LoadingScreen from "./components/LoadingScreen";
 import { notify, Toaster } from "./lib/notify";
 import useViewportHeight from "./lib/useViewportHeight";
 import { apiFetch } from "./lib/api";
 import { firebaseAuth } from "./lib/firebaseAuth";
 import { onIdTokenChanged, signOut } from "firebase/auth";
 import { removePushNotifications } from "./lib/pushNotifications";
+import { currentSessionToken, isFirebaseToken } from "./lib/sessionToken";
 import {
   addUpdateProgressListener,
   checkForAndroidUpdate,
@@ -34,20 +36,27 @@ function App() {
     }
   });
   const [androidUpdate, setAndroidUpdate] = useState(null);
+  const [restoringSession, setRestoringSession] = useState(() => isFirebaseToken(session?.token));
+  const authEpoch = useRef(0);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateProgress, setUpdateProgress] = useState(null);
   const handleLogout = useCallback(() => {
+    authEpoch.current++;
+    const logoutEpoch = authEpoch.current;
     const token = session?.token;
+    const firebaseUser = firebaseAuth.currentUser;
     localStorage.removeItem("whisperSession");
     localStorage.removeItem("whisperProfiles"); // cached avatars/rooms belong to the signed-out user
     localStorage.removeItem("whisperRooms");
     setSession(null);
-    signOut(firebaseAuth).catch(() => {});
     // Revoke on the server too. The local logout must still work offline.
-    if (token) removePushNotifications(token).catch((error) => console.error("Push logout cleanup failed:", error)).finally(() => apiFetch("/api/users/logout", { method: "POST", token }).catch(() => {}));
+    const finishLogout = () => { if (authEpoch.current === logoutEpoch && firebaseAuth.currentUser === firebaseUser) signOut(firebaseAuth).catch(() => {}); };
+    if (token) removePushNotifications(token).catch((error) => console.error("Push logout cleanup failed:", error)).finally(() => apiFetch("/api/users/logout", { method: "POST", token }).catch(() => {})).finally(finishLogout);
+    else finishLogout();
   }, [session?.token]);
 
   const handleLogin = (data) => {
+    authEpoch.current++;
     localStorage.setItem("whisperSession", JSON.stringify(data));
     setSession(data);
   };
@@ -61,7 +70,8 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     const unsubscribe = onIdTokenChanged(firebaseAuth, async (firebaseUser) => {
-      if (!firebaseUser) return;
+      if (!firebaseUser || !localStorage.getItem("whisperSession")) return;
+      const epoch = authEpoch.current;
       try {
         const token = await firebaseUser.getIdToken();
         let data = await apiFetch("/api/users/me", { token });
@@ -69,7 +79,7 @@ function App() {
           try { data = await apiFetch("/api/users/me/sync-email", { method: "POST", token }); }
           catch (error) { notify.fail(error, "Couldn't sync your verified email. Open your profile to try again."); }
         }
-        if (!cancelled && data?.user) {
+        if (!cancelled && epoch === authEpoch.current && firebaseAuth.currentUser === firebaseUser && data?.user) {
           const next = { token, user: data.user };
           localStorage.setItem("whisperSession", JSON.stringify(next));
           setSession(next);
@@ -83,6 +93,31 @@ function App() {
       unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    const onToken = (event) => {
+      const { token, previousToken } = event.detail || {};
+      if (!token) return;
+      try {
+        const saved = JSON.parse(localStorage.getItem("whisperSession"));
+        if (!saved || saved.token !== previousToken) return;
+        const next = { ...saved, token };
+        localStorage.setItem("whisperSession", JSON.stringify(next));
+        setSession((current) => current?.token === previousToken ? { ...current, token } : current);
+      } catch { /* Leave the current session unchanged if storage is unavailable. */ }
+    };
+    window.addEventListener("whisper:token-refreshed", onToken);
+    return () => window.removeEventListener("whisper:token-refreshed", onToken);
+  }, []);
+
+  useEffect(() => {
+    if (!restoringSession) return undefined;
+    let active = true;
+    const savedToken = session?.token;
+    const timer = setTimeout(() => { if (active) setRestoringSession(false); }, 8000);
+    currentSessionToken(savedToken).catch(() => { /* A connection failure must not discard the saved login. */ }).finally(() => { if (active) setRestoringSession(false); });
+    return () => { active = false; clearTimeout(timer); };
+  }, [restoringSession, session?.token]);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", isDarkTheme);
 
@@ -95,8 +130,10 @@ function App() {
 
   // Any request (or the socket) can report an expired/invalid session – sign out once, with a clear message.
   useEffect(() => {
-    const onUnauthorized = () => {
-      if (!localStorage.getItem("whisperSession")) return;
+    const onUnauthorized = (event) => {
+      let saved;
+      try { saved = JSON.parse(localStorage.getItem("whisperSession")); } catch { return; }
+      if (!saved || ![event.detail?.token, event.detail?.previousToken].includes(saved.token)) return;
       handleLogout();
       notify.warning("Your session expired. Please sign in again.", { toastId: "session-expired" });
     };
@@ -169,7 +206,7 @@ function App() {
     });
   }, []);
 
-  const screen = isSignedIn ? (
+  const screen = restoringSession ? <LoadingScreen /> : isSignedIn ? (
     <Chat
       user={session.user}
       token={session.token}

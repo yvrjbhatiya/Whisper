@@ -28,6 +28,7 @@ const userSchema = new mongoose.Schema({
     room: { type: String, required: true },
     clearedAt: { type: Date, required: true },
     hidden: { type: Boolean, default: false },
+    keepVisible: { type: Boolean, default: false },
   }],
   pinnedRooms: [{ type: String }],
   mutedRooms: [{ type: String }],

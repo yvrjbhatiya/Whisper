@@ -63,6 +63,19 @@ exports.hideMessage = async (req, res) => {
   res.json({ success: true });
 };
 
+// List only files from conversations and history this account can still see.
+exports.listStorage = async (req, res) => {
+  const rooms = await Room.find({ members: req.user._id, bannedMembers: { $ne: req.user._id }, requestStatus: { $nin: ["pending", "declined", "cancelled"] } }).select("roomName").lean();
+  const cleared = new Map((req.user.clearedRooms || []).map((entry) => [entry.room, entry.clearedAt]));
+  const accessible = rooms.map(({ roomName }) => ({ room: roomName, ...(cleared.has(roomName) ? { timestamp: { $gt: cleared.get(roomName) } } : {}) }));
+  if (!accessible.length) return res.json({ files: [] });
+  const messages = await Message.find({ $and: [{ $or: accessible }, { $or: [{ "attachment.id": { $exists: true, $ne: null } }, { "voice.id": { $exists: true, $ne: null } }] }], _id: { $nin: req.user.hiddenMessages || [] }, deleted: { $ne: true } }).select("room user userId timestamp attachment voice").sort({ timestamp: -1 }).lean();
+  const voiceIds = messages.filter((message) => message.voice?.id).map((message) => message.voice.id);
+  const voices = voiceIds.length ? await Voice.find({ _id: { $in: voiceIds } }).select("size").lean() : [];
+  const sizes = new Map(voices.map((voice) => [String(voice._id), voice.size || 0]));
+  res.json({ files: messages.map((message) => ({ id: message._id, room: message.room, sender: message.user, senderId: message.userId, timestamp: message.timestamp, fileId: message.attachment?.id || message.voice?.id, name: message.attachment?.name || "Voice message", size: message.attachment?.id ? (message.attachment.size || 0) : (sizes.get(String(message.voice?.id)) || 0), type: message.attachment?.id ? "attachment" : "voice" })) });
+};
+
 exports.searchMessages = async (req, res) => {
   try {
     const term = String(req.query.q || "").trim().slice(0, 100);
@@ -86,10 +99,14 @@ exports.getMessages = async (req, res, next) => {
     // `lean` skips Mongoose document hydration; chats only need plain JSON and
     // this noticeably shortens room-open time on mobile.
     const clearedAt = (req.user.clearedRooms || []).find((entry) => entry.room === room)?.clearedAt;
-    const query = { room, _id: { $nin: req.user.hiddenMessages || [] } };
+    const query = { room };
     if (clearedAt) query.timestamp = { $gt: clearedAt };
     const messages = await Message.find(query).sort({ timestamp: 1 }).lean();
-    res.json(messages);
+    const hidden = new Set((req.user.hiddenMessages || []).map(String));
+    res.json(messages.map((message) => {
+      if (hidden.has(String(message._id))) return { _id: message._id, room: message.room, user: message.user, userId: message.userId, timestamp: message.timestamp, deleted: true };
+      return message.replyTo?.id && hidden.has(String(message.replyTo.id)) ? { ...message, replyTo: { ...message.replyTo, user: "", text: "Message deleted" } } : message;
+    }));
   } catch (error) {
     console.error("Error fetching messages:", error);
     res.status(500).json({ error: "Error fetching messages" });

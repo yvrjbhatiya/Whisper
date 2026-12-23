@@ -23,6 +23,7 @@ const activityGate = require("./config/activityGate");
 const { retryPendingDeletions } = require("./services/accountDeletion");
 const { updateReactions } = require("./services/messageReactions");
 const { canSendPush } = require("./services/notificationPolicy");
+const { deleteForEveryone } = require("./services/messageDeletion");
 const { chatRoom, userRoom } = require("./config/socketRooms");
 
 const app = express();
@@ -394,23 +395,18 @@ io.on("connection", (socket) => {
     io.to(chatRoom(message.room)).emit("messageUpdated", message);
   });
 
-  handle("deleteMessage", async ({ messageId }) => {
-    const message = await Message.findById(messageId);
-    if (!message || message.deleted || (message.userId && String(message.userId) !== String(socket.data.user._id)) || (!message.userId && message.user !== socket.data.user.username)) return;
-    const room = await Room.findOne({ roomName: message.room });
-    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room)) return;
-    if (message.voice?.id) {
-      await Voice.deleteOne({ _id: message.voice.id });
-      message.voice = undefined;
+  handle("deleteMessage", async ({ messageId }, acknowledge) => {
+    const reply = typeof acknowledge === "function" ? acknowledge : () => {};
+    try {
+      const { message, room } = await deleteForEveryone(messageId, userId);
+      io.to([chatRoom(message.room), ...room.members.map(userRoom)]).emit("messageDeleted", message);
+      reply({ ok: true });
+    } catch (error) {
+      if (!error.expected) console.error("Message deletion failed:", error.message);
+      const text = error.expected ? error.message : "Couldn't delete that message. Please try again.";
+      reply({ ok: false, error: text });
+      if (typeof acknowledge !== "function") fail(text);
     }
-    if (message.attachment?.id) {
-      await Attachment.deleteOne({ _id: message.attachment.id });
-      message.attachment = undefined;
-    }
-    message.text = "Message deleted";
-    message.deleted = true;
-    await message.save();
-    io.to(chatRoom(message.room)).emit("messageDeleted", message);
   });
 
   handle("joinRoom", async (room) => {

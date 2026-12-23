@@ -4,16 +4,21 @@ import { FiDownload, FiFileText, FiShare2, FiTrash2, FiX } from "react-icons/fi"
 import { API_URL } from "../lib/config";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { notify } from "../lib/notify";
+import { cacheAttachment, cachedAttachment, loadCachedAttachment } from "../lib/attachmentCache";
+import { authenticatedFetch } from "../lib/api";
 
 const SaveImage = registerPlugin("SaveImage");
 
-function AttachmentMessage({ attachment, token, mine, onForward, onDelete }) {
+function AttachmentMessage({ attachment, token, accountId, mine, onForward, onDelete, onRequestDelete, compact = false }) {
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
   const [preview, setPreview] = useState(false);
   const image = attachment.mimeType?.startsWith("image/");
   const [requestedId, setRequestedId] = useState(null);
-  const requested = mine || !image || requestedId === String(attachment.id);
+  const [checkedKey, setCheckedKey] = useState("");
+  const cacheKey = JSON.stringify([accountId, attachment.id]);
+  const checked = checkedKey === cacheKey;
+  const requested = checked && (mine || !image || requestedId === String(attachment.id) || Boolean(cachedAttachment(accountId, attachment.id)));
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -44,36 +49,47 @@ function AttachmentMessage({ attachment, token, mine, onForward, onDelete }) {
   }, [attachment.id, mine, image]);
 
   useEffect(() => {
+    let active = true;
+    loadCachedAttachment(accountId, attachment.id).then(() => { if (active) setCheckedKey(cacheKey); });
+    return () => { active = false; };
+  }, [accountId, attachment.id, cacheKey]);
+
+  useEffect(() => {
     if (!requested) return undefined;
     let objectUrl = "";
     let cancelled = false;
     const controller = new AbortController();
     setLoading(true);
     setFailed(false);
-    fetch(`${API_URL}/api/messages/attachment/${attachment.id}`, { signal: controller.signal, headers: { Authorization: `Bearer ${token}` } })
+    const cached = cachedAttachment(accountId, attachment.id);
+    const download = cached ? Promise.resolve(cached) : authenticatedFetch(`${API_URL}/api/messages/attachment/${attachment.id}`, { signal: controller.signal, token })
       .then((response) => {
         if (!response.ok) throw new Error("download failed");
         return response.blob();
-      })
-      .then((blob) => {
+      });
+    download
+      .then(async (blob) => {
+        if (cancelled) return;
+        if (!cached && !(await cacheAttachment(accountId, attachment.id, blob)) && !cancelled) notify.error("File opened, but couldn't be saved on this device. Check available storage.");
+        if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
-        if (!cancelled) setUrl(objectUrl);
+        setUrl(objectUrl);
       })
       .catch(() => { if (!cancelled) setFailed(true); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [attachment.id, token, requested, attempt]);
+  }, [attachment.id, token, accountId, requested, attempt]);
 
-  if (image && !url) return <button type="button" onClick={(event) => { event.stopPropagation(); if (loading) return; if (!requested) setRequestedId(String(attachment.id)); else setAttempt((value) => value + 1); }} disabled={loading} aria-label={loading ? "Downloading image" : failed ? "Retry image download" : "Download image"} className="relative grid h-44 w-56 max-w-full place-items-center overflow-hidden rounded-xl bg-gradient-to-br from-iris-300/60 via-fog-300 to-iris-600/50 text-white disabled:cursor-wait">
+  if (image && !url) return <button type="button" onClick={(event) => { event.stopPropagation(); if (loading) return; if (!requested) setRequestedId(String(attachment.id)); else setAttempt((value) => value + 1); }} disabled={loading || !checked} aria-label={loading ? "Downloading image" : failed ? "Retry image download" : "Download image"} className={`relative grid ${compact ? "h-24 w-full sm:h-28" : "h-44 w-56"} max-w-full place-items-center overflow-hidden rounded-xl bg-gradient-to-br from-iris-300/60 via-fog-300 to-iris-600/50 text-white disabled:cursor-wait`}>
     <span aria-hidden="true" className="absolute inset-4 rounded-full bg-white/20 blur-2xl" />
-    <span className="relative flex flex-col items-center gap-2"><span className={`grid h-12 w-12 place-items-center rounded-full bg-black/45 ${loading ? "border-2 border-white/30 border-t-white animate-spin" : ""}`}>{!loading && <FiDownload size={21} />}</span><span className="rounded-full bg-black/45 px-3 py-1 text-xs font-semibold">{loading ? "Downloading…" : failed ? "Tap to retry" : "Download image"}</span></span>
+    <span className="relative flex flex-col items-center gap-1"><span className={`grid ${compact ? "h-8 w-8" : "h-12 w-12"} place-items-center rounded-full bg-black/45 ${loading ? "border-2 border-white/30 border-t-white animate-spin" : ""}`}>{!loading && <FiDownload size={compact ? 16 : 21} />}</span><span className="rounded-full bg-black/45 px-2 py-1 text-xs font-semibold">{loading ? "Downloading…" : failed ? "Tap to retry" : "Download image"}</span></span>
   </button>;
   if (failed) return <button type="button" onClick={(event) => { event.stopPropagation(); setAttempt((value) => value + 1); }} className="text-sm underline">File unavailable · tap to retry</button>;
   if (!url) return <span role="status" className="inline-flex items-center gap-2 text-sm opacity-80"><span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent" />Loading file…</span>;
   if (image) return <>
-    <button type="button" aria-label="Open image preview" onClick={(event) => { event.stopPropagation(); setPreview(true); }}><img src={url} alt={attachment.name} className="max-h-64 max-w-full rounded-lg object-contain" /></button>
+    <button type="button" aria-label="Open image preview" className={compact ? "block w-full" : ""} onClick={(event) => { event.stopPropagation(); setPreview(true); }}><img src={url} alt={attachment.name} className={compact ? "h-24 w-full rounded-lg object-cover sm:h-28" : "max-h-64 max-w-full rounded-lg object-contain"} /></button>
     {preview && createPortal(<div role="dialog" aria-modal="true" aria-label="Image preview" className="fixed inset-0 z-[90] flex flex-col bg-black/95 text-white" onClick={(event) => event.stopPropagation()}>
-      <header className="flex items-center gap-2 px-4 pt-[calc(var(--safe-top)+0.75rem)] pb-3"><button type="button" aria-label="Close image" onClick={() => setPreview(false)} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiX size={21} /></button><span className="min-w-0 flex-1 truncate text-sm font-semibold">{attachment.name}</span><button type="button" onClick={saveImage} aria-label="Save image" title="Save image" className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiDownload size={20} /></button><button type="button" aria-label="Forward image" title="Forward image" onClick={() => { setPreview(false); onForward?.(); }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiShare2 size={20} /></button><button type="button" aria-label={mine ? "Delete image for everyone" : "Delete image for me"} title={mine ? "Delete for everyone" : "Delete for me"} onClick={() => { if (window.confirm(mine ? "Delete this image for everyone?" : "Delete this image for you?")) { setPreview(false); onDelete?.(); } }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiTrash2 size={20} /></button></header>
+      <header className="flex items-center gap-2 px-4 pt-[calc(var(--safe-top)+0.75rem)] pb-3"><button type="button" aria-label="Close image" onClick={() => setPreview(false)} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiX size={21} /></button><span className="min-w-0 flex-1 truncate text-sm font-semibold">{attachment.name}</span><button type="button" onClick={saveImage} aria-label="Save image" title="Save image" className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiDownload size={20} /></button><button type="button" aria-label="Forward image" title="Forward image" onClick={() => { setPreview(false); onForward?.(); }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiShare2 size={20} /></button><button type="button" aria-label="Delete image" title="Delete image" onClick={() => { if (onRequestDelete) { setPreview(false); onRequestDelete(); } else if (window.confirm("Remove this image from your view?")) { setPreview(false); onDelete?.(); } }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiTrash2 size={20} /></button></header>
       <div className="flex min-h-0 flex-1 items-center justify-center px-4 pb-[calc(var(--safe-bottom)+1rem)]"><img src={url} alt={attachment.name} className="max-h-full max-w-full object-contain" /></div>
     </div>, document.body)}
   </>;

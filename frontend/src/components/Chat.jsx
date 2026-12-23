@@ -27,7 +27,9 @@ import CreatePrivateRoomModal from "../utility/CreatePrivateRoomModal";
 import JoinPrivateRoomModal from "../utility/JoinPrivateRoomModal";
 import ProfilePage from "../utility/ProfilePage";
 import SettingsPage from "../utility/SettingsPage";
-import ProfileModal from "../utility/ProfileModal";
+import { removeCachedAttachment } from "../lib/attachmentCache";
+import { currentSessionToken, isFirebaseToken, reportUnauthorized, sessionIsInvalid } from "../lib/sessionToken";
+import ContactPage from "../utility/ContactPage";
 import Avatar from "../utility/Avatar";
 import DirectMessageModal from "../utility/DirectMessageModal";
 import MessageRequestsModal from "../utility/MessageRequestsModal";
@@ -36,6 +38,8 @@ import PrivateRoomPage from "../utility/PrivateRoomPage";
 import { startPushNotifications } from "../lib/pushNotifications";
 
 const APP_TITLE = "Whisper";
+
+const deletedPlaceholder = (message) => ({ _id: message._id, room: message.room, user: message.user, userId: message.userId, timestamp: message.timestamp, deleted: true });
 
 const isDirectRoom = (room) =>
   Boolean(
@@ -145,7 +149,7 @@ function Chat({
   roomRef.current = currentRoom;
   tokenRef.current = token;
   privateRoomPageRef.current = privateRoomPage;
-  showProfileRef.current = showProfile || accountOpen;
+  showProfileRef.current = showProfile || accountOpen || Boolean(viewProfileId);
   roomsRef.current = rooms;
   profilesRef.current = profiles;
 
@@ -450,8 +454,11 @@ function Chat({
 
     const onMessageDeleted = (message) => {
       setMessages((previous) =>
-        previous.map((item) => (item._id === message._id ? message : item)),
+        previous.map((item) => item._id === message._id ? message : String(item.replyTo?.id) === String(message._id) ? { ...item, replyTo: { ...item.replyTo, user: "", text: "Message deleted" } } : item),
       );
+      historyGenerationRef.current++;
+      setRoomPreviews((previous) => { const next = { ...previous }; delete next[message.room]; return next; });
+      loadRoomsRef.current();
     };
 
     const onMessageRead = ({ messageId, readerId }) => {
@@ -527,18 +534,23 @@ function Chat({
     const onMessageHidden = ({ messageId, room }) => {
       historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
       historyGenerationRef.current++;
-      if (roomRef.current === room) { setMessages((previous) => previous.filter((message) => String(message._id) !== messageId)); refreshOpenHistory(room); }
+      if (roomRef.current === room) { setMessages((previous) => previous.map((message) => String(message._id) === messageId ? deletedPlaceholder(message) : String(message.replyTo?.id) === messageId ? { ...message, replyTo: { ...message.replyTo, user: "", text: "Message deleted" } } : message)); refreshOpenHistory(room); }
       setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
       loadRoomsRef.current();
     };
-    const onChatPreferencesUpdated = ({ room, pinned, muted, deleted }) => {
+    const onChatPreferencesUpdated = ({ room, pinned, muted, deleted, cleared }) => {
       historyGenerationRef.current++;
       const pendingPinned = pendingChatPreferencesRef.current.has(JSON.stringify([room, "pinned"]));
       const pendingMuted = pendingChatPreferencesRef.current.has(JSON.stringify([room, "muted"]));
       if (!pendingMuted && muted === true) mutedRoomsRef.current.add(room);
       if (!pendingMuted && muted === false) mutedRoomsRef.current.delete(room);
-      setRooms((previous) => previous.map((item) => item.name === room ? { ...item, ...(!pendingPinned && typeof pinned === "boolean" && { pinned }), ...(!pendingMuted && typeof muted === "boolean" && { muted }), ...(deleted && { historyCleared: true, pinned: false, preview: null, unreadCount: 0 }) } : item));
-      if ((!pendingMuted && muted) || deleted) setNotifications((previous) => previous.filter((item) => item.room !== room));
+      setRooms((previous) => previous.map((item) => item.name === room ? { ...item, ...(!pendingPinned && typeof pinned === "boolean" && { pinned }), ...(!pendingMuted && typeof muted === "boolean" && { muted }), ...(cleared && { historyCleared: false, preview: null, unreadCount: 0 }), ...(deleted && { historyCleared: true, pinned: false, preview: null, unreadCount: 0 }) } : item));
+      if ((!pendingMuted && muted) || deleted || cleared) setNotifications((previous) => previous.filter((item) => item.room !== room));
+      if (cleared) {
+        historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
+        setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
+        if (roomRef.current === room) { setMessages([]); setEditingMessage(null); setReplyingTo(null); refreshOpenHistory(room); }
+      }
       if (deleted) {
         historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
         setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
@@ -596,7 +608,9 @@ function Chat({
   }, [user?.id, applySharedHistoryDeleted, refreshOpenHistory]);
 
   useEffect(() => {
+    let authenticationFailures = 0;
     const onConnect = () => {
+      authenticationFailures = 0;
       setRoomPreviews({});
       loadRoomsRef.current();
       loadRequestsRef.current();
@@ -605,9 +619,20 @@ function Chat({
 
     const onDisconnect = () => {};
 
-    const onConnectError = (error) => {
+    const onConnectError = async (error) => {
       if (/authentication/i.test(error?.message || "")) {
-        window.dispatchEvent(new Event("whisper:unauthorized"));
+        const failedToken = socket.auth?.token;
+        if (!isFirebaseToken(failedToken) || authenticationFailures++ > 0) { reportUnauthorized(failedToken); return; }
+        try {
+          const refreshed = await currentSessionToken(failedToken, true);
+          if (!refreshed) { reportUnauthorized(failedToken); return; }
+          if (socket.auth?.token !== failedToken) return;
+          socket.auth = { token: refreshed };
+          socket.connect();
+        } catch (refreshError) {
+          if (sessionIsInvalid(refreshError)) reportUnauthorized(failedToken);
+          else authenticationFailures = 0; // Retry when the device is back online.
+        }
         return;
       }
 
@@ -620,6 +645,12 @@ function Chat({
         title: "Action failed",
       });
 
+    const reconnect = () => {
+      if (!document.hidden && !socket.connected) { authenticationFailures = 0; socket.connect(); }
+    };
+    document.addEventListener("visibilitychange", reconnect);
+    window.addEventListener("online", reconnect);
+
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     socket.on("connect_error", onConnectError);
@@ -630,6 +661,8 @@ function Chat({
       socket.off("disconnect", onDisconnect);
       socket.off("connect_error", onConnectError);
       socket.off("appError", onAppError);
+      document.removeEventListener("visibilitychange", reconnect);
+      window.removeEventListener("online", reconnect);
     };
   }, [refreshOpenHistory]);
 
@@ -829,6 +862,7 @@ function Chat({
     currentRoom,
     privateRoomPage,
     showProfile,
+    viewProfileId,
     accountOpen,
     messages.length,
     markCurrentRoomRead,
@@ -904,7 +938,9 @@ function Chat({
   // Android sends Back here for both the system button and the back gesture.
   // The order deliberately mirrors a navigation stack: overlay → detail → chat → home.
   const handleAndroidBack = useCallback(() => {
-      if (window.__whisperCloseImagePreview) {
+      if (window.__whisperCloseMessageDelete) {
+        window.__whisperCloseMessageDelete();
+      } else if (window.__whisperCloseImagePreview) {
         window.__whisperCloseImagePreview();
       } else if (chatActionTarget) {
         setChatActionTarget(null);
@@ -1092,6 +1128,20 @@ function Chat({
     if (room?.name) setClearHistoryTarget(room);
   };
 
+  const clearChatForMe = async (room) => {
+    if (!room || !window.confirm("Clear this chat history for you? The other person keeps their messages.")) return;
+    try {
+      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/clear-history`, { method: "POST", token, body: { keepVisible: true } });
+      historyVersionRef.current[room.name] = (historyVersionRef.current[room.name] || 0) + 1;
+      if (roomRef.current === room.name) { setMessages([]); refreshOpenHistory(room.name); }
+      setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, historyCleared: false, preview: null, unreadCount: 0 } : item));
+      setRoomPreviews((previous) => { const next = { ...previous }; delete next[room.name]; return next; });
+      loadRooms();
+      setViewProfileId(null);
+      notify.success("Chat history cleared for you.");
+    } catch (error) { notify.fail(error, "Couldn't clear this chat."); }
+  };
+
   const updateChatPreference = async (room, key, value) => {
     if (!room?.name) return;
     const preferenceId = JSON.stringify([room.name, key]);
@@ -1116,13 +1166,6 @@ function Chat({
       setPendingChatPreferences((previous) => { const next = { ...previous }; delete next[preferenceId]; return next; });
       loadRoomsRef.current();
     }
-  };
-
-  const requestDeleteDirectHistory = (peerId) => {
-    const room = roomsRef.current.find((item) => isDirectRoom(item) && String(item.peerId) === String(peerId));
-    if (!room) return notify.error("You don't have a direct conversation with this person yet.");
-    setViewProfileId(null);
-    setDeleteHistoryTarget(room);
   };
 
   const deleteHistoryForEveryone = async () => {
@@ -1204,17 +1247,22 @@ function Chat({
   const editMessage = (messageId, text) =>
     requireConnection() && socket.emit("editMessage", { messageId, text });
 
-  const deleteMessage = (messageId) =>
-    requireConnection() && socket.emit("deleteMessage", { messageId });
+  const deleteMessage = (messageId) => {
+    if (!requireConnection()) return;
+    socket.timeout(15000).emit("deleteMessage", { messageId }, (error, result) => {
+      if (error || !result?.ok) notify.error(result?.error || "Couldn't confirm deletion. Please check the chat and try again.");
+    });
+  };
 
   const hideMessage = async (message) => {
     try {
       await apiFetch(`/api/messages/${encodeURIComponent(message._id)}/hide`, { method: "POST", token });
+      if (message.attachment?.id || message.voice?.id) await removeCachedAttachment(user?.id, message.attachment?.id || message.voice?.id).catch(() => notify.error("The message was removed, but its downloaded copy couldn't be removed from this device."));
       historyVersionRef.current[message.room] = (historyVersionRef.current[message.room] || 0) + 1;
-      setMessages((previous) => previous.filter((item) => item._id !== message._id));
+      setMessages((previous) => previous.map((item) => item._id === message._id ? deletedPlaceholder(item) : String(item.replyTo?.id) === String(message._id) ? { ...item, replyTo: { ...item.replyTo, user: "", text: "Message deleted" } } : item));
       setRoomPreviews((previous) => { const next = { ...previous }; delete next[message.room]; return next; });
       loadRooms();
-    } catch (error) { notify.fail(error, "Couldn't delete this image."); }
+    } catch (error) { notify.fail(error, "Couldn't delete this message."); }
   };
 
   const forwardMessage = async (room) => {
@@ -1397,11 +1445,12 @@ function Chat({
       <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* STICKY NAVIGATION HEADER */}
         <header className="safe-t sticky top-0 z-30 flex min-h-[calc(56px+var(--safe-top))] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 px-4 backdrop-blur-xl dark:border-white/15 dark:bg-coal-raised/95 sm:gap-3 sm:px-4 sm:py-2">
-          {showProfile || accountOpen || privateRoomPage ? (
+          {viewProfileId || showProfile || accountOpen || privateRoomPage ? (
             <button
               type="button"
               onClick={() => {
-                if (showProfile) setShowProfile(false);
+                if (viewProfileId) setViewProfileId(null);
+                else if (showProfile) setShowProfile(false);
                 else if (accountOpen && settingsSection) setSettingsSection("");
                 else if (accountOpen) setAccountOpen(false);
                 else setPrivateRoomPage("");
@@ -1426,10 +1475,12 @@ function Chat({
 
           {/* Room information */}
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
-            {showProfile ? (
+            {viewProfileId ? (
+              <h1 className="truncate text-base font-bold tracking-tight">Profile</h1>
+            ) : showProfile ? (
               <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">Profile</h1>
             ) : accountOpen ? (
-              settingsSection ? <h1 className="truncate text-base font-bold">{{ account: "Account", notifications: "Notifications", privacy: "Privacy", appearance: "Appearance", help: "Help center", info: "App info" }[settingsSection] || ""}</h1> : null
+              settingsSection ? <h1 className="truncate text-base font-bold">{{ account: "Account", notifications: "Notifications", privacy: "Privacy", storage: "Storage", appearance: "Appearance", help: "Help center", info: "App info" }[settingsSection] || ""}</h1> : null
             ) : privateRoomPage ? (
               <>
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
@@ -1512,14 +1563,14 @@ function Chat({
           </div>
 
           {/* Chat search */}
-          {currentRoom && !showProfile && !accountOpen && !privateRoomPage && (
+          {currentRoom && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage && (
             <button type="button" onClick={() => { setChatSearchOpen((open) => !open); setChatSearch(""); }} aria-label={chatSearchOpen ? "Close chat search" : "Search this chat"} aria-expanded={chatSearchOpen} title="Search this chat" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"><FiSearch size={19} /></button>
           )}
 
           {/* Header actions */}
           <div
             className={`shrink-0 items-center gap-1 sm:gap-2 ${
-              currentRoom && !showProfile && !accountOpen && !privateRoomPage ? "hidden" : "flex"
+              viewProfileId || (currentRoom && !showProfile && !accountOpen && !privateRoomPage) ? "hidden" : "flex"
             }`}
           >
             {/* Notifications */}
@@ -1655,8 +1706,10 @@ function Chat({
 
         {/* Main content: only this area changes/scrolls */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {currentRoom && chatSearchOpen && !showProfile && !accountOpen && !privateRoomPage && <div className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white px-4 py-2 dark:border-white/10 dark:bg-coal-raised"><FiSearch size={17} className="text-ink-500 dark:text-neutral-300" /><input autoFocus value={chatSearch} onChange={(event) => setChatSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { setChatSearchOpen(false); setChatSearch(""); } }} placeholder="Search this chat" aria-label="Search this chat" className="min-w-0 flex-1 bg-transparent py-2 text-base text-ink-900 outline-none dark:text-white" /><button type="button" onClick={() => { setChatSearchOpen(false); setChatSearch(""); }} aria-label="Close chat search" className="rounded-lg p-2 text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"><FiX size={18} /></button></div>}
-          {showProfile ? (
+          {currentRoom && chatSearchOpen && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage && <div className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white px-4 py-2 dark:border-white/10 dark:bg-coal-raised"><FiSearch size={17} className="text-ink-500 dark:text-neutral-300" /><input autoFocus value={chatSearch} onChange={(event) => setChatSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { setChatSearchOpen(false); setChatSearch(""); } }} placeholder="Search this chat" aria-label="Search this chat" className="min-w-0 flex-1 bg-transparent py-2 text-base text-ink-900 outline-none dark:text-white" /><button type="button" onClick={() => { setChatSearchOpen(false); setChatSearch(""); }} aria-label="Close chat search" className="rounded-lg p-2 text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"><FiX size={18} /></button></div>}
+          {viewProfileId ? (
+            <ContactPage userId={viewProfileId} token={token} viewer={user} cached={allProfiles[String(viewProfileId)]} room={rooms.find((room) => isDirectRoom(room) && String(room.peerId) === String(viewProfileId))} rooms={rooms} onViewerChange={onProfileChange} onMute={(room) => updateChatPreference(room, "muted", !room.muted)} onClearChat={clearChatForMe} onDeleteChat={(room) => { setViewProfileId(null); requestClearHistory(room); }} onOpenGroup={joinRoom} onForward={(message) => { forwardIdsRef.current = new Map(); setForwardingMessage(message); }} onBack={() => setViewProfileId(null)} />
+          ) : showProfile ? (
             <ProfilePage
               user={user}
               token={token}
@@ -1664,15 +1717,13 @@ function Chat({
               onBack={() => setShowProfile(false)}
             />
           ) : accountOpen ? (
-            <SettingsPage user={user} token={token} onSave={onProfileChange} onProfile={() => setShowProfile(true)} onLogout={onLogout} isDarkTheme={isDarkTheme} toggleTheme={toggleTheme} onCheckUpdate={onCheckUpdate} section={settingsSection} setSection={setSettingsSection} />
+            <SettingsPage user={user} token={token} rooms={rooms} onSave={onProfileChange} onProfile={() => setShowProfile(true)} onLogout={onLogout} isDarkTheme={isDarkTheme} toggleTheme={toggleTheme} onCheckUpdate={onCheckUpdate} section={settingsSection} setSection={setSettingsSection} />
           ) : privateRoomPage ? (
             <PrivateRoomPage
               roomName={privateRoomPage}
               token={token}
-              viewer={user}
-              onViewerChange={onProfileChange}
               onDeleteHistory={setDeleteHistoryTarget}
-              onDeleteDirectHistory={requestDeleteDirectHistory}
+              onOpenProfile={setViewProfileId}
               onBack={() => setPrivateRoomPage("")}
               onChanged={loadRooms}
             />
@@ -1839,17 +1890,6 @@ function Chat({
         />
       )}
 
-      {viewProfileId && (
-        <ProfileModal
-          userId={viewProfileId}
-          token={token}
-          cached={allProfiles[String(viewProfileId)]}
-          viewer={user}
-          onViewerChange={onProfileChange}
-          onDeleteHistory={requestDeleteDirectHistory}
-          onClose={() => setViewProfileId(null)}
-        />
-      )}
 
       {showDirectMessage && (
         <DirectMessageModal

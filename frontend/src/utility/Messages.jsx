@@ -76,7 +76,7 @@ function Messages({
 
   const [atBottom, setAtBottom] = useState(true);
   const [selected, setSelected] = useState(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [recentReactions, setRecentReactions] = useState([]);
   const [pickerTheme, setPickerTheme] = useState("light");
   const [reactionFilter, setReactionFilter] = useState("all");
@@ -173,6 +173,15 @@ function Messages({
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [selected]);
 
+  useEffect(() => {
+    if (!deleteTarget) return undefined;
+    const close = () => setDeleteTarget(null);
+    const onKey = (event) => { if (event.key === "Escape") close(); };
+    window.__whisperCloseMessageDelete = close;
+    window.addEventListener("keydown", onKey);
+    return () => { if (window.__whisperCloseMessageDelete === close) delete window.__whisperCloseMessageDelete; window.removeEventListener("keydown", onKey); };
+  }, [deleteTarget]);
+
   const startPress = (event, msg) => {
     if (
       event.button !== 0 ||
@@ -186,7 +195,6 @@ function Messages({
     const bubble = event.currentTarget;
     pressRef.current.timer = setTimeout(() => {
       pressRef.current.fired = true;
-      setConfirmDelete(false);
       setSelected({
         msg,
         rect: bubble.getBoundingClientRect(),
@@ -248,7 +256,7 @@ function Messages({
     clearTimeout(pressRef.current.timer);
     clearTimeout(reactionPressRef.current.timer);
     setSelected(null);
-    setConfirmDelete(false);
+    setDeleteTarget(null);
   }, [currentRoom]);
 
   useEffect(() => {
@@ -518,7 +526,6 @@ function Messages({
                                 rect: e.currentTarget.getBoundingClientRect(),
                                 mode: "actions",
                               });
-                              setConfirmDelete(false);
                             }
                             if (
                               e.key === "ContextMenu" ||
@@ -530,7 +537,6 @@ function Messages({
                                 rect: e.currentTarget.getBoundingClientRect(),
                                 mode: "reactions",
                               });
-                              setConfirmDelete(false);
                             }
                           }}
                           onPointerDown={(e) => {
@@ -555,7 +561,6 @@ function Messages({
                               rect: e.currentTarget.getBoundingClientRect(),
                               mode: "reactions",
                             });
-                            setConfirmDelete(false);
                           }}
                           onClick={(e) => {
                             if (msg.pendingState) {
@@ -572,7 +577,6 @@ function Messages({
                               rect: e.currentTarget.getBoundingClientRect(),
                               mode: "actions",
                             });
-                            setConfirmDelete(false);
                           }}
                           title="Tap for actions; hold or right-click to react"
                           className={`animate-pop relative flex max-w-full flex-col px-3.5 py-2 text-left text-[15px] leading-[1.45] transition-colors duration-200 ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
@@ -628,13 +632,10 @@ function Messages({
                               <AttachmentMessage
                                 attachment={msg.attachment}
                                 token={token}
+                                accountId={userId}
                                 mine={mine}
                                 onForward={() => onForwardMessage?.(msg)}
-                                onDelete={() =>
-                                  mine
-                                    ? onDeleteMessage(msg._id)
-                                    : onHideMessage?.(msg)
-                                }
+                                onRequestDelete={() => setDeleteTarget(msg)}
                               />
                               <span
                                 className={`mt-1 inline-flex items-center gap-1 self-end whitespace-nowrap text-[11px] leading-none ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}
@@ -649,6 +650,7 @@ function Messages({
                                 id={msg.voice.id}
                                 duration={msg.voice.duration}
                                 token={token}
+                                accountId={userId}
                                 mine={mine}
                               />
                               <span
@@ -801,7 +803,7 @@ function Messages({
                 ? 160
                 : mine
                   ? 170
-                  : 90;
+                  : 130;
           const right = Math.max(
             8,
             Math.min(
@@ -1033,7 +1035,7 @@ function Messages({
                         <FiPlus size={20} />
                       </button>
                     </>
-                  ) : !confirmDelete ? (
+                  ) : (
                     <>
                       <button
                         type="button"
@@ -1090,43 +1092,17 @@ function Messages({
                             </>
                           )}
 
-                          <button
-                            type="button"
-                            aria-label="Delete message"
-                            title="Delete message"
-                            onClick={() => setConfirmDelete(true)}
-                            className="grid h-9 w-9 place-items-center rounded-full text-red-500 transition hover:bg-red-500/10 active:scale-95 dark:text-red-400"
-                          >
-                            <FiTrash2 size={16} />
-                          </button>
                         </>
                       )}
-                    </>
-                  ) : (
-                    <>
-                      <span className="pl-3.5 pr-2 text-[13px] font-semibold text-red-500 dark:text-red-400">
-                        Delete?
-                      </span>
-
+                      {!mine && <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15" />}
                       <button
                         type="button"
-                        onClick={() => setConfirmDelete(false)}
-                        aria-label="Cancel"
-                        className="grid h-8 w-8 place-items-center rounded-full transition-colors duration-300 hover:bg-fog-100 active:scale-95 dark:hover:bg-white/10"
+                        aria-label="Delete message"
+                        title="Delete message"
+                        onClick={() => { setSelected(null); setDeleteTarget(target); }}
+                        className="grid h-9 w-9 place-items-center rounded-full text-red-500 transition hover:bg-red-500/10 active:scale-95 dark:text-red-400"
                       >
-                        <FiX size={16} />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onDeleteMessage(target._id);
-                          setSelected(null);
-                        }}
-                        aria-label="Confirm delete"
-                        className="grid h-8 w-8 place-items-center rounded-full bg-red-500 text-white transition hover:bg-red-600 active:scale-95"
-                      >
-                        <FiCheck size={16} strokeWidth={3} />
+                        <FiTrash2 size={16} />
                       </button>
                     </>
                   )}
@@ -1135,6 +1111,13 @@ function Messages({
             </div>
           );
         })()}
+      {deleteTarget && <div role="dialog" aria-modal="true" aria-labelledby="delete-message-title" className="fixed inset-0 z-[100] flex items-end justify-center bg-black/55 px-4 pb-[calc(var(--safe-bottom)+1rem)] pt-6 sm:items-center sm:pb-6" onPointerDown={(event) => { if (event.target === event.currentTarget) setDeleteTarget(null); }}>
+        <section className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl dark:bg-coal-raised"><h2 id="delete-message-title" className="text-lg font-bold">Delete message?</h2><p className="mt-2 text-sm text-ink-600 dark:text-neutral-300">Choose who this message is deleted for.</p><div className="mt-4 space-y-2">
+          <button type="button" onClick={() => { onHideMessage?.(deleteTarget); setDeleteTarget(null); }} className="w-full rounded-xl border border-fog-200 px-4 py-3 text-left text-sm font-semibold hover:bg-fog-100 dark:border-white/10 dark:hover:bg-white/10">Delete for me</button>
+          {deleteTarget.userId && String(deleteTarget.userId) === String(userId) && <button type="button" onClick={() => { onDeleteMessage(deleteTarget._id); setDeleteTarget(null); }} className="w-full rounded-xl bg-red-600 px-4 py-3 text-left text-sm font-semibold text-white hover:bg-red-700">Delete for everyone</button>}
+          <button type="button" onClick={() => setDeleteTarget(null)} className="w-full rounded-xl px-4 py-3 text-left text-sm font-semibold text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10">Cancel</button>
+        </div></section>
+      </div>}
     </div>
   );
 }

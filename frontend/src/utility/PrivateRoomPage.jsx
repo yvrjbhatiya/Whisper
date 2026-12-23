@@ -10,13 +10,11 @@ import {
 import { apiFetch } from "../lib/api";
 import { notify } from "../lib/notify";
 import Avatar from "./Avatar";
-import ProfileModal from "./ProfileModal";
 
-function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onBack, onChanged, onDeleteHistory, onDeleteDirectHistory }) {
+function PrivateRoomPage({ roomName, token, onBack, onChanged, onDeleteHistory, onOpenProfile }) {
   const [room, setRoom] = useState(null);
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
-  const [viewProfileId, setViewProfileId] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -88,10 +86,6 @@ function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onBack, onCh
       </div>
     );
 
-  const profileMember = viewProfileId
-    ? room.members.find((member) => String(member.id) === String(viewProfileId))
-    : null;
-
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-fog-50 px-4 pt-4 pb-[calc(var(--safe-bottom)+1rem)] dark:bg-coal sm:px-8 sm:pt-6">
       <main className="mx-auto max-w-2xl space-y-5">
@@ -159,7 +153,7 @@ function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onBack, onCh
                 {/* Clicking the avatar / name opens the member's profile */}
                 <button
                   type="button"
-                  onClick={() => setViewProfileId(member.id)}
+                  onClick={() => onOpenProfile?.(member.id)}
                   title="View profile"
                   aria-label={`View ${member.displayName}'s profile`}
                   className="-m-1 flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1 text-left transition hover:bg-fog-100 dark:hover:bg-white/10"
@@ -219,17 +213,6 @@ function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onBack, onCh
         </section>
       </main>
 
-      {viewProfileId && (
-        <ProfileModal
-          userId={viewProfileId}
-          token={token}
-          cached={profileMember}
-          viewer={viewer}
-          onViewerChange={onViewerChange}
-          onDeleteHistory={(id) => { setViewProfileId(null); onDeleteDirectHistory?.(id); }}
-          onClose={() => setViewProfileId(null)}
-        />
-      )}
     </div>
   );
 }

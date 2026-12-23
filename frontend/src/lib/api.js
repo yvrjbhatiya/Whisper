@@ -1,4 +1,5 @@
 import { API_URL } from "./config";
+import { currentSessionToken, isFirebaseToken, reportUnauthorized, sessionIsInvalid } from "./sessionToken";
 
 // Every failed request becomes an ApiError whose `message` is safe to show the user as-is.
 export class ApiError extends Error {
@@ -7,6 +8,26 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status; // HTTP status, or 0 when we never got a response
     this.code = code; // "network" | "offline" | "timeout" | "http"
+  }
+}
+
+// For media responses, apply the same refresh and single retry as JSON requests.
+export async function authenticatedFetch(url, { token, signal } = {}) {
+  let activeToken = token;
+  try {
+    activeToken = await currentSessionToken(token);
+    if (!activeToken) { reportUnauthorized(token); throw new ApiError("Your session has expired. Please sign in again.", { status: 401 }); }
+    const request = (bearer) => fetch(url, { signal, headers: { Authorization: `Bearer ${bearer}` } });
+    let response = await request(activeToken);
+    if (response.status === 401 && isFirebaseToken(activeToken)) {
+      const refreshed = await currentSessionToken(activeToken, true);
+      if (refreshed) { activeToken = refreshed; response = await request(activeToken); }
+    }
+    if (response.status === 401) reportUnauthorized(activeToken, token);
+    return response;
+  } catch (error) {
+    if (sessionIsInvalid(error)) reportUnauthorized(activeToken, token);
+    throw error;
   }
 }
 
@@ -38,17 +59,32 @@ export async function apiFetch(path, { method = "GET", token, body, timeout = TI
 
   try {
     let response;
+    let activeToken = token;
     try {
-      response = await fetch(`${API_URL}${path}`, {
+      if (token && isFirebaseToken(token)) {
+        activeToken = await currentSessionToken(token);
+        if (!activeToken) { reportUnauthorized(token); throw new ApiError("Your session has expired. Please sign in again.", { status: 401, code: "http" }); }
+      }
+      const request = (bearer) => fetch(`${API_URL}${path}`, {
         method,
         signal: controller.signal,
         headers: {
           ...(body !== undefined && { "Content-Type": "application/json" }),
-          ...(token && { Authorization: `Bearer ${token}` }),
+          ...(bearer && { Authorization: `Bearer ${bearer}` }),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
+      response = await request(activeToken);
+      if (response.status === 401 && isFirebaseToken(activeToken)) {
+        const refreshed = await currentSessionToken(activeToken, true);
+        if (refreshed) { activeToken = refreshed; response = await request(activeToken); }
+      }
     } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (sessionIsInvalid(error)) {
+        reportUnauthorized(token);
+        throw new ApiError("Your session has expired. Please sign in again.", { status: 401, code: "http" });
+      }
       if (error.name === "AbortError") {
         throw new ApiError("The server is taking too long to respond. It may be waking up — please try again in a few seconds.", { code: "timeout" });
       }
@@ -66,7 +102,7 @@ export async function apiFetch(path, { method = "GET", token, body, timeout = TI
     }
 
     if (!response.ok) {
-      if (response.status === 401 && token) window.dispatchEvent(new Event("whisper:unauthorized"));
+      if (response.status === 401 && token) reportUnauthorized(activeToken, token);
       throw new ApiError(data?.error || messageForStatus(response.status), { status: response.status, code: "http" });
     }
     return data;

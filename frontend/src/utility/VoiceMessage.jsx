@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FiPlay, FiPause, FiAlertCircle } from "react-icons/fi";
 import { API_URL } from "../lib/config";
+import { cacheAttachment, loadCachedAttachment } from "../lib/attachmentCache";
+import { notify } from "../lib/notify";
+import { authenticatedFetch } from "../lib/api";
 
 const clock = (seconds) => {
   const s = Math.max(0, Math.round(seconds || 0));
@@ -10,7 +13,7 @@ const clock = (seconds) => {
 // Only one voice message plays at a time.
 let activeAudio = null;
 
-function VoiceMessage({ id, duration = 0, token, mine }) {
+function VoiceMessage({ id, duration = 0, token, accountId, mine }) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0); // 0..1
   const [current, setCurrent] = useState(0);
@@ -30,13 +33,14 @@ function VoiceMessage({ id, duration = 0, token, mine }) {
     if (audioRef.current) return Promise.resolve(audioRef.current);
     if (loadingRef.current) return loadingRef.current;
 
-    loadingRef.current = fetch(`${API_URL}/api/messages/voice/${id}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((response) => {
+    loadingRef.current = loadCachedAttachment(accountId, id).then(async (cached) => {
+      if (cached) return cached;
+      const response = await authenticatedFetch(`${API_URL}/api/messages/voice/${id}`, { token });
         if (!response.ok) throw new Error("download failed");
-        return response.blob();
-      })
+      const blob = await response.blob();
+      if (!(await cacheAttachment(accountId, id, blob))) notify.error("Voice message opened, but couldn't be saved on this device. Check available storage.");
+      return blob;
+    })
       .then((blob) => {
         const url = URL.createObjectURL(blob);
         urlRef.current = url;
@@ -69,7 +73,7 @@ function VoiceMessage({ id, duration = 0, token, mine }) {
       });
 
     return loadingRef.current;
-  }, [id, token, duration]);
+  }, [id, token, accountId, duration]);
 
   // Download quietly once the bubble scrolls into view, so a tap plays instantly
   // (browsers like iOS Safari only allow play() straight from a tap).

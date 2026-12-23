@@ -15,9 +15,11 @@ import {
   FiUsers,
   FiRefreshCw,
   FiEdit3,
+  FiHardDrive,
 } from "react-icons/fi";
 import Avatar from "./Avatar";
 import AccountPage from "./AccountPage";
+import StoragePage from "./StoragePage";
 import { apiFetch } from "../lib/api";
 import { getAndroidVersion } from "../lib/appUpdater";
 import { notify } from "../lib/notify";
@@ -59,6 +61,7 @@ const helpTopics = [
 export default function SettingsPage({
   user,
   token,
+  rooms,
   onSave,
   onProfile,
   onLogout,
@@ -269,6 +272,7 @@ export default function SettingsPage({
               {row(FiShield, "Privacy", "Security and blocked users", () =>
                 setSection("privacy"),
               )}
+              {row(FiHardDrive, "Storage", "Manage shared files", () => setSection("storage"))}
               {row(FiSun, "Appearance", "Customize your theme", () =>
                 setSection("appearance"),
               )}
@@ -292,6 +296,7 @@ export default function SettingsPage({
           </>
         ) : (
           <div className="space-y-4 sm:space-y-6">
+            {section === "storage" && <StoragePage user={user} token={token} rooms={rooms} />}
             {section === "account" && (
               <AccountPage
                 user={user}

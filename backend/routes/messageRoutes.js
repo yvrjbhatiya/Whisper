@@ -6,6 +6,7 @@ const { authenticate } = require("../controllers/userController");
 const asyncHandler = require("../middlewares/asyncHandler");
 
 router.get("/search", authenticate, messageController.searchMessages);
+router.get("/storage", authenticate, asyncHandler(messageController.listStorage));
 router.get("/getMessages/:room", authenticate, messageController.getMessages);
 router.get("/voice/:id", authenticate, messageController.getVoice);
 router.get("/attachment/:id", authenticate, messageController.getAttachment);

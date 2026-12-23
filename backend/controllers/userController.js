@@ -24,7 +24,10 @@ exports.getSessionUser = async (token) => {
   if (session) return User.findOne({ _id: session.userId, isDeleted: { $ne: true } });
   let decoded;
   try { decoded = await verifyFirebaseToken(token); }
-  catch { return null; }
+  catch (error) {
+    if (["auth/argument-error", "auth/invalid-id-token", "auth/id-token-expired", "auth/id-token-revoked", "auth/user-disabled", "auth/user-not-found"].includes(error.code)) return null;
+    throw error;
+  }
   const user = await User.findOne({ firebaseUid: decoded.uid });
   return user?.isDeleted ? null : user;
 };
@@ -257,6 +260,13 @@ exports.getProfile = async (req, res) => {
     if (!user) return res.status(404).json({ error: "User not found." });
     res.json({ profile: publicProfile(user, req.user._id) });
   } catch { res.status(500).json({ error: "Could not load profile." }); }
+};
+
+exports.getCommonGroups = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "User not found." });
+  const Room = require("../models/Room");
+  const groups = await Room.find({ isDirect: { $ne: true }, members: { $all: [req.user._id, new mongoose.Types.ObjectId(req.params.id)] }, bannedMembers: { $nin: [req.user._id, new mongoose.Types.ObjectId(req.params.id)] } }).select("roomName").sort({ roomName: 1 }).lean();
+  res.json({ groups: groups.map((room) => ({ name: room.roomName })) });
 };
 
 // Batch version used to put avatars next to chat messages: ?ids=a,b,c

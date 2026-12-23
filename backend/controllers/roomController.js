@@ -69,7 +69,7 @@ exports.listRooms = async (req, res) => {
     const cleared = clearedAtByRoom.get(room.roomName);
     const clearedAt = cleared?.clearedAt;
     const visiblePreview = preview && (!clearedAt || new Date(preview.timestamp) > new Date(clearedAt)) ? preview : null;
-    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.isDeleted ? "" : peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: !room.isDirect, isDirect: room.isDirect, historyCleared: Boolean((room.isDirect || cleared?.hidden) && clearedAt && !visiblePreview), pinned: (req.user.pinnedRooms || []).includes(room.roomName), muted: (req.user.mutedRooms || []).includes(room.roomName), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.inviteId, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
+    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.isDeleted ? "" : peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: !room.isDirect, isDirect: room.isDirect, historyCleared: Boolean((cleared?.hidden || (room.isDirect && !cleared?.keepVisible)) && clearedAt && !visiblePreview), pinned: (req.user.pinnedRooms || []).includes(room.roomName), muted: (req.user.mutedRooms || []).includes(room.roomName), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.inviteId, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
   }));
 };
 
@@ -80,7 +80,7 @@ const clearUserHistory = async (req, res, hide) => {
   }
   const clearedAt = new Date();
   req.user.clearedRooms = (req.user.clearedRooms || []).filter((entry) => entry.room !== room.roomName);
-  req.user.clearedRooms.push({ room: room.roomName, clearedAt, hidden: hide });
+  req.user.clearedRooms.push({ room: room.roomName, clearedAt, hidden: hide, keepVisible: !hide && req.body?.keepVisible === true });
   if (hide) req.user.pinnedRooms = (req.user.pinnedRooms || []).filter((name) => name !== room.roomName);
   await Promise.all([
     req.user.save(),
@@ -89,7 +89,7 @@ const clearUserHistory = async (req, res, hide) => {
       { $addToSet: { readBy: req.user._id, deliveredTo: req.user._id } },
     ),
   ]);
-  req.app.get("io")?.to(userRoom(req.user._id)).emit("chatPreferencesUpdated", { room: room.roomName, deleted: hide });
+  req.app.get("io")?.to(userRoom(req.user._id)).emit("chatPreferencesUpdated", { room: room.roomName, deleted: hide, cleared: !hide });
   res.json({ success: true, clearedAt });
 };
 exports.clearHistory = (req, res) => clearUserHistory(req, res, false);
