@@ -1,6 +1,5 @@
 import {
   FiLock,
-  FiHash,
   FiX,
   FiSearch,
   FiMessageCircle,
@@ -12,6 +11,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LuPin } from "react-icons/lu";
 import Avatar from "./Avatar";
+import RoomIcon from "./RoomIcon";
 import { apiFetch } from "../lib/api";
 
 const FILTERS = [
@@ -48,6 +48,7 @@ function Sidebar({
 
   const beginLongPress = (room, event) => {
     if (event.button !== 0) return;
+    if (room.kicked) { longPress.current.fired = false; return; }
     clearTimeout(longPress.current.timer);
     longPress.current.fired = false;
     longPress.current.x = event.clientX;
@@ -115,7 +116,6 @@ function Sidebar({
 
   const renderRow = (room) => {
     const active = room.name === currentRoom;
-    const Icon = room.isDirect ? FiMessageCircle : room.isPrivate ? FiLock : FiHash;
 
     return (
       <li key={room.name} className="group flex items-center gap-2">
@@ -129,7 +129,7 @@ function Sidebar({
           onPointerUp={endLongPress}
           onPointerLeave={endLongPress}
           onPointerCancel={endLongPress}
-          onContextMenu={(event) => { event.preventDefault(); endLongPress(); longPress.current.fired = true; openChatActions?.(room, event.currentTarget.getBoundingClientRect()); }}
+          onContextMenu={(event) => { event.preventDefault(); endLongPress(); if (!room.kicked) { longPress.current.fired = true; openChatActions?.(room, event.currentTarget.getBoundingClientRect()); } }}
           aria-current={active ? "page" : undefined}
           className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
             active
@@ -146,17 +146,7 @@ function Sidebar({
               />
             </span>
           ) : (
-            <span
-              className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${
-                active
-                  ? "bg-white/20 text-white"
-                  : room.isPrivate
-                    ? "bg-ember-500/10 text-ember-500"
-                    : "bg-iris-500/10 text-iris-500"
-              }`}
-            >
-              <Icon size={15} />
-            </span>
+            <RoomIcon icon={room.icon} size={28} />
           )}
 
           <span className="min-w-0 flex-1">
@@ -172,6 +162,7 @@ function Sidebar({
 
             </span>
 
+            {room.kicked && <span className="block text-xs opacity-75">You were removed</span>}
             {room.isPrivate && room.inviteId && (
               <span
                 className={`mt-0.5 block truncate text-[10px] tracking-wider ${

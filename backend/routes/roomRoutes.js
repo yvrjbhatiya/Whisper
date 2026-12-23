@@ -6,6 +6,7 @@ const asyncHandler = require("../middlewares/asyncHandler");
 
 router.get("/", authenticate, asyncHandler(roomController.listRooms));
 router.post("/createRoom", authenticate, asyncHandler(roomController.createRoom));
+router.get("/find-private", authenticate, asyncHandler(roomController.findPrivateRoom));
 router.post("/join-private", authenticate, asyncHandler(roomController.joinPrivateRoom));
 router.post("/:roomName/join", authenticate, asyncHandler(roomController.joinPublicRoom));
 router.post("/direct", authenticate, asyncHandler(roomController.createDirectRoom));
@@ -16,6 +17,10 @@ router.post("/:roomName/delete-for-me", authenticate, asyncHandler(roomControlle
 router.patch("/:roomName/preferences", authenticate, asyncHandler(roomController.updateChatPreferences));
 router.post("/:roomName/delete-history", authenticate, asyncHandler(roomController.deleteHistoryForEveryone));
 router.get("/:roomName/details", authenticate, asyncHandler(roomController.getRoomDetails));
+router.patch("/:roomName/profile", authenticate, asyncHandler(roomController.updateRoomProfile));
+router.post("/:roomName/leave", authenticate, asyncHandler(roomController.leavePrivateRoom));
+router.patch("/:roomName/messaging", authenticate, asyncHandler(roomController.setRoomMessaging));
+router.patch("/:roomName/members/:memberId/messaging", authenticate, asyncHandler(roomController.setMemberMessaging));
 router.post("/:roomName/members", authenticate, asyncHandler(roomController.addMember));
 router.delete("/:roomName/members/:memberId", authenticate, asyncHandler(roomController.removeMember));
 router.patch("/:roomName/members/:memberId/admin", authenticate, asyncHandler(roomController.setAdmin));

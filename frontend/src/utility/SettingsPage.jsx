@@ -308,7 +308,7 @@ export default function SettingsPage({
             {section === "notifications" && (
               <>
                 <p className={muted}>
-                  {"Push alerts show ‘New message’ without message content."}
+                  {"Android push alerts show the sender or room name without message content."}
                 </p>
                 {Capacitor.getPlatform() === "android" && <button type="button" disabled={busy} onClick={enablePhoneNotifications} className={button}>Check phone notification permission</button>}
                 <div

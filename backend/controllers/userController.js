@@ -279,8 +279,8 @@ exports.getProfile = async (req, res) => {
 exports.getCommonGroups = async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "User not found." });
   const Room = require("../models/Room");
-  const groups = await Room.find({ isDirect: { $ne: true }, members: { $all: [req.user._id, new mongoose.Types.ObjectId(req.params.id)] }, bannedMembers: { $nin: [req.user._id, new mongoose.Types.ObjectId(req.params.id)] } }).select("roomName").sort({ roomName: 1 }).lean();
-  res.json({ groups: groups.map((room) => ({ name: room.roomName })) });
+  const groups = await Room.find({ isDirect: { $ne: true }, members: { $all: [req.user._id, new mongoose.Types.ObjectId(req.params.id)] }, bannedMembers: { $nin: [req.user._id, new mongoose.Types.ObjectId(req.params.id)] } }).select("roomName displayName icon").sort({ roomName: 1 }).lean();
+  res.json({ groups: groups.map((room) => ({ name: room.roomName, displayName: room.displayName || room.roomName, icon: room.icon || "users" })) });
 };
 
 // Batch version used to put avatars next to chat messages: ?ids=a,b,c

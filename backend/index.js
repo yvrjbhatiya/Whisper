@@ -17,6 +17,8 @@ const Attachment = require("./models/Attachment");
 const DeviceToken = require("./models/DeviceToken");
 const User = require("./models/User");
 const { getSessionUser } = require("./controllers/userController");
+const { canSendToRoom } = require("./services/roomPermissions");
+const { pushNotification } = require("./services/pushPayload");
 const { firebaseMessaging } = require("./config/firebaseAdmin");
 const db = require("./config/db");
 const activityGate = require("./config/activityGate");
@@ -81,15 +83,23 @@ const sendPush = async (room, senderId) => {
     const recipients = room.members.filter((id) => String(id) !== String(senderId));
     const users = await User.find({ _id: { $in: recipients } }).select("notificationSettings mutedRooms");
     const allowed = new Set(users.filter((user) => canSendPush(user, room)).map((user) => String(user._id)));
-    const tokens = await DeviceToken.find({ userId: { $in: [...allowed] } }).select("token");
+    const tokens = await DeviceToken.find({ userId: { $in: [...allowed] } }).select("token platform");
     if (!tokens.length) return;
-    const response = await firebaseMessaging().sendEachForMulticast({
-      tokens: tokens.map((entry) => entry.token),
-      notification: { title: "Whisper", body: "New message" },
-      data: { room: room.roomName, kind },
-      android: { priority: "high", notification: { channelId: "messages", sound: "default" } },
-    });
-    const expired = response.responses.flatMap((result, index) => ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(result.error?.code) ? [tokens[index].token] : []).filter(Boolean);
+    const sender = room.isDirect ? await User.findById(senderId).select("displayName username") : null;
+    const expired = [];
+    for (const platform of ["android", "web"]) {
+      const matching = tokens.filter((entry) => (entry.platform || "android") === platform);
+      for (let offset = 0; offset < matching.length; offset += 500) {
+        const batch = matching.slice(offset, offset + 500);
+        const response = await firebaseMessaging().sendEachForMulticast({
+          tokens: batch.map((entry) => entry.token),
+          notification: pushNotification(room, sender, platform),
+          data: { room: room.roomName, kind },
+          android: { priority: "high", notification: { channelId: "messages", sound: "default" } },
+        });
+        expired.push(...response.responses.flatMap((result, index) => ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(result.error?.code) ? [batch[index].token] : []));
+      }
+    }
     if (expired.length) await DeviceToken.deleteMany({ token: { $in: expired } });
   } catch (error) { console.error("Push notification failed:", error.message); }
 };
@@ -106,6 +116,8 @@ const notifyPrivateMembers = (room, message, preview, senderId) => {
         messageId: String(message._id),
         room: message.room,
         senderName: message.user,
+        roomTitle: room.displayName || room.roomName,
+        kind: "room",
         userId: String(message.userId),
         text: preview,
         timestamp: message.timestamp,
@@ -181,6 +193,7 @@ io.on("connection", (socket) => {
     const clientMessageId = typeof data?.message?.clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(data.message.clientMessageId) ? data.message.clientMessageId : undefined;
     const room = await Room.findOne({ roomName: data.message.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that room.");
+    if (!canSendToRoom(room, userId)) return reject("An admin has restricted your ability to send messages in this room.");
     if (requestPending(room)) return reject("The message request must be accepted first.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
@@ -275,6 +288,7 @@ io.on("connection", (socket) => {
     if (!mimeType.startsWith("audio/") && !mimeType.startsWith("video/")) return fail("That voice message isn't valid.");
     const room = await Room.findOne({ roomName: data.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
+    if (!canSendToRoom(room, userId)) return fail("An admin has restricted your ability to send messages in this room.");
     if (requestPending(room)) return fail("The message request must be accepted first.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
@@ -319,6 +333,7 @@ io.on("connection", (socket) => {
     if (!Buffer.isBuffer(file) || !file.length || file.length > MAX_BYTES || !allowed.has(mimeType)) return reject("Send an image, PDF, or text file up to 3 MB.");
     const room = await Room.findOne({ roomName: data?.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that room.");
+    if (!canSendToRoom(room, userId)) return reject("An admin has restricted your ability to send messages in this room.");
     if (requestPending(room)) return reject("The message request must be accepted first.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
@@ -386,6 +401,7 @@ io.on("connection", (socket) => {
     if (!message || message.deleted || (message.userId && String(message.userId) !== String(socket.data.user._id)) || (!message.userId && message.user !== socket.data.user.username)) return;
     const room = await Room.findOne({ roomName: message.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room)) return;
+    if (!canSendToRoom(room, userId)) return fail("An admin has restricted your ability to send messages in this room.");
     if (message.voice?.id) return fail("Voice messages can't be edited.");
     const nextText = text?.trim();
     if (!nextText || nextText.length > 2000) return fail("Messages must be between 1 and 2000 characters.");

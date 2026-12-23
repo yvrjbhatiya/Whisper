@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
+import { Capacitor } from "@capacitor/core";
 import logo from "../images/logo.svg";
 import {
   FiSun,
@@ -31,6 +32,7 @@ import { removeCachedAttachment } from "../lib/attachmentCache";
 import { currentSessionToken, isFirebaseToken, reportUnauthorized, sessionIsInvalid } from "../lib/sessionToken";
 import ContactPage from "../utility/ContactPage";
 import Avatar from "../utility/Avatar";
+import RoomIcon from "../utility/RoomIcon";
 import DirectMessageModal from "../utility/DirectMessageModal";
 import MessageRequestsModal from "../utility/MessageRequestsModal";
 import ForwardMessageModal from "../utility/ForwardMessageModal";
@@ -302,9 +304,13 @@ function Chat({
 
       const room = roomsRef.current.find((item) => item.name === notice.room);
       const muted = mutedRoomsRef.current.has(notice.room);
-      const title = notice.title || room?.displayName || notice.room;
+      const isAndroidApp = Capacitor.getPlatform() === "android";
+      const directNotice = room ? room.isDirect : notice.kind !== "room";
+      const title = isAndroidApp
+        ? directNotice ? (room?.displayName || notice.senderName || notice.title || "Whisper") : (room?.displayName || notice.roomTitle || "Room")
+        : (notice.title || room?.displayName || notice.room);
       const body = notice.text || "Sent you a message";
-      const text =
+      const text = isAndroidApp ? "New message" :
         notice.senderName && !room?.isDirect
           ? `${notice.senderName}: ${body}`
           : body;
@@ -356,7 +362,7 @@ function Chat({
 
       // System notification when the tab is in the background.
       if (
-        document.hidden &&
+        !isAndroidApp && document.hidden &&
         typeof Notification !== "undefined" &&
         Notification.permission === "granted"
       ) {
@@ -561,6 +567,17 @@ function Chat({
       loadRoomsRef.current();
     };
     const onMessageRequestsUpdated = () => { loadRequestsRef.current(); loadRoomsRef.current(); };
+    const onRoomPermissionsUpdated = () => loadRoomsRef.current();
+    const onRoomRemoved = ({ room }) => {
+      if (roomRef.current === room) { setCurrentRoom(""); setMessages([]); setPrivateRoomPage(""); setViewProfileId(null); }
+      loadRoomsRef.current();
+      notify.info("You were removed from the room. You can join again with its ID and password.", { title: "Removed from room" });
+    };
+    const onRoomLeft = ({ room }) => {
+      if (roomRef.current === room) { setCurrentRoom(""); setMessages([]); setPrivateRoomPage(""); setViewProfileId(null); }
+      setRooms((previous) => previous.filter((item) => item.name !== room));
+      loadRoomsRef.current();
+    };
 
     const onPresence = ({ userId, online, lastSeen: seenAt }) => {
       setPresence((previous) => ({ ...previous, [userId]: online }));
@@ -587,6 +604,9 @@ function Chat({
     socket.on("historyDeleted", onHistoryDeleted);
     socket.on("messageHidden", onMessageHidden);
     socket.on("messageRequestsUpdated", onMessageRequestsUpdated);
+    socket.on("roomPermissionsUpdated", onRoomPermissionsUpdated);
+    socket.on("roomRemoved", onRoomRemoved);
+    socket.on("roomLeft", onRoomLeft);
     socket.on("chatPreferencesUpdated", onChatPreferencesUpdated);
 
     return () => {
@@ -605,6 +625,9 @@ function Chat({
       socket.off("historyDeleted", onHistoryDeleted);
       socket.off("messageHidden", onMessageHidden);
       socket.off("messageRequestsUpdated", onMessageRequestsUpdated);
+      socket.off("roomPermissionsUpdated", onRoomPermissionsUpdated);
+      socket.off("roomRemoved", onRoomRemoved);
+      socket.off("roomLeft", onRoomLeft);
       socket.off("chatPreferencesUpdated", onChatPreferencesUpdated);
     };
   }, [user?.id, applySharedHistoryDeleted, refreshOpenHistory]);
@@ -911,6 +934,7 @@ function Chat({
   // Sidebar: always opens the chat (also for private rooms).
   const joinRoom = (room) => {
     if (!room?.name) return;
+    if (room.kicked) { notify.info("You were removed from this room. Join again using its room ID and password.", { title: "Removed from room" }); return; }
 
     if (room.name === currentRoom) {
       setDrawerOpen(false);
@@ -944,6 +968,8 @@ function Chat({
         window.__whisperCloseMessageDelete();
       } else if (window.__whisperCloseImagePreview) {
         window.__whisperCloseImagePreview();
+      } else if (window.__whisperCloseRoomEditor) {
+        window.__whisperCloseRoomEditor();
       } else if (chatActionTarget) {
         setChatActionTarget(null);
       } else if (forwardingMessage) {
@@ -1047,26 +1073,16 @@ function Chat({
       );
   };
 
-  const joinPrivateRoomRequest = (inviteId, password) => {
-    apiFetch("/api/rooms/join-private", {
+  const joinPrivateRoomRequest = async (inviteId, password) => {
+    const data = await apiFetch("/api/rooms/join-private", {
       method: "POST",
       token,
       body: { inviteId, password },
-    })
-      .then((data) => {
-        setShowJoinPrivate(false);
-        loadRooms();
-        enterRoom(data.room.name);
-        notify.success(data.room.name, { title: "Joined room" });
-      })
-      .catch((error) =>
-        notify.fail(error, "Couldn't join that room.", {
-          title:
-            error.status === 401 || error.status === 403
-              ? "Can't join room"
-              : undefined,
-        }),
-      );
+    });
+    setShowJoinPrivate(false);
+    loadRooms();
+    enterRoom(data.room.name);
+    notify.success(data.room.displayName || data.room.name, { title: "Joined room" });
   };
 
   const startDirectMessage = (targetUsername, targetId) => {
@@ -1109,7 +1125,7 @@ function Chat({
   const deleteRoom = (room) => {
     if (
       !window.confirm(
-        `Delete “${room.name}” for everyone? This permanently removes the room and all its messages and files for every member.`,
+        `Delete “${room.displayName || room.name}” for everyone? This permanently removes the room and all its messages and files for every member.`,
       )
     ) {
       return;
@@ -1122,7 +1138,7 @@ function Chat({
       .then(() => {
         if (currentRoom === room.name) leaveRoom();
         loadRooms();
-        notify.success(room.name, { title: "Room deleted" });
+        notify.success(room.displayName || room.name, { title: "Room deleted" });
       })
       .catch((error) => notify.fail(error, "Couldn't delete that room."));
   };
@@ -1211,6 +1227,7 @@ function Chat({
 
   const beginHomeLongPress = (room, event) => {
     if (event.button !== 0) return;
+    if (room.kicked) { homeLongPress.current.fired = false; return; }
     clearTimeout(homeLongPress.current.timer);
     homeLongPress.current.fired = false;
     homeLongPress.current.x = event.clientX;
@@ -1331,7 +1348,6 @@ function Chat({
 
   const activeRoom = rooms.find((room) => room.name === currentRoom);
   const activeRoomIsDirect = isDirectRoom(activeRoom);
-  const activeRoomIsPrivate = Boolean(activeRoom?.isPrivate);
 
   const activePeerOnline = activeRoom?.peerId
     ? presence[String(activeRoom.peerId)]
@@ -1486,9 +1502,7 @@ function Chat({
               settingsSection ? <h1 className="truncate text-base font-bold">{{ account: "Account", notifications: "Notifications", privacy: "Privacy", storage: "Storage", appearance: "Appearance", help: "Help center", info: "App info" }[settingsSection] || ""}</h1> : null
             ) : privateRoomPage ? (
               <>
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
-                  {activeRoomIsPrivate ? <FiLock size={18} /> : <FiHash size={18} />}
-                </span>
+                <RoomIcon icon={activeRoom?.icon} size={36} />
                 <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">
                   {activeRoom?.displayName || privateRoomPage}
                 </h1>
@@ -1535,9 +1549,7 @@ function Chat({
                   title="View room details"
                   className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
                 >
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
-                    {activeRoomIsPrivate ? <FiLock size={18} /> : <FiHash size={18} />}
-                  </span>
+                  <RoomIcon icon={activeRoom?.icon} size={36} />
 
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-bold tracking-tight text-ink-900 dark:text-white sm:text-base">
@@ -1731,6 +1743,18 @@ function Chat({
               loadingMessages={loadingMessages}
               onDeleteHistory={setDeleteHistoryTarget}
               onDeleteRoom={deleteRoom}
+              onLeaveRoom={async (isOwner) => {
+                if (!window.confirm(`Leave this room? It will disappear from your list and its existing history will be cleared from your view. Other members keep their messages.${isOwner ? " Ownership will pass to another admin, or another member if there is no other admin." : ""}`)) return;
+                const fileIds = [...new Set(messages.filter((message) => message.room === privateRoomPage).map((message) => message.attachment?.id || message.voice?.id).filter(Boolean))];
+                try {
+                  await apiFetch(`/api/rooms/${encodeURIComponent(privateRoomPage)}/leave`, { method: "POST", token });
+                  leaveRoom(); loadRooms();
+                  const removed = await Promise.allSettled(fileIds.map((id) => removeCachedAttachment(user?.id, id)));
+                  if (removed.some((result) => result.status === "rejected")) notify.warning("You left the room, but some downloads could not be removed from this device.");
+                  else notify.success("You left the room.");
+                }
+                catch (error) { notify.fail(error, "Couldn't leave this room."); }
+              }}
               onOpenProfile={setViewProfileId}
               onChanged={loadRooms}
               onMute={(room) => updateChatPreference(room, "muted", !room.muted)}
@@ -1762,7 +1786,7 @@ function Chat({
                 token={token}
               />
 
-              <InputBox
+              {activeRoom?.canSend === false ? <div role="status" className="border-t border-fog-200 bg-white px-4 py-4 text-center text-sm text-ink-500 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-400">An admin has restricted your ability to send messages in this room.</div> : <InputBox
                 currentRoom={currentRoom}
                 onLeave={leaveRoom}
                 editing={editingMessage}
@@ -1776,7 +1800,7 @@ function Chat({
                 }}
                 replying={replyingTo}
                 onCancelReply={() => setReplyingTo(null)}
-              />
+              />}
             </>
           ) : (
             <main className="min-h-0 flex-1 overflow-y-auto bg-fog-50 px-4 pt-4 pb-[calc(var(--safe-bottom)+1rem)] dark:bg-coal sm:px-6 sm:pt-6">
@@ -1814,7 +1838,7 @@ function Chat({
                     const direct = isDirectRoom(room);
                     const preview = roomPreviews[room.name];
                     const ownMessage = preview?.senderId && String(preview.senderId) === String(user?.id);
-                    const subtitle = preview
+                    const subtitle = room.kicked ? "You were removed from this room" : preview
                       ? `${!direct && preview.sender ? `${ownMessage ? "You" : preview.sender}: ` : ""}${preview.voice ? "🎤 Voice message" : preview.attachment ? (preview.attachment.image ? "📷 Photo" : `📎 ${preview.attachment.name}`) : preview.text || "Message"}`
                       : direct ? "Direct message" : "Private room";
 
@@ -1830,7 +1854,7 @@ function Chat({
                           onPointerUp={endHomeLongPress}
                           onPointerLeave={endHomeLongPress}
                           onPointerCancel={endHomeLongPress}
-                          onContextMenu={(event) => { event.preventDefault(); endHomeLongPress(); homeLongPress.current.fired = true; setChatActionTarget({ ...room, actionRect: event.currentTarget.getBoundingClientRect() }); }}
+                          onContextMenu={(event) => { event.preventDefault(); endHomeLongPress(); if (!room.kicked) { homeLongPress.current.fired = true; setChatActionTarget({ ...room, actionRect: event.currentTarget.getBoundingClientRect() }); } }}
                           className="group flex w-full items-center gap-2.5 rounded-xl bg-fog-100 px-2.5 py-2.5 text-left transition-all duration-200 hover:bg-fog-200 active:scale-[0.99] dark:bg-coal-raised dark:hover:bg-white/10"
                         >
                         <span className="relative shrink-0">
@@ -1841,9 +1865,7 @@ function Chat({
                               size={38}
                             />
                           ) : (
-                            <span className={`grid h-[38px] w-[38px] place-items-center rounded-xl ${room.isPrivate ? "bg-ember-500/10 text-ember-500" : "bg-iris-500/10 text-iris-600 dark:text-iris-300"}`}>
-                              {room.isPrivate ? <FiLock size={16} /> : <FiHash size={17} />}
-                            </span>
+                            <RoomIcon icon={room.icon} size={38} />
                           )}
                         </span>
 
@@ -1889,6 +1911,7 @@ function Chat({
 
       {showJoinPrivate && (
         <JoinPrivateRoomModal
+          token={token}
           onJoin={joinPrivateRoomRequest}
           onClose={() => setShowJoinPrivate(false)}
         />

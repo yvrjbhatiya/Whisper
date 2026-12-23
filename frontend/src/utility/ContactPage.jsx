@@ -11,7 +11,6 @@ import {
   FiChevronDown,
   FiHardDrive,
   FiImage,
-  FiHash,
   FiAlertCircle,
   FiMessageSquare,
 } from "react-icons/fi";
@@ -20,6 +19,7 @@ import { apiFetch } from "../lib/api";
 import { notify } from "../lib/notify";
 import { cachedAttachment, removeCachedAttachment } from "../lib/attachmentCache";
 import Avatar from "./Avatar";
+import RoomIcon from "./RoomIcon";
 import AttachmentMessage from "./AttachmentMessage";
 
 const card =
@@ -869,12 +869,10 @@ export default function ContactPage({
                         disabled:opacity-50
                       "
                     >
-                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300">
-                        <FiHash size={17} />
-                      </span>
+                      <RoomIcon icon={group.icon} size={36} />
 
                       <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                        {group.name}{openingGroup === group.name ? " · Opening…" : ""}
+                        {group.displayName || group.name}{openingGroup === group.name ? " · Opening…" : ""}
                       </span>
 
                       <FiChevronRight
