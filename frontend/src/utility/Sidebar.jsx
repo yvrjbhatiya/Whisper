@@ -3,7 +3,6 @@ import {
   FiHash,
   FiX,
   FiSearch,
-  FiTrash2,
   FiMessageCircle,
   FiLogIn,
   FiEdit,
@@ -36,7 +35,6 @@ function Sidebar({
   searchDirectMessage,
   openMessageRequests,
   requestCount = 0,
-  deleteRoom,
   openChatActions,
   onClose,
   mobile,
@@ -191,31 +189,9 @@ function Sidebar({
             </span>
           )}
         </button>
-
-
-        {room.isPrivate && room.isOwner && (
-          <button
-            type="button"
-            onClick={() => deleteRoom(room)}
-            aria-label={`Delete ${room.name}`}
-            title="Delete room"
-            className="rounded-lg p-2 text-red-500 opacity-70 transition hover:bg-red-500/10 hover:opacity-100"
-          >
-            <FiTrash2 size={15} />
-          </button>
-        )}
       </li>
     );
   };
-
-  // What to offer when the current tab has nothing in it.
-  const emptyActions =
-    activeFilter === "private"
-        ? [
-            { label: "Create a private room", onClick: run(createPrivateRoom), primary: true },
-            { label: "Join with an ID", onClick: run(joinPrivateRoom) },
-          ]
-        : [{ label: "Start a message", onClick: run(startDirectMessage), primary: true }];
 
   return (
     <aside className="flex h-full w-full flex-col overflow-hidden bg-white safe-t dark:bg-coal">
@@ -328,30 +304,9 @@ function Sidebar({
               )}
             </div>
 
-            <p className="text-sm font-semibold">{hasQuery ? "No matching conversations" : "Nothing here yet"}</p>
+            <p className="text-sm font-semibold">{hasQuery ? "No matching conversations" : activeFilter === "private" ? "No private rooms yet" : "No direct chats yet"}</p>
 
-            <p className="mt-1 text-xs text-ink-600/75 dark:text-neutral-300/80">
-              {hasQuery ? "Try another search term." : "Get started with one tap:"}
-            </p>
-
-            {!hasQuery && (
-              <div className="mt-3 flex w-full flex-col gap-2">
-                {emptyActions.map(({ label, onClick, primary }) => (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={onClick}
-                    className={`rounded-xl px-4 py-2.5 text-sm font-semibold transition active:scale-95 ${
-                      primary
-                        ? "bg-iris-600 text-white  hover:bg-iris-500"
-                        : "border border-fog-200 text-ink-700 hover:bg-fog-100 dark:border-white/10 dark:text-neutral-200 dark:hover:bg-white/10"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
+            {hasQuery && <p className="mt-1 text-xs text-ink-600/75 dark:text-neutral-300/80">Try another search term.</p>}
           </div>
         )}
       </nav>

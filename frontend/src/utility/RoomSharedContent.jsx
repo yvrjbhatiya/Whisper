@@ -1,0 +1,31 @@
+import { useMemo, useState } from "react";
+import { FiChevronDown, FiFileText, FiHardDrive, FiTrash2 } from "react-icons/fi";
+import AttachmentMessage from "./AttachmentMessage";
+
+export default function RoomSharedContent({ roomName, messages, loading, token, viewerId, onForward, onHide }) {
+  const [section, setSection] = useState("media");
+  const [storageOpen, setStorageOpen] = useState(false);
+  const [busyId, setBusyId] = useState("");
+  const visible = useMemo(() => messages.filter((message) => message.room === roomName && !message.deleted && !message.pendingState), [messages, roomName]);
+  const media = visible.filter((message) => message.attachment?.id && message.attachment.mimeType?.startsWith("image/"));
+  const docs = visible.filter((message) => message.attachment?.id && !message.attachment.mimeType?.startsWith("image/"));
+  const links = visible.flatMap((message) => (message.text?.match(/https?:\/\/[^\s<>]+/gi) || []).map((url, index) => ({ id: `${message._id}-${index}`, url })));
+  const stored = visible.filter((message) => message.attachment?.id || message.voice?.id);
+  const remove = async (message) => {
+    if (busyId || !window.confirm("Remove this item from your view? Other room members keep their copy.")) return;
+    setBusyId(message._id);
+    try { await onHide(message); } finally { setBusyId(""); }
+  };
+  const tabs = [{ key: "media", label: "Media", count: media.length }, { key: "links", label: "Links", count: links.length }, { key: "docs", label: "Docs", count: docs.length }];
+  const items = section === "media" ? media : docs;
+  return <section className="rounded-2xl border border-fog-200 bg-white p-3 dark:border-white/10 dark:bg-coal-raised sm:p-4">
+    <div role="tablist" aria-label="Room shared content" className="flex gap-1 rounded-xl bg-fog-100 p-1 dark:bg-white/5">{tabs.map((tab) => <button key={tab.key} type="button" role="tab" aria-selected={section === tab.key} onClick={() => setSection(tab.key)} className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold sm:text-sm ${section === tab.key ? "bg-white text-iris-600 dark:bg-white/10 dark:text-iris-300" : "text-ink-500 dark:text-neutral-400"}`}>{tab.label}<span className="rounded-md bg-fog-200 px-1.5 py-0.5 text-[10px] dark:bg-white/5">{tab.count}</span></button>)}</div>
+    <div role="tabpanel" className="mt-3">
+      {loading ? <p role="status" className="px-2 py-5 text-sm text-ink-500 dark:text-neutral-400">Loading shared items…</p> : section === "links" ? (links.length ? <ul className="space-y-1">{links.map((link) => <li key={link.id}><a href={link.url} target="_blank" rel="noopener noreferrer" className="block break-all rounded-xl p-2 text-sm text-iris-600 hover:bg-fog-100 dark:text-iris-300 dark:hover:bg-white/5">{link.url}</a></li>)}</ul> : <p className="px-2 py-6 text-center text-xs text-ink-500 dark:text-neutral-400">No shared links yet.</p>) : items.length ? <div className={section === "media" ? "grid grid-cols-2 gap-2 sm:grid-cols-3" : "space-y-2"}>{items.map((item) => <div key={item._id} className="min-w-0 overflow-hidden rounded-xl"><AttachmentMessage attachment={item.attachment} token={token} accountId={viewerId} mine={String(item.userId) === String(viewerId)} compact={section === "media"} onForward={() => onForward(item)} onDelete={() => onHide(item)} /></div>)}</div> : <p className="px-2 py-6 text-center text-xs text-ink-500 dark:text-neutral-400">{section === "media" ? "No shared images yet." : "No shared documents yet."}</p>}
+    </div>
+    <div className="mt-3 border-t border-fog-200 pt-2 dark:border-white/10">
+      <button type="button" aria-expanded={storageOpen} onClick={() => setStorageOpen((open) => !open)} className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-fog-100 dark:hover:bg-white/5"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300"><FiHardDrive size={18} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Manage storage</span><span className="block text-xs text-ink-500 dark:text-neutral-400">{stored.length} shared {stored.length === 1 ? "item" : "items"}</span></span><FiChevronDown className={`transition-transform ${storageOpen ? "rotate-180" : ""}`} /></button>
+      {storageOpen && <div className="space-y-2 px-2 pb-2 pt-3"><p className="text-xs text-ink-500 dark:text-neutral-400">Removing an item affects your view and Whisper's download on this device. Other members and files saved outside Whisper are unaffected.</p>{loading ? <p className="text-xs">Loading storage…</p> : stored.length ? stored.map((item) => <div key={item._id} className="flex items-center gap-3 rounded-xl bg-fog-50 p-2.5 dark:bg-white/5"><FiFileText size={18} className="shrink-0 text-ink-500" /><span className="min-w-0 flex-1 truncate text-xs font-medium sm:text-sm">{item.attachment?.name || "Voice message"}</span><button type="button" disabled={Boolean(busyId)} onClick={() => remove(item)} aria-label={`Remove ${item.attachment?.name || "voice message"} for me`} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-red-500 hover:bg-red-500/10 disabled:opacity-50"><FiTrash2 size={16} /></button></div>) : <p className="py-4 text-center text-xs text-ink-500 dark:text-neutral-400">No shared files or voice messages.</p>}</div>}
+    </div>
+  </section>;
+}

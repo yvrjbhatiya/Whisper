@@ -1109,7 +1109,7 @@ function Chat({
   const deleteRoom = (room) => {
     if (
       !window.confirm(
-        `Delete “${room.name}”? This permanently removes every message in it.`,
+        `Delete “${room.name}” for everyone? This permanently removes the room and all its messages and files for every member.`,
       )
     ) {
       return;
@@ -1132,7 +1132,7 @@ function Chat({
   };
 
   const clearChatForMe = async (room) => {
-    if (!room || !window.confirm("Clear this chat history for you? The other person keeps their messages.")) return;
+    if (!room || !window.confirm(`Clear this chat history for you? ${isDirectRoom(room) ? "The other person keeps their messages." : "Other room members keep their messages."}`)) return;
     try {
       await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/clear-history`, { method: "POST", token, body: { keepVisible: true } });
       historyVersionRef.current[room.name] = (historyVersionRef.current[room.name] || 0) + 1;
@@ -1402,7 +1402,6 @@ function Chat({
     searchDirectMessage: (username) => { setDirectUsername(username); setShowDirectMessage(true); setDrawerOpen(false); },
     openMessageRequests: () => { loadRequests(); setRequestsInitialTab("received"); setShowRequests(true); setDrawerOpen(false); },
     requestCount: messageRequests.filter((request) => request.direction === "incoming").length,
-    deleteRoom,
     openChatActions: (room, rect) => setChatActionTarget({ ...room, actionRect: rect }),
   };
 
@@ -1726,10 +1725,19 @@ function Chat({
             <PrivateRoomPage
               roomName={privateRoomPage}
               token={token}
+              viewerId={user?.id}
+              chatRoom={rooms.find((room) => room.name === privateRoomPage)}
+              messages={messages}
+              loadingMessages={loadingMessages}
               onDeleteHistory={setDeleteHistoryTarget}
+              onDeleteRoom={deleteRoom}
               onOpenProfile={setViewProfileId}
-              onBack={() => setPrivateRoomPage("")}
               onChanged={loadRooms}
+              onMute={(room) => updateChatPreference(room, "muted", !room.muted)}
+              onClearChat={clearChatForMe}
+              onDeleteChat={requestClearHistory}
+              onForward={(message) => { forwardIdsRef.current = new Map(); setForwardingMessage(message); }}
+              onHideMessage={hideMessage}
             />
           ) : currentRoom ? (
             <>
