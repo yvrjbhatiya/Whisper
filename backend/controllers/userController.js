@@ -172,6 +172,20 @@ exports.searchUsers = async (req, res) => {
   res.json({ users: users.map((user) => publicProfile(user, req.user._id)) });
   } catch { res.status(500).json({ error: "Couldn't search users." }); }
 };
+exports.lookupUsername = async (req, res) => {
+  const username = String(req.query.username || "").trim().replace(/^@/, "").toLowerCase();
+  if (!/^[a-z0-9_]{3,24}$/.test(username)) return res.status(400).json({ error: "Enter a complete username (3–24 letters, numbers or underscores)." });
+  const peer = await User.findOne({ username, isDeleted: { $ne: true } }).select("username displayName avatar privacySettings blockedUsers").lean();
+  if (!peer || String(peer._id) === String(req.user._id) || (peer.blockedUsers || []).some((id) => String(id) === String(req.user._id)) || (req.user.blockedUsers || []).some((id) => String(id) === String(peer._id))) return res.status(404).json({ error: "User not found or unavailable." });
+  const Room = require("../models/Room");
+  const directKey = [String(req.user._id), String(peer._id)].sort().join(":");
+  const room = await Room.findOne({ directKey }).select("requestStatus requestedBy").lean();
+  let status = "new";
+  if (room?.requestStatus === "pending") status = String(room.requestedBy) === String(req.user._id) ? "outgoing" : "incoming";
+  else if (room && (!room.requestStatus || room.requestStatus === "accepted")) status = "accepted";
+  else if (room?.requestStatus === "declined" && String(room.requestedBy) === String(req.user._id)) status = "unavailable";
+  res.json({ user: { id: peer._id, username: peer.username, displayName: peer.displayName || peer.username, avatar: peer.privacySettings?.avatar === "nobody" ? "" : peer.avatar || "" }, status });
+};
 exports.registerPushToken = async (req, res) => {
   const token = String(req.body?.token || "").trim();
   const platform = req.body?.platform === "web" ? "web" : "android";

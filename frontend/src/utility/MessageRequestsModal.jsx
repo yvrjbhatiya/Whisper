@@ -19,8 +19,9 @@ export default function MessageRequestsModal({
   onRetry,
   onAction,
   onClose,
+  initialTab = "received",
 }) {
-  const [activeTab, setActiveTab] = useState("received");
+  const [activeTab, setActiveTab] = useState(initialTab);
 
   const incoming = requests.filter(
     (request) => request.direction === "incoming"

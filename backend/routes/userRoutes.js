@@ -18,6 +18,7 @@ router.delete("/push-token", userController.authenticate, asyncHandler(userContr
 router.post("/blocked/:userId", userController.authenticate, userController.toggleBlock);
 router.get("/profiles", userController.authenticate, userController.getProfiles);
 router.get("/search", userController.authenticate, userController.searchUsers);
+router.get("/lookup", userController.authenticate, asyncHandler(userController.lookupUsername));
 router.get("/profile/:id/groups", userController.authenticate, asyncHandler(userController.getCommonGroups));
 router.get("/profile/:id", userController.authenticate, userController.getProfile);
 module.exports = router;

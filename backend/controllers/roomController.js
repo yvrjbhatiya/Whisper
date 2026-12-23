@@ -145,6 +145,7 @@ exports.createDirectRoom = async (req, res) => {
   const username = req.body.username?.trim().toLowerCase();
   const peer = await User.findOne({ username, isDeleted: { $ne: true } });
   if (!peer) return res.status(404).json({ error: "No user has that username." });
+  if (req.body.targetId && String(req.body.targetId) !== String(peer._id)) return res.status(409).json({ error: "This username has changed. Please search again." });
   if (String(peer._id) === String(req.user._id)) return res.status(400).json({ error: "Choose another person to start a direct message." });
   if ((peer.blockedUsers || []).some((id) => String(id) === String(req.user._id)) || (req.user.blockedUsers || []).some((id) => String(id) === String(peer._id))) return res.status(403).json({ error: "This conversation is unavailable." });
   const ids = [String(req.user._id), String(peer._id)].sort();

@@ -96,7 +96,9 @@ function Chat({
   const [settingsSection, setSettingsSection] = useState("");
   const [showProfile, setShowProfile] = useState(false);
   const [showDirectMessage, setShowDirectMessage] = useState(false);
+  const [directUsername, setDirectUsername] = useState("");
   const [showRequests, setShowRequests] = useState(false);
+  const [requestsInitialTab, setRequestsInitialTab] = useState("received");
   const [messageRequests, setMessageRequests] = useState([]);
   const [requestsLoading, setRequestsLoading] = useState(false);
   const [requestsError, setRequestsError] = useState("");
@@ -1067,11 +1069,11 @@ function Chat({
       );
   };
 
-  const startDirectMessage = (targetUsername) => {
-    apiFetch("/api/rooms/direct", {
+  const startDirectMessage = (targetUsername, targetId) => {
+    return apiFetch("/api/rooms/direct", {
       method: "POST",
       token,
-      body: { username: targetUsername },
+      body: { username: targetUsername, ...(targetId && { targetId }) },
     })
       .then((data) => {
         setShowDirectMessage(false);
@@ -1079,6 +1081,7 @@ function Chat({
         if (data.status === "accepted") enterRoom(data.room.name);
         else {
           loadRequests();
+          setRequestsInitialTab(data.status === "incoming" ? "received" : "sent");
           setShowRequests(true);
           notify.info(data.status === "incoming" ? "This person has already sent you a request." : "Request sent. You can chat after they accept.");
         }
@@ -1392,11 +1395,12 @@ function Chat({
       setDrawerOpen(false);
     },
     startDirectMessage: () => {
+      setDirectUsername("");
       setShowDirectMessage(true);
       setDrawerOpen(false);
     },
-    searchDirectMessage: startDirectMessage,
-    openMessageRequests: () => { loadRequests(); setShowRequests(true); setDrawerOpen(false); },
+    searchDirectMessage: (username) => { setDirectUsername(username); setShowDirectMessage(true); setDrawerOpen(false); },
+    openMessageRequests: () => { loadRequests(); setRequestsInitialTab("received"); setShowRequests(true); setDrawerOpen(false); },
     requestCount: messageRequests.filter((request) => request.direction === "incoming").length,
     deleteRoom,
     openChatActions: (room, rect) => setChatActionTarget({ ...room, actionRect: rect }),
@@ -1793,18 +1797,10 @@ function Chat({
                       </button>
                     );
                   })}
-                  <button
-                    type="button"
-                    onClick={() => setShowDirectMessage(true)}
-                    aria-label="Start a new direct chat"
-                    title="New direct chat"
-                    className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-iris-600 text-white shadow-sm transition hover:bg-iris-500 active:scale-95"
-                  >
-                    <FiPlus size={19} />
-                  </button>
+                  <button type="button" onClick={() => { setDirectUsername(""); setShowDirectMessage(true); }} aria-label="Start a new direct chat" title="New direct chat" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-iris-600 text-white shadow-sm transition hover:bg-iris-500 active:scale-95"><FiPlus size={19} /></button>
                 </div>
 
-                {messageRequests.some((request) => request.direction === "incoming") && <button type="button" onClick={() => { loadRequests(); setShowRequests(true); }} className="mb-3 flex w-full items-center justify-between rounded-xl border border-iris-400/30 bg-iris-50 px-4 py-3 text-left text-sm font-semibold text-iris-700 dark:bg-white/10 dark:text-iris-300"><span>Message requests</span><span>{messageRequests.filter((request) => request.direction === "incoming").length}</span></button>}
+                {messageRequests.some((request) => request.direction === "incoming") && <button type="button" onClick={() => { loadRequests(); setRequestsInitialTab("received"); setShowRequests(true); }} className="mb-3 flex w-full items-center justify-between rounded-xl border border-iris-400/30 bg-iris-50 px-4 py-3 text-left text-sm font-semibold text-iris-700 dark:bg-white/10 dark:text-iris-300"><span>Message requests</span><span>{messageRequests.filter((request) => request.direction === "incoming").length}</span></button>}
                 <section aria-label="Conversations">
                   {homeRooms.length ? <ul className="space-y-2">{homeRooms.map((room) => {
                     const direct = isDirectRoom(room);
@@ -1893,11 +1889,13 @@ function Chat({
 
       {showDirectMessage && (
         <DirectMessageModal
+          token={token}
+          initialUsername={directUsername}
           onStart={startDirectMessage}
           onClose={() => setShowDirectMessage(false)}
         />
       )}
-      {showRequests && <MessageRequestsModal requests={messageRequests} loading={requestsLoading} error={requestsError} busy={requestBusy} onRetry={loadRequests} onAction={respondToRequest} onClose={() => setShowRequests(false)} />}
+      {showRequests && <MessageRequestsModal requests={messageRequests} loading={requestsLoading} error={requestsError} busy={requestBusy} initialTab={requestsInitialTab} onRetry={loadRequests} onAction={respondToRequest} onClose={() => setShowRequests(false)} />}
       {forwardingMessage && <ForwardMessageModal rooms={rooms} busy={forwardBusy} onForward={forwardMessage} onClose={() => { if (!forwardBusy) setForwardingMessage(null); }} />}
 
       {chatActionTarget && (() => {
