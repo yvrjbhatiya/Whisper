@@ -105,7 +105,7 @@ export default function AccountPage({
           ? "Current password is incorrect."
           : err.status
           ? err.message
-          : "Couldn't delete your account. Please check your connection and try again."
+          : "Couldn't delete account. Check your connection."
       );
     } finally {
       setDeletePassword("");
@@ -156,7 +156,7 @@ export default function AccountPage({
       await verifyBeforeUpdateEmail(account, email);
 
       setMessage(
-        `Verification link sent to ${email}. Open it, then return here and tap “I've verified”.`
+        `Check ${email}, then tap “I've verified”.`
       );
     } catch (err) {
       const errors = {
@@ -237,7 +237,7 @@ export default function AccountPage({
   return (
     <div className="w-full min-w-0 space-y-4">
       <section className="space-y-2">
-        <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">Manage your email address and sign-in details.</p>
+        <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">Manage your email.</p>
       <div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
         <button type="button" disabled={busy || deleting} onClick={() => { cancelDelete(); toggleEmailChange(); }} aria-expanded={open} className={rowClass}>
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300">
@@ -259,8 +259,7 @@ export default function AccountPage({
                 </h3>
 
                 <p className="text-xs leading-relaxed text-ink-500 dark:text-neutral-400">
-                  Verify your new email before it replaces
-                  your current sign-in address.
+                  Verify your new email to update it.
                 </p>
               </div>
 
@@ -367,7 +366,7 @@ export default function AccountPage({
       </section>
 
       <section className="space-y-2">
-        <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">Manage your account and associated data.</p>
+        <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">Account settings</p>
         <div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
         <button type="button" disabled={busy || deleting} onClick={() => { if (open) toggleEmailChange(); if (confirmDelete) cancelDelete(); else setConfirmDelete(true); }} aria-expanded={confirmDelete} className={rowClass}>
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-500/10 text-red-600 dark:text-red-400">
@@ -375,7 +374,7 @@ export default function AccountPage({
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold text-red-600 dark:text-red-400">Delete account</span>
-            <span className="mt-0.5 block text-xs text-ink-500 dark:text-neutral-400">Permanently delete your account and messages.</span>
+            <span className="mt-0.5 block text-xs text-ink-500 dark:text-neutral-400">Permanently delete your account.</span>
           </span>
           <FiChevronRight size={17} className={`shrink-0 text-ink-400 transition-transform ${confirmDelete ? "rotate-90" : ""}`} />
         </button>
@@ -397,10 +396,7 @@ export default function AccountPage({
                   </h3>
 
                   <p className="text-xs leading-relaxed text-ink-600 dark:text-neutral-300">
-                    This permanently deletes your account and
-                    messages for everyone. Other people will
-                    see “Account deleted”. This action cannot
-                    be undone.
+                    Your account and messages will be deleted for everyone. Others will see “Account deleted”. This cannot be undone.
                   </p>
                 </div>
 

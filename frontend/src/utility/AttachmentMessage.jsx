@@ -6,10 +6,12 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import { notify } from "../lib/notify";
 import { cacheAttachment, cachedAttachment, loadCachedAttachment } from "../lib/attachmentCache";
 import { authenticatedFetch } from "../lib/api";
+import { useConfirm } from "../lib/confirmation";
 
 const SaveImage = registerPlugin("SaveImage");
 
 function AttachmentMessage({ attachment, token, accountId, mine, onForward, onDelete, onRequestDelete, compact = false }) {
+  const confirm = useConfirm();
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
   const [preview, setPreview] = useState(false);
@@ -70,7 +72,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onDe
     download
       .then(async (blob) => {
         if (cancelled) return;
-        if (!cached && !(await cacheAttachment(accountId, attachment.id, blob)) && !cancelled) notify.error("File opened, but couldn't be saved on this device. Check available storage.");
+        if (!cached && !(await cacheAttachment(accountId, attachment.id, blob)) && !cancelled) notify.error("Couldn't save the file. Check device storage.");
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
@@ -89,7 +91,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onDe
   if (image) return <>
     <button type="button" aria-label="Open image preview" className={compact ? "block w-full" : ""} onClick={(event) => { event.stopPropagation(); setPreview(true); }}><img src={url} alt={attachment.name} className={compact ? "h-24 w-full rounded-lg object-cover sm:h-28" : "max-h-64 max-w-full rounded-lg object-contain"} /></button>
     {preview && createPortal(<div role="dialog" aria-modal="true" aria-label="Image preview" className="fixed inset-0 z-[90] flex flex-col bg-black/95 text-white" onClick={(event) => event.stopPropagation()}>
-      <header className="flex items-center gap-2 px-4 pt-[calc(var(--safe-top)+0.75rem)] pb-3"><button type="button" aria-label="Close image" onClick={() => setPreview(false)} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiX size={21} /></button><span className="min-w-0 flex-1 truncate text-sm font-semibold">{attachment.name}</span><button type="button" onClick={saveImage} aria-label="Save image" title="Save image" className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiDownload size={20} /></button><button type="button" aria-label="Forward image" title="Forward image" onClick={() => { setPreview(false); onForward?.(); }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiShare2 size={20} /></button><button type="button" aria-label="Delete image" title="Delete image" onClick={() => { if (onRequestDelete) { setPreview(false); onRequestDelete(); } else if (window.confirm("Remove this image from your view?")) { setPreview(false); onDelete?.(); } }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiTrash2 size={20} /></button></header>
+      <header className="flex items-center gap-2 px-4 pt-[calc(var(--safe-top)+0.75rem)] pb-3"><button type="button" aria-label="Close image" onClick={() => setPreview(false)} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiX size={21} /></button><span className="min-w-0 flex-1 truncate text-sm font-semibold">{attachment.name}</span><button type="button" onClick={saveImage} aria-label="Save image" title="Save image" className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiDownload size={20} /></button><button type="button" aria-label="Forward image" title="Forward image" onClick={() => { setPreview(false); onForward?.(); }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiShare2 size={20} /></button><button type="button" aria-label="Delete image" title="Delete image" onClick={async () => { if (onRequestDelete) { setPreview(false); onRequestDelete(); } else if (await confirm({ title: "Remove image?", description: "Remove this image for you? Others keep their copy.", confirmLabel: "Remove image" })) { setPreview(false); onDelete?.(); } }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiTrash2 size={20} /></button></header>
       <div className="flex min-h-0 flex-1 items-center justify-center px-4 pb-[calc(var(--safe-bottom)+1rem)]"><img src={url} alt={attachment.name} className="max-h-full max-w-full object-contain" /></div>
     </div>, document.body)}
   </>;

@@ -200,7 +200,8 @@ io.on("connection", (socket) => {
       const peer = peerId && await User.findById(peerId).select("blockedUsers isDeleted");
       const sender = await User.findById(userId).select("blockedUsers");
       if (!peer || peer.isDeleted) return reject("This account has been deleted.");
-      if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("This conversation is unavailable.");
+      if ((sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("You blocked this user. Unblock them to send messages.");
+      if ((peer?.blockedUsers || []).some((id) => String(id) === userId)) return reject("This user blocked you. You can't send messages.");
     }
     if (clientMessageId) {
       const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
@@ -251,6 +252,16 @@ io.on("connection", (socket) => {
     sendPush(room, userId);
   });
 
+  const directBlockMessage = async (room) => {
+    if (!room.isDirect) return null;
+    const peerId = room.members.find((id) => String(id) !== userId);
+    const [peer, sender] = await Promise.all([User.findById(peerId).select("blockedUsers isDeleted"), User.findById(userId).select("blockedUsers")]);
+    if (!peer || peer.isDeleted) return "This account has been deleted.";
+    if ((sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return "You blocked this user. Unblock them to send messages.";
+    if ((peer.blockedUsers || []).some((id) => String(id) === userId)) return "This user blocked you. You can't send messages.";
+    return null;
+  };
+
   handle("reactMessage", async ({ messageId, emoji, action }) => {
     const reaction = String(emoji || "").trim();
     if (!reaction || reaction.length > 64) return;
@@ -258,6 +269,8 @@ io.on("connection", (socket) => {
     if (!message || message.deleted) return;
     const room = await Room.findOne({ roomName: message.room });
     if (!room?.members.some((id) => String(id) === userId)) return;
+    const blockMessage = await directBlockMessage(room);
+    if (blockMessage) return fail(blockMessage);
     // Compare the version on update so simultaneous reactions do not overwrite
     // one another. Retry using the latest state if another update won the race.
     for (let attempt = 0; attempt < 8; attempt++) {
@@ -293,7 +306,9 @@ io.on("connection", (socket) => {
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
       const [peer, sender] = await Promise.all([User.findById(peerId).select("blockedUsers isDeleted"), User.findById(userId).select("blockedUsers")]);
-      if (!peer || peer.isDeleted || (peer.blockedUsers || []).some((id) => String(id) === userId) || (sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("This conversation is unavailable.");
+      if (!peer || peer.isDeleted) return fail("This account has been deleted.");
+      if ((sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("You blocked this user. Unblock them to send messages.");
+      if ((peer.blockedUsers || []).some((id) => String(id) === userId)) return fail("This user blocked you. You can't send messages.");
     }
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const voice = await Voice.create({ room: data.room, userId: socket.data.user._id, data: audio, mimeType, size: audio.length });
@@ -340,7 +355,8 @@ io.on("connection", (socket) => {
       const peer = peerId && await User.findById(peerId).select("blockedUsers isDeleted");
       const sender = await User.findById(userId).select("blockedUsers");
       if (!peer || peer.isDeleted) return reject("This account has been deleted.");
-      if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("This conversation is unavailable.");
+      if ((sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("You blocked this user. Unblock them to send messages.");
+      if ((peer?.blockedUsers || []).some((id) => String(id) === userId)) return reject("This user blocked you. You can't send messages.");
     }
     const clientMessageId = typeof data?.clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(data.clientMessageId) ? data.clientMessageId : undefined;
     if (clientMessageId) {
@@ -402,6 +418,8 @@ io.on("connection", (socket) => {
     const room = await Room.findOne({ roomName: message.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room)) return;
     if (!canSendToRoom(room, userId)) return fail("An admin has restricted your ability to send messages in this room.");
+    const blockMessage = await directBlockMessage(room);
+    if (blockMessage) return fail(blockMessage);
     if (message.voice?.id) return fail("Voice messages can't be edited.");
     const nextText = text?.trim();
     if (!nextText || nextText.length > 2000) return fail("Messages must be between 1 and 2000 characters.");

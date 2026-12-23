@@ -150,12 +150,12 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
         if (current.microphone !== "granted") {
           const result = await MicrophonePermission.requestPermissions();
           holdingRef.current = false;
-          if (result.microphone !== "granted") return notify.error("Allow microphone access when prompted. If Android no longer asks, enable Microphone in Whisper's app settings.", { title: "Microphone permission needed" });
+          if (result.microphone !== "granted") return notify.error("Allow microphone access. If blocked, enable it in app settings.", { title: "Microphone permission needed" });
           return notify.info("Microphone access is ready. Hold the microphone again to record.", { title: "Microphone allowed" });
         }
       } catch {
         holdingRef.current = false;
-        return notify.error("Couldn't check microphone access. Open Whisper's app settings and allow Microphone.", { title: "Microphone unavailable" });
+        return notify.error("Allow microphone access in Whisper's app settings.", { title: "Microphone unavailable" });
       }
       if (!holdingRef.current) return;
     }
@@ -230,7 +230,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
         });
       }
       if (!socket.connected) {
-        return notify.error("Your voice message wasn't sent. Check your connection and try again.", {
+        return notify.error("Voice message not sent. Check your connection.", {
           title: "Can't send right now",
           icon: "offline",
           toastId: "not-connected",
@@ -347,7 +347,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
       socket.timeout(30000).emit("sendAttachment", { room: transfer.room, file: bytes, name: transfer.file.name, mimeType: transfer.file.type, clientMessageId: transfer.id }, (error, result) => {
         if (error || !result?.ok) {
           setFileTransfer({ ...transfer, status: "failed" });
-          notify.error(result?.error || "Upload not confirmed. Tap retry; Whisper will avoid sending duplicates.", { title: "File not confirmed" });
+          notify.error(result?.error || "Upload not confirmed. Tap retry.", { title: "File not confirmed" });
           return;
         }
         setFileTransfer(null);

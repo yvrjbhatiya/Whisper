@@ -80,11 +80,13 @@ function ToastBody({ closeToast, variant, title, message, icon, action }) {
         )}
       </div>
 
-      {!loading && closeToast && (
-        <button type="button" className="wt-close" aria-label="Dismiss notification" onClick={closeToast}>
-          <FiX size={14} strokeWidth={2.6} />
-        </button>
-      )}
+      <div className="wt-trailing">
+        {!loading && closeToast && (
+          <button type="button" className="wt-close" aria-label="Dismiss notification" onClick={closeToast}>
+            <FiX size={15} strokeWidth={2.2} />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -196,7 +198,7 @@ export function Toaster() {
       autoClose={DURATION.info}
       pauseOnHover
       pauseOnFocusLoss={false}
-      closeOnClick
+      closeOnClick={false}
       draggable
       icon={false}
       closeButton={false}

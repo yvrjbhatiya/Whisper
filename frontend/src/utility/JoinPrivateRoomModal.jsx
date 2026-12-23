@@ -1,5 +1,6 @@
 
 import { useState } from "react";
+import { FiLogIn } from "react-icons/fi";
 import Modal, { fieldClass, primaryBtn, ghostBtn } from "./Modal";
 import { apiFetch } from "../lib/api";
 import RoomIcon from "./RoomIcon";
@@ -30,8 +31,9 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
 
   return (
     <Modal
+      icon={FiLogIn}
       title="Join private room"
-      subtitle="Find the room with its ID, then enter its password."
+      subtitle="Find a room using its ID."
       onClose={busy ? () => {} : onClose}
     >
       <form onSubmit={handleSubmit} className="w-full space-y-5">
@@ -62,7 +64,7 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
           />
 
           <p className="text-xs text-ink-400 dark:text-neutral-500">
-            Enter the 8-character invitation ID.
+            8-character room ID.
           </p>
         </div>
 
@@ -91,12 +93,12 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
         </>}
 
         {/* Actions */}
-        <div className="flex flex-col-reverse gap-2 border-t border-fog-200 pt-4 dark:border-white/10 sm:flex-row sm:justify-end">
+        <div className="flex gap-2 border-t border-fog-200 pt-4 dark:border-white/10">
           <button
             type="button"
             disabled={busy}
             onClick={room ? () => { setRoom(null); setPassword(""); setError(""); } : onClose}
-            className={`${ghostBtn} w-full sm:w-auto`}
+            className={`${ghostBtn} min-h-11 flex-1 px-4 text-sm`}
           >
             {room ? "Back" : "Cancel"}
           </button>
@@ -104,7 +106,7 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
           <button
             disabled={!isValid || busy}
             type="submit"
-            className={`${primaryBtn} w-full p-2 sm:w-auto disabled:cursor-not-allowed disabled:opacity-50`}
+            className={`${primaryBtn} min-h-11 flex-[2] px-4 text-sm disabled:cursor-not-allowed disabled:opacity-50`}
           >
             {busy ? "Please wait…" : room ? "Join room" : "Find room"}
           </button>

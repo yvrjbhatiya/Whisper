@@ -3,10 +3,12 @@ import { FiChevronLeft, FiChevronRight, FiFileText, FiHardDrive, FiTrash2 } from
 import { apiFetch } from "../lib/api";
 import { clearCachedAttachments, removeCachedAttachment } from "../lib/attachmentCache";
 import { notify } from "../lib/notify";
+import { useConfirm } from "../lib/confirmation";
 
 const sizeLabel = (size) => size >= 1024 * 1024 ? `${(size / (1024 * 1024)).toFixed(2)} MB` : `${(size / 1024).toFixed(1)} KB`;
 
 export default function StoragePage({ user, token, rooms }) {
+  const confirm = useConfirm();
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -44,7 +46,7 @@ export default function StoragePage({ user, token, rooms }) {
 
   const removeSelected = async () => {
     const chosen = groupFiles.filter((file) => selected.has(file.id));
-    if (!chosen.length || !window.confirm(`Remove ${chosen.length} selected ${chosen.length === 1 ? "file" : "files"} from your chats and Whisper downloads on this device? Other people keep their copies, and files saved outside Whisper are not deleted.`)) return;
+    if (!chosen.length || !(await confirm({ title: "Remove selected files?", description: `Remove ${chosen.length} ${chosen.length === 1 ? "file" : "files"} from your chats and Whisper downloads? Others and files saved outside Whisper are unaffected.`, confirmLabel: "Remove files" }))) return;
     setBusy(true);
     let removed = 0;
     let localFailures = 0;
@@ -64,9 +66,9 @@ export default function StoragePage({ user, token, rooms }) {
 
   const card = "rounded-2xl border border-fog-200 bg-white dark:border-white/10 dark:bg-coal-raised";
   return <div className="space-y-4">
-    <p className="text-sm leading-relaxed text-ink-500 dark:text-neutral-400">See files you sent and received. Sizes show shared file data; downloaded copies are stored on this device.</p>
+    <p className="text-sm leading-relaxed text-ink-500 dark:text-neutral-400">Shared file sizes by chat. Downloads stay on this device.</p>
     <button type="button" disabled={busy} onClick={async () => {
-      if (!window.confirm("Remove all Whisper downloads for this account from this device? Messages and files saved outside Whisper will remain. You can download them again.")) return;
+      if (!(await confirm({ title: "Clear device downloads?", description: "Remove Whisper downloads on this device? Messages and files saved elsewhere stay.", confirmLabel: "Clear downloads" }))) return;
       setBusy(true);
       try { await clearCachedAttachments(user.id); notify.success("Whisper downloads removed from this device."); }
       catch { notify.error("Couldn't clear downloads on this device."); }

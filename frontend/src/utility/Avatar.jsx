@@ -1,10 +1,13 @@
-import { memo } from "react";
+import { memo, useId } from "react";
 import { getAvatar } from "../lib/avatars";
 
 // Shows the picked avatar. Until one is known (still loading, or never chosen)
 // it shows a neutral silhouette instead of initials.
 function Avatar({ avatar, size = 32, className = "" }) {
   const picked = getAvatar(avatar);
+  const uid = useId().replace(/:/g, "");
+  const depth = `avatar-depth-${uid}`;
+  const shade = `avatar-shade-${uid}`;
 
   if (picked) {
     return (
@@ -14,7 +17,10 @@ function Avatar({ avatar, size = 32, className = "" }) {
         style={{ width: size, height: size, background: picked.bg,}}
       >
         <svg viewBox="0 0 64 64" width="100%" height="100%" role="img" aria-label={picked.label}>
-          {picked.art}
+          <defs><filter id={depth} x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="2" stdDeviation="1.4" floodColor="#553b43" floodOpacity=".2" /></filter><radialGradient id={shade} cx="32%" cy="20%" r="82%"><stop offset="0" stopColor="#fff" stopOpacity=".24" /><stop offset=".55" stopColor="#fff" stopOpacity="0" /><stop offset="1" stopColor="#6c4652" stopOpacity=".16" /></radialGradient></defs>
+          <g filter={`url(#${depth})`}>{picked.art}</g>
+          <circle cx="32" cy="32" r="32" fill={`url(#${shade})`} />
+          <path d="M13 18 Q18 9 28 8" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" opacity=".24" />
         </svg>
       </span>
     );

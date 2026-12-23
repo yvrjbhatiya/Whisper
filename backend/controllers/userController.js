@@ -6,6 +6,7 @@ const mongoose = require("mongoose");
 const AVATARS = require("../config/avatars");
 const { verifyFirebaseToken, firebaseAuth } = require("../config/firebaseAdmin");
 const DeviceToken = require("../models/DeviceToken");
+const { userRoom } = require("../config/socketRooms");
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
@@ -209,6 +210,7 @@ exports.toggleBlock = async (req, res) => {
       ? req.user.blockedUsers.filter((id) => String(id) !== String(target._id))
       : [...(req.user.blockedUsers || []), target._id];
     await req.user.save();
+    req.app.get("io")?.to([userRoom(req.user._id), userRoom(target._id)]).emit("directBlockUpdated");
     res.json({ blocked: !alreadyBlocked, user: publicUser(req.user) });
   } catch { res.status(500).json({ error: "Couldn't update this privacy setting." }); }
 };

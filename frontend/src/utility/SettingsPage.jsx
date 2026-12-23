@@ -30,31 +30,31 @@ import { requestPushPermission } from "../lib/pushNotifications";
 const helpTopics = [
   [
     "How do I send a direct message?",
-    "Open the sidebar, choose New message, and enter the person's username. They can accept or decline your request under Requests. Once accepted, open the chat and send a message.",
+    "Tap +, find a username, and send a request. Chat after they accept.",
   ],
   [
     "How do I create or join a room?",
-    "Open the sidebar and choose Private room to create one. To join, choose Join with ID and enter the room ID and password shared with you.",
+    "Choose Private room to create one, or Join with ID to enter its ID and password.",
   ],
   [
     "How do I send a voice message or file?",
-    "Open a chat. Hold the microphone to record and release to send. Use the paperclip to choose a photo, PDF, or text file up to 3 MB.",
+    "Hold the microphone to record. Tap the paperclip to send a file up to 3 MB.",
   ],
   [
     "How do I reply, react, or search?",
-    "Tap a message for reply and reaction options. Use Search this chat to find messages already loaded in the conversation. Use the sidebar search to find a conversation.",
+    "Tap a message to reply. Hold it to react. Use search to find chats or messages.",
   ],
   [
     "How do I clear chat history?",
-    "Press and hold a conversation in the home screen or sidebar, then confirm Clear history. This clears it for you; other members retain their messages.",
+    "Open the chat profile and select Clear chat. Only your history is cleared.",
   ],
   [
     "How do I reset my password?",
-    "On the sign-in screen, tap Forgot password, enter the email linked to your Firebase account, and follow the reset link in your email.",
+    "Tap Forgot password on the sign-in screen and follow the email link.",
   ],
   [
     "How do I block someone?",
-    "Open their profile and tap Block user. You can manage blocked accounts in Settings → Privacy. Blocking does not hide messages in shared rooms.",
+    "Tap Block user on their profile. Shared room messages remain visible.",
   ],
 ];
 
@@ -100,7 +100,7 @@ export default function SettingsPage({
       .catch(() => {
         if (!cancelled)
           setBlockedError(
-            "Could not load blocked users. Please reopen Privacy to try again.",
+            "Couldn't load blocked users. Reopen Privacy to retry.",
           );
       });
     return () => {
@@ -184,7 +184,7 @@ export default function SettingsPage({
     try {
       const result = await requestPushPermission();
       if (result === "granted") notify.success("Phone notifications are enabled.");
-      else notify.error("Allow notifications when prompted. If Android no longer asks, enable them in Whisper's app settings.");
+      else notify.error("Allow notifications. If blocked, enable them in app settings.");
     } catch { notify.error("Couldn't check phone notification permission. Please try again."); }
     finally { setBusy(false); }
   };
@@ -308,7 +308,7 @@ export default function SettingsPage({
             {section === "notifications" && (
               <>
                 <p className={muted}>
-                  {"Android push alerts show the sender or room name without message content."}
+                  {"Android alerts show names, not message text."}
                 </p>
                 {Capacitor.getPlatform() === "android" && <button type="button" disabled={busy} onClick={enablePhoneNotifications} className={button}>Check phone notification permission</button>}
                 <div
@@ -367,11 +367,11 @@ export default function SettingsPage({
             )}
             {section === "appearance" && (
               <>
-                <p className={muted}>Choose how Whisper looks on this device.</p>
+                <p className={muted}>Choose a theme.</p>
                 <div className="space-y-1 rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
                   {[
-                    ["Light", "Clean and bright appearance", false, FiSun],
-                    ["Dark", "Soft and comfortable appearance", true, FiMoon],
+                    ["Light", "Light theme", false, FiSun],
+                    ["Dark", "Dark theme", true, FiMoon],
                   ].map(([label, description, dark, Icon]) => {
                     const selected = isDarkTheme === dark;
                     return (
@@ -402,7 +402,7 @@ export default function SettingsPage({
               <>
                 {heading(
                   "Account security",
-                  "Send a password reset link to your registered email.",
+                  "Reset your password by email.",
                 )}
                 <div className={`${card} space-y-4`}>
                   <div className="flex items-center gap-3">
@@ -427,7 +427,7 @@ export default function SettingsPage({
                   </button>
                 </div>
                 <hr className="border-fog-200 dark:border-white/10" />
-                {heading("Blocked users", "Manage accounts you have blocked.")}
+                {heading("Blocked users", "Manage blocked accounts.")}
                 <div className={`${card} space-y-3`}>
                   {blockedError && (
                     <p role="alert" className="text-sm text-red-500">
@@ -475,7 +475,7 @@ export default function SettingsPage({
               <>
                 <p className={muted}>
                   {
-                    "Whisper brings direct messages, voice messages and rooms together."
+                    "Chats, voice messages and private rooms."
                   }
                 </p>
                 <div
@@ -539,7 +539,7 @@ export default function SettingsPage({
             )}
             {section === "help" && (
               <>
-                <p className={muted}>{"Quick guides to using Whisper."}</p>
+                <p className={muted}>{"Quick guides."}</p>
                 <div className="space-y-3">
                   {helpTopics.map(([question, answer]) => (
                     <details key={question} className={`${card} group`}>

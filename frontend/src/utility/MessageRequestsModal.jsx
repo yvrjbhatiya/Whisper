@@ -4,8 +4,6 @@ import {
   FiRefreshCw,
   FiX,
   FiClock,
-  FiInbox,
-  FiSend,
 } from "react-icons/fi";
 
 import Modal from "./Modal";
@@ -381,7 +379,7 @@ export default function MessageRequestsModal({
             <div
               role="status"
               className="
-                flex min-h-44 flex-col
+                flex flex-col
                 items-center justify-center
                 gap-3 py-6
               "
@@ -424,22 +422,6 @@ export default function MessageRequestsModal({
                 gap-3 px-4 py-6 text-center
               "
             >
-              <div
-                className="
-                  grid h-14 w-14 place-items-center
-                  rounded-2xl bg-fog-100
-                  text-iris-500
-                  dark:bg-white/5
-                  dark:text-iris-300
-                "
-              >
-                {activeTab === "received" ? (
-                  <FiInbox size={24} />
-                ) : (
-                  <FiSend size={24} />
-                )}
-              </div>
-
               <div className="space-y-1">
                 <h3
                   className="

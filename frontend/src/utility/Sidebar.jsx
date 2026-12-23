@@ -287,14 +287,6 @@ function Sidebar({
           <ul className="space-y-2">{filteredRooms.map(renderRow)}</ul>
         ) : (
           <div className="flex flex-col items-center justify-center px-1 py-3 text-center">
-            <div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-fog-100 dark:bg-coal-raised">
-              {activeFilter === "private" ? (
-                <FiLock size={23} className="text-ember-500" />
-              ) : (
-                <FiMessageCircle size={23} className="text-iris-500" />
-              )}
-            </div>
-
             <p className="text-sm font-semibold">{hasQuery ? "No matching conversations" : activeFilter === "private" ? "No private rooms yet" : "No direct chats yet"}</p>
 
             {hasQuery && <p className="mt-1 text-xs text-ink-600/75 dark:text-neutral-300/80">Try another search term.</p>}

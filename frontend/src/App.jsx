@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { Capacitor, SystemBars, SystemBarsStyle } from "@capacitor/core";
 import Chat from "./components/Chat";
 import LoginForm from "./components/LoginForm";
 import LoadingScreen from "./components/LoadingScreen";
+import ConfirmationProvider from "./utility/ConfirmationProvider";
 import { notify, Toaster } from "./lib/notify";
 import useViewportHeight from "./lib/useViewportHeight";
 import { apiFetch } from "./lib/api";
@@ -77,7 +79,7 @@ function App() {
         let data = await apiFetch("/api/users/me", { token });
         if (firebaseUser.emailVerified && firebaseUser.email && data?.user?.email?.toLowerCase() !== firebaseUser.email.toLowerCase()) {
           try { data = await apiFetch("/api/users/me/sync-email", { method: "POST", token }); }
-          catch (error) { notify.fail(error, "Couldn't sync your verified email. Open your profile to try again."); }
+          catch (error) { notify.fail(error, "Couldn't sync your email. Try again in Account."); }
         }
         if (!cancelled && epoch === authEpoch.current && firebaseAuth.currentUser === firebaseUser && data?.user) {
           const next = { token, user: data.user };
@@ -126,6 +128,11 @@ function App() {
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", isDarkTheme ? "#25272d" : "#f7f8fc");
+
+    if (Capacitor.getPlatform() === "android") {
+      SystemBars.setStyle({ style: isDarkTheme ? SystemBarsStyle.Dark : SystemBarsStyle.Light })
+        .catch((error) => console.error("Couldn't update Android system bar style:", error));
+    }
   }, [isDarkTheme]);
 
   // Any request (or the socket) can report an expired/invalid session – sign out once, with a clear message.
@@ -182,7 +189,7 @@ function App() {
       listener = await addUpdateProgressListener((progress) => setUpdateProgress(progress));
       const result = await downloadAndInstallAndroidUpdate(androidUpdate);
       if (result?.needsInstallPermission) {
-        notify.info("Allow Whisper to install unknown apps, then tap Download & install again.", {
+        notify.info("Allow app installs, then tap Download & install again.", {
           title: "Permission needed",
         });
       }
@@ -229,7 +236,7 @@ function App() {
   );
 
   return (
-    <>
+    <ConfirmationProvider>
       {screen}
       {androidUpdate && (
         <div className="fixed inset-0 z-[70] grid place-items-center bg-ink-950/45 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="update-title">
@@ -268,7 +275,7 @@ function App() {
         </div>
       )}
       <Toaster />
-    </>
+    </ConfirmationProvider>
   );
 }
 

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { FiLock } from "react-icons/fi";
 import { notify } from "../lib/notify";
 import Modal, { fieldClass, primaryBtn, ghostBtn } from "./Modal";
 
@@ -18,14 +19,14 @@ function CreatePrivateRoomModal({ createPrivateRoom, onClose }) {
   };
 
   return (
-    <Modal title="New private room" subtitle="Share the room ID and password only with people you want to invite." onClose={onClose}>
-      <form onSubmit={submit} className="space-y-3">
-        <input autoFocus maxLength={30} value={roomName} onChange={(e) => setRoomName(e.target.value)} placeholder="Room name" aria-label="Room name" className={fieldClass} />
-        <textarea maxLength={280} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="About this room (optional)" aria-label="About this room" rows={3} className={`${fieldClass} resize-none`} />
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={6} placeholder="Private-room password" aria-label="Private-room password" className={fieldClass} />
-        <div className="flex justify-end gap-2 pt-2">
-          <button type="button" onClick={onClose} className={ghostBtn}>Cancel</button>
-          <button type="submit" className={primaryBtn}>Create room</button>
+    <Modal icon={FiLock} title="New private room" subtitle="Create a space for your group." onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="space-y-2"><label htmlFor="create-room-name" className="block text-sm font-semibold">Room name</label><input id="create-room-name" autoFocus maxLength={30} value={roomName} onChange={(e) => setRoomName(e.target.value)} placeholder="Name your room" className={fieldClass} /></div>
+        <div className="space-y-2"><label htmlFor="create-room-description" className="block text-sm font-semibold">About <span className="font-normal text-ink-500 dark:text-neutral-400">(optional)</span></label><textarea id="create-room-description" maxLength={280} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What's this room for?" rows={2} className={`${fieldClass} resize-none`} /></div>
+        <div className="space-y-2"><label htmlFor="create-room-password" className="block text-sm font-semibold">Room password</label><input id="create-room-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={6} placeholder="At least 6 characters" className={fieldClass} /></div>
+        <div className="flex gap-2 border-t border-fog-200 pt-4 dark:border-white/10">
+          <button type="button" onClick={onClose} className={`${ghostBtn} min-h-11 flex-1 px-4 text-sm`}>Cancel</button>
+          <button type="submit" className={`${primaryBtn} min-h-11 flex-[2] px-4 text-sm`}>Create room</button>
         </div>
       </form>
     </Modal>

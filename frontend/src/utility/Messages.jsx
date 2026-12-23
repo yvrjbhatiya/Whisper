@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   FiArrowDown,
-  FiHash,
   FiTrash2,
   FiEdit2,
   FiCheck,
@@ -324,11 +323,7 @@ function Messages({
           {/* Empty state */}
           {!loading && visibleMessages.length === 0 && (
             <div className="flex min-h-[55vh] w-full flex-col items-center justify-center px-4 text-center animate-fade">
-              <div className="mb-5 grid h-20 w-20 place-items-center rounded-3xl border border-iris-500/10 bg-iris-500/10 text-iris-500">
-                <FiHash size={32} />
-              </div>
-
-              <h3 className="font-display text-2xl font-bold tracking-tight text-ink-900 dark:text-white">
+              <h3 className="text-sm font-semibold text-ink-900 dark:text-white">
                 {search ? "No matching messages" : `Welcome to #${currentRoom}`}
               </h3>
 
@@ -338,11 +333,6 @@ function Messages({
                   : "This is your space. Start a conversation and make it yours."}
               </p>
 
-              {!search && (
-                <div className="mt-5 rounded-full border border-fog-200 bg-white px-4 py-2 text-xs font-medium text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">
-                  Say hello 👋
-                </div>
-              )}
             </div>
           )}
 

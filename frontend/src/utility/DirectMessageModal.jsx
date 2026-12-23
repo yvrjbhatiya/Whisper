@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import { FiMessageCircle } from "react-icons/fi";
 import { apiFetch } from "../lib/api";
 import Avatar from "./Avatar";
 import Modal, { fieldClass, primaryBtn, ghostBtn } from "./Modal";
 
 const labels = { new: "Send request", incoming: "View request", outgoing: "View sent request", accepted: "Open chat", unavailable: "Request unavailable" };
 
-export default function DirectMessageModal({ token, initialUsername = "", onStart, onClose }) {
+export default function DirectMessageModal({ token, initialUsername = "", initialResult = null, onStart, onClose }) {
   const [username, setUsername] = useState(initialUsername);
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState(initialResult);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const sequence = useRef(0);
@@ -27,7 +28,7 @@ export default function DirectMessageModal({ token, initialUsername = "", onStar
     finally { if (request === sequence.current) setBusy(false); }
   };
 
-  return <Modal title="New chat" subtitle="Enter the exact Whisper username to find someone." onClose={busy ? () => {} : onClose}>
+  return <Modal icon={FiMessageCircle} title="New message" subtitle="Find someone by username." onClose={busy ? () => {} : onClose}>
     <form onSubmit={async (event) => {
       event.preventDefault();
       if (busy) return;
@@ -42,9 +43,9 @@ export default function DirectMessageModal({ token, initialUsername = "", onStar
       {busy && <p role="status" className="text-sm text-ink-500 dark:text-neutral-400">Please wait…</p>}
       {result && <div className="flex items-center gap-3 rounded-xl border border-fog-200 bg-fog-50 p-3 dark:border-white/10 dark:bg-white/5">
         <Avatar avatar={result.user.avatar} size={48} />
-        <div className="min-w-0"><p className="truncate text-sm font-semibold">{result.user.displayName}</p><p className="truncate text-xs text-ink-500 dark:text-neutral-400">@{result.user.username}</p><p className="mt-1 text-xs text-ink-500 dark:text-neutral-400">{result.status === "new" ? "They can accept or decline your request." : result.status === "incoming" ? "They have already sent you a request." : result.status === "outgoing" ? "Your request is waiting for their response." : result.status === "accepted" ? "You already have a chat with this person." : "A request cannot be sent right now."}</p></div>
+        <div className="min-w-0"><p className="truncate text-sm font-semibold">{result.user.displayName}</p><p className="truncate text-xs text-ink-500 dark:text-neutral-400">@{result.user.username}</p><p className="mt-1 text-xs text-ink-500 dark:text-neutral-400">{result.status === "new" ? "They can accept or decline." : result.status === "incoming" ? "They sent you a request." : result.status === "outgoing" ? "Request pending." : result.status === "accepted" ? "Chat already exists." : "Request unavailable."}</p></div>
       </div>}
-      <div className="flex justify-end gap-2 pt-1"><button type="button" disabled={busy} onClick={onClose} className={`${ghostBtn} px-3 py-2 text-sm disabled:opacity-50`}>Cancel</button><button type="submit" disabled={busy || !username.trim() || result?.status === "unavailable"} className={`${primaryBtn} px-4 py-2 text-sm`}>{result ? labels[result.status] || "Continue" : "Find user"}</button></div>
+      <div className="flex gap-2 border-t border-fog-200 pt-4 dark:border-white/10"><button type="button" disabled={busy} onClick={onClose} className={`${ghostBtn} min-h-11 flex-1 px-4 text-sm disabled:opacity-50`}>Cancel</button><button type="submit" disabled={busy || !username.trim() || result?.status === "unavailable"} className={`${primaryBtn} min-h-11 flex-[2] px-4 text-sm`}>{result ? labels[result.status] || "Continue" : "Find user"}</button></div>
     </form>
   </Modal>;
 }

@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import { FiChevronDown, FiFileText, FiHardDrive, FiTrash2 } from "react-icons/fi";
 import AttachmentMessage from "./AttachmentMessage";
+import { useConfirm } from "../lib/confirmation";
 
 export default function RoomSharedContent({ roomName, messages, loading, token, viewerId, onForward, onHide }) {
+  const confirm = useConfirm();
   const [section, setSection] = useState("media");
   const [storageOpen, setStorageOpen] = useState(false);
   const [busyId, setBusyId] = useState("");
@@ -12,7 +14,7 @@ export default function RoomSharedContent({ roomName, messages, loading, token, 
   const links = visible.flatMap((message) => (message.text?.match(/https?:\/\/[^\s<>]+/gi) || []).map((url, index) => ({ id: `${message._id}-${index}`, url })));
   const stored = visible.filter((message) => message.attachment?.id || message.voice?.id);
   const remove = async (message) => {
-    if (busyId || !window.confirm("Remove this item from your view? Other room members keep their copy.")) return;
+    if (busyId || !(await confirm({ title: "Remove item?", description: "Remove this item for you? Others keep their copy.", confirmLabel: "Remove item" }))) return;
     setBusyId(message._id);
     try { await onHide(message); } finally { setBusyId(""); }
   };
@@ -25,7 +27,7 @@ export default function RoomSharedContent({ roomName, messages, loading, token, 
     </div>
     <div className="mt-3 border-t border-fog-200 pt-2 dark:border-white/10">
       <button type="button" aria-expanded={storageOpen} onClick={() => setStorageOpen((open) => !open)} className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-fog-100 dark:hover:bg-white/5"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300"><FiHardDrive size={18} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Manage storage</span><span className="block text-xs text-ink-500 dark:text-neutral-400">{stored.length} shared {stored.length === 1 ? "item" : "items"}</span></span><FiChevronDown className={`transition-transform ${storageOpen ? "rotate-180" : ""}`} /></button>
-      {storageOpen && <div className="space-y-2 px-2 pb-2 pt-3"><p className="text-xs text-ink-500 dark:text-neutral-400">Removing an item affects your view and Whisper's download on this device. Other members and files saved outside Whisper are unaffected.</p>{loading ? <p className="text-xs">Loading storage…</p> : stored.length ? stored.map((item) => <div key={item._id} className="flex items-center gap-3 rounded-xl bg-fog-50 p-2.5 dark:bg-white/5"><FiFileText size={18} className="shrink-0 text-ink-500" /><span className="min-w-0 flex-1 truncate text-xs font-medium sm:text-sm">{item.attachment?.name || "Voice message"}</span><button type="button" disabled={Boolean(busyId)} onClick={() => remove(item)} aria-label={`Remove ${item.attachment?.name || "voice message"} for me`} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-red-500 hover:bg-red-500/10 disabled:opacity-50"><FiTrash2 size={16} /></button></div>) : <p className="py-4 text-center text-xs text-ink-500 dark:text-neutral-400">No shared files or voice messages.</p>}</div>}
+      {storageOpen && <div className="space-y-2 px-2 pb-2 pt-3"><p className="text-xs text-ink-500 dark:text-neutral-400">Remove for you. Others and files saved outside Whisper stay.</p>{loading ? <p className="text-xs">Loading storage…</p> : stored.length ? stored.map((item) => <div key={item._id} className="flex items-center gap-3 rounded-xl bg-fog-50 p-2.5 dark:bg-white/5"><FiFileText size={18} className="shrink-0 text-ink-500" /><span className="min-w-0 flex-1 truncate text-xs font-medium sm:text-sm">{item.attachment?.name || "Voice message"}</span><button type="button" disabled={Boolean(busyId)} onClick={() => remove(item)} aria-label={`Remove ${item.attachment?.name || "voice message"} for me`} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-red-500 hover:bg-red-500/10 disabled:opacity-50"><FiTrash2 size={16} /></button></div>) : <p className="py-4 text-center text-xs text-ink-500 dark:text-neutral-400">No shared files or voice messages.</p>}</div>}
     </div>
   </section>;
 }

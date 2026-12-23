@@ -19,6 +19,7 @@ import {
 import { LuPin } from "react-icons/lu";
 import { notify, isRetryable } from "../lib/notify";
 import { apiFetch } from "../lib/api";
+import { useConfirm } from "../lib/confirmation";
 import { formatLastSeen, formatTime } from "../lib/config";
 import socket from "../socket";
 import Sidebar from "../utility/Sidebar";
@@ -31,6 +32,8 @@ import SettingsPage from "../utility/SettingsPage";
 import { removeCachedAttachment } from "../lib/attachmentCache";
 import { currentSessionToken, isFirebaseToken, reportUnauthorized, sessionIsInvalid } from "../lib/sessionToken";
 import ContactPage from "../utility/ContactPage";
+import ConfirmationDialog from "../utility/ConfirmationDialog";
+import RoomMemberPage from "../utility/RoomMemberPage";
 import Avatar from "../utility/Avatar";
 import RoomIcon from "../utility/RoomIcon";
 import DirectMessageModal from "../utility/DirectMessageModal";
@@ -77,6 +80,7 @@ function Chat({
   onCheckUpdate,
   onLogout,
 }) {
+  const confirm = useConfirm();
   const username = user?.username || "";
   const displayName = user?.displayName || username || "there";
 
@@ -99,6 +103,7 @@ function Chat({
   const [showProfile, setShowProfile] = useState(false);
   const [showDirectMessage, setShowDirectMessage] = useState(false);
   const [directUsername, setDirectUsername] = useState("");
+  const [directLookup, setDirectLookup] = useState(null);
   const [showRequests, setShowRequests] = useState(false);
   const [requestsInitialTab, setRequestsInitialTab] = useState("received");
   const [messageRequests, setMessageRequests] = useState([]);
@@ -114,17 +119,22 @@ function Chat({
     readCache("whisperProfiles", {}),
   );
   const [viewProfileId, setViewProfileId] = useState(null);
+  const [profileRoom, setProfileRoom] = useState("");
   const [editingMessage, setEditingMessage] = useState(null);
   const [replyingTo, setReplyingTo] = useState(null);
   const [forwardingMessage, setForwardingMessage] = useState(null);
   const [forwardBusy, setForwardBusy] = useState(false);
   const forwardIdsRef = useRef(new Map());
+  const deletingRoomRef = useRef(false);
   const [clearHistoryTarget, setClearHistoryTarget] = useState(null);
   const [chatActionTarget, setChatActionTarget] = useState(null);
   const [pendingChatPreferences, setPendingChatPreferences] = useState({});
   const [deletingChatForMe, setDeletingChatForMe] = useState(false);
   const [deleteHistoryTarget, setDeleteHistoryTarget] = useState(null);
   const [deletingHistory, setDeletingHistory] = useState(false);
+  const [roomConfirmation, setRoomConfirmation] = useState(null);
+  const [confirmingRoomAction, setConfirmingRoomAction] = useState(false);
+  const [roomConfirmationError, setRoomConfirmationError] = useState("");
 
   const roomRef = useRef("");
   const tokenRef = useRef(token);
@@ -421,7 +431,7 @@ function Chat({
           ...previous,
           [message.room]: {
             text: message.text || (message.attachment ? (message.attachment.mimeType?.startsWith("image/") ? "📷 Photo" : `📎 ${message.attachment.name}`) : ""),
-            voice: Boolean(message.voice),
+            voice: Boolean(message.voice?.id),
             sender: message.user || "",
             senderId: message.userId,
             timestamp: message.timestamp || new Date().toISOString(),
@@ -568,10 +578,11 @@ function Chat({
     };
     const onMessageRequestsUpdated = () => { loadRequestsRef.current(); loadRoomsRef.current(); };
     const onRoomPermissionsUpdated = () => loadRoomsRef.current();
+    const onDirectBlockUpdated = () => loadRoomsRef.current();
     const onRoomRemoved = ({ room }) => {
       if (roomRef.current === room) { setCurrentRoom(""); setMessages([]); setPrivateRoomPage(""); setViewProfileId(null); }
       loadRoomsRef.current();
-      notify.info("You were removed from the room. You can join again with its ID and password.", { title: "Removed from room" });
+      notify.info("You were removed. Rejoin with the room ID and password.", { title: "Removed from room" });
     };
     const onRoomLeft = ({ room }) => {
       if (roomRef.current === room) { setCurrentRoom(""); setMessages([]); setPrivateRoomPage(""); setViewProfileId(null); }
@@ -605,6 +616,7 @@ function Chat({
     socket.on("messageHidden", onMessageHidden);
     socket.on("messageRequestsUpdated", onMessageRequestsUpdated);
     socket.on("roomPermissionsUpdated", onRoomPermissionsUpdated);
+    socket.on("directBlockUpdated", onDirectBlockUpdated);
     socket.on("roomRemoved", onRoomRemoved);
     socket.on("roomLeft", onRoomLeft);
     socket.on("chatPreferencesUpdated", onChatPreferencesUpdated);
@@ -626,6 +638,7 @@ function Chat({
       socket.off("messageHidden", onMessageHidden);
       socket.off("messageRequestsUpdated", onMessageRequestsUpdated);
       socket.off("roomPermissionsUpdated", onRoomPermissionsUpdated);
+      socket.off("directBlockUpdated", onDirectBlockUpdated);
       socket.off("roomRemoved", onRoomRemoved);
       socket.off("roomLeft", onRoomLeft);
       socket.off("chatPreferencesUpdated", onChatPreferencesUpdated);
@@ -934,7 +947,7 @@ function Chat({
   // Sidebar: always opens the chat (also for private rooms).
   const joinRoom = (room) => {
     if (!room?.name) return;
-    if (room.kicked) { notify.info("You were removed from this room. Join again using its room ID and password.", { title: "Removed from room" }); return; }
+    if (room.kicked) { notify.info("You were removed. Rejoin with the room ID and password.", { title: "Removed from room" }); return; }
 
     if (room.name === currentRoom) {
       setDrawerOpen(false);
@@ -964,12 +977,16 @@ function Chat({
   // Android sends Back here for both the system button and the back gesture.
   // The order deliberately mirrors a navigation stack: overlay → detail → chat → home.
   const handleAndroidBack = useCallback(() => {
-      if (window.__whisperCloseMessageDelete) {
+      if (window.__whisperCloseConfirmation) {
+        window.__whisperCloseConfirmation();
+      } else if (window.__whisperCloseMessageDelete) {
         window.__whisperCloseMessageDelete();
       } else if (window.__whisperCloseImagePreview) {
         window.__whisperCloseImagePreview();
       } else if (window.__whisperCloseRoomEditor) {
         window.__whisperCloseRoomEditor();
+      } else if (roomConfirmation) {
+        if (!confirmingRoomAction) setRoomConfirmation(null);
       } else if (chatActionTarget) {
         setChatActionTarget(null);
       } else if (forwardingMessage) {
@@ -1012,6 +1029,8 @@ function Chat({
       // close the Android app accidentally.
     }, [
       clearHistoryTarget,
+      roomConfirmation,
+      confirmingRoomAction,
       chatActionTarget,
       forwardingMessage,
       forwardBusy,
@@ -1094,7 +1113,7 @@ function Chat({
       .then((data) => {
         setShowDirectMessage(false);
         loadRooms();
-        if (data.status === "accepted") enterRoom(data.room.name);
+        if (data.status === "accepted") { setViewProfileId(null); setProfileRoom(""); enterRoom(data.room.name); }
         else {
           loadRequests();
           setRequestsInitialTab(data.status === "incoming" ? "received" : "sent");
@@ -1116,49 +1135,61 @@ function Chat({
       const data = await apiFetch(`/api/rooms/${encodeURIComponent(request.name)}/request/${action}`, { method: "POST", token });
       await loadRequests();
       loadRooms();
-      if (action === "accept") { setShowRequests(false); enterRoom(data.room); }
+      if (action === "accept") { setShowRequests(false); setViewProfileId(null); setProfileRoom(""); enterRoom(data.room); }
       else notify.success(action === "decline" ? "Request declined." : "Request cancelled.");
     } catch (error) { notify.fail(error, "Couldn't update the message request."); loadRequests(); }
     finally { setRequestBusy(""); }
   };
 
-  const deleteRoom = (room) => {
-    if (
-      !window.confirm(
-        `Delete “${room.displayName || room.name}” for everyone? This permanently removes the room and all its messages and files for every member.`,
-      )
-    ) {
-      return;
-    }
-
-    apiFetch(`/api/rooms/${encodeURIComponent(room.name)}`, {
-      method: "DELETE",
-      token,
-    })
-      .then(() => {
-        if (currentRoom === room.name) leaveRoom();
-        loadRooms();
-        notify.success(room.displayName || room.name, { title: "Room deleted" });
-      })
-      .catch((error) => notify.fail(error, "Couldn't delete that room."));
+  const deleteRoom = async (room) => {
+    if (deletingRoomRef.current) return;
+    const approved = await confirm({ title: "Delete room?", description: `Permanently delete “${room.displayName || room.name}” and its messages and files for everyone?`, confirmLabel: "Delete room" });
+    if (!approved || deletingRoomRef.current) return;
+    deletingRoomRef.current = true;
+    try {
+      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}`, { method: "DELETE", token });
+      if (roomRef.current === room.name) leaveRoom();
+      loadRooms();
+      notify.success(room.displayName || room.name, { title: "Room deleted" });
+    } catch (error) { notify.fail(error, "Couldn't delete that room."); }
+    finally { deletingRoomRef.current = false; }
   };
 
   const requestClearHistory = (room) => {
     if (room?.name) setClearHistoryTarget(room);
   };
 
-  const clearChatForMe = async (room) => {
-    if (!room || !window.confirm(`Clear this chat history for you? ${isDirectRoom(room) ? "The other person keeps their messages." : "Other room members keep their messages."}`)) return;
+  const clearChatForMe = (room) => {
+    if (!room?.name) return;
+    setRoomConfirmationError("");
+    setRoomConfirmation({ type: "clear", room });
+  };
+
+  const confirmRoomAction = async () => {
+    if (!roomConfirmation || confirmingRoomAction) return;
+    const { type, room } = roomConfirmation;
+    setConfirmingRoomAction(true);
+    setRoomConfirmationError("");
     try {
-      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/clear-history`, { method: "POST", token, body: { keepVisible: true } });
-      historyVersionRef.current[room.name] = (historyVersionRef.current[room.name] || 0) + 1;
-      if (roomRef.current === room.name) { setMessages([]); refreshOpenHistory(room.name); }
-      setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, historyCleared: false, preview: null, unreadCount: 0 } : item));
-      setRoomPreviews((previous) => { const next = { ...previous }; delete next[room.name]; return next; });
-      loadRooms();
-      setViewProfileId(null);
-      notify.success("Chat history cleared for you.");
-    } catch (error) { notify.fail(error, "Couldn't clear this chat."); }
+      if (type === "clear") {
+        await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/clear-history`, { method: "POST", token, body: { keepVisible: true } });
+        historyVersionRef.current[room.name] = (historyVersionRef.current[room.name] || 0) + 1;
+        if (roomRef.current === room.name) { setMessages([]); refreshOpenHistory(room.name); }
+        setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, historyCleared: false, preview: null, unreadCount: 0 } : item));
+        setRoomPreviews((previous) => { const next = { ...previous }; delete next[room.name]; return next; });
+        loadRooms(); setViewProfileId(null); setRoomConfirmation(null);
+        notify.success("Chat history cleared for you.");
+      } else {
+        const fileIds = [...new Set(messages.filter((message) => message.room === room.name).map((message) => message.attachment?.id || message.voice?.id).filter(Boolean))];
+        await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/leave`, { method: "POST", token });
+        if (roomRef.current === room.name) leaveRoom();
+        loadRooms(); setRoomConfirmation(null);
+        const removed = await Promise.allSettled(fileIds.map((id) => removeCachedAttachment(user?.id, id)));
+        if (removed.some((result) => result.status === "rejected")) notify.warning("You left, but some downloads couldn't be removed.");
+        else notify.success("You left the room.");
+      }
+    } catch (error) { setRoomConfirmationError(error.message || (type === "clear" ? "Couldn't clear this chat." : "Couldn't leave this room.")); }
+    finally { setConfirmingRoomAction(false); }
   };
 
   const updateChatPreference = async (room, key, value) => {
@@ -1277,7 +1308,7 @@ function Chat({
   const hideMessage = async (message) => {
     try {
       await apiFetch(`/api/messages/${encodeURIComponent(message._id)}/hide`, { method: "POST", token });
-      if (message.attachment?.id || message.voice?.id) await removeCachedAttachment(user?.id, message.attachment?.id || message.voice?.id).catch(() => notify.error("The message was removed, but its downloaded copy couldn't be removed from this device."));
+      if (message.attachment?.id || message.voice?.id) await removeCachedAttachment(user?.id, message.attachment?.id || message.voice?.id).catch(() => notify.error("Message removed, but its download couldn't be removed."));
       historyVersionRef.current[message.room] = (historyVersionRef.current[message.room] || 0) + 1;
       setMessages((previous) => previous.map((item) => item._id === message._id ? deletedPlaceholder(item) : String(item.replyTo?.id) === String(message._id) ? { ...item, replyTo: { ...item.replyTo, user: "", text: "Message deleted" } } : item));
       setRoomPreviews((previous) => { const next = { ...previous }; delete next[message.room]; return next; });
@@ -1312,6 +1343,11 @@ function Chat({
     socket.timeout(10000).emit("sendMessage", { message: { text: message.text, room: message.room, replyToId: message.replyToId, clientMessageId: id } }, (error, result) => {
       if (result?.ok && result.message) {
         pendingMessagesRef.current.delete(id);
+        setRoomPreviews((previous) => {
+          const sent = result.message;
+          if (previous[sent.room] && new Date(previous[sent.room].timestamp) > new Date(sent.timestamp)) return previous;
+          return { ...previous, [sent.room]: { text: sent.text || "", sender: sent.user, senderId: sent.userId, timestamp: sent.timestamp } };
+        });
         if (roomRef.current === message.room) setMessages((previous) => {
           if (previous.some((item) => item._id === result.message._id)) return previous.filter((item) => !(item.pendingState && item.clientMessageId === id));
           if (previous.some((item) => item.pendingState && item.clientMessageId === id)) return previous.map((item) => item.pendingState && item.clientMessageId === id ? result.message : item);
@@ -1329,7 +1365,6 @@ function Chat({
   const sendImmediateMessage = (payload, reply) => {
     const message = { ...payload, _id: `pending-${payload.clientMessageId}`, user: username, userId: user.id, timestamp: new Date().toISOString(), readBy: [user.id], deliveredTo: [], ...(reply && { replyTo: { id: reply._id, user: reply.user, text: reply.text || (reply.voice ? "Voice message" : "Message") } }) };
     transmitMessage(message);
-    setRoomPreviews((previous) => ({ ...previous, [payload.room]: { text: payload.text, sender: username, senderId: user.id, timestamp: message.timestamp } }));
   };
 
   const toggleNotifications = () => {
@@ -1412,10 +1447,11 @@ function Chat({
     },
     startDirectMessage: () => {
       setDirectUsername("");
+      setDirectLookup(null);
       setShowDirectMessage(true);
       setDrawerOpen(false);
     },
-    searchDirectMessage: (username) => { setDirectUsername(username); setShowDirectMessage(true); setDrawerOpen(false); },
+    searchDirectMessage: (username) => { setDirectUsername(username); setDirectLookup(null); setShowDirectMessage(true); setDrawerOpen(false); },
     openMessageRequests: () => { loadRequests(); setRequestsInitialTab("received"); setShowRequests(true); setDrawerOpen(false); },
     requestCount: messageRequests.filter((request) => request.direction === "incoming").length,
     openChatActions: (room, rect) => setChatActionTarget({ ...room, actionRect: rect }),
@@ -1511,7 +1547,7 @@ function Chat({
               activeRoomIsDirect && activeRoom?.peerId ? (
                 <button
                   type="button"
-                  onClick={() => setViewProfileId(activeRoom.peerId)}
+                  onClick={() => { setProfileRoom(""); setViewProfileId(activeRoom.peerId); }}
                   title="View profile"
                   className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
                 >
@@ -1722,8 +1758,15 @@ function Chat({
         {/* Main content: only this area changes/scrolls */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {currentRoom && chatSearchOpen && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage && <div className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white px-4 py-2 dark:border-white/10 dark:bg-coal-raised"><FiSearch size={17} className="text-ink-500 dark:text-neutral-300" /><input autoFocus value={chatSearch} onChange={(event) => setChatSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { setChatSearchOpen(false); setChatSearch(""); } }} placeholder="Search this chat" aria-label="Search this chat" className="min-w-0 flex-1 bg-transparent py-2 text-base text-ink-900 outline-none dark:text-white" /><button type="button" onClick={() => { setChatSearchOpen(false); setChatSearch(""); }} aria-label="Close chat search" className="rounded-lg p-2 text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"><FiX size={18} /></button></div>}
-          {viewProfileId ? (
-            <ContactPage userId={viewProfileId} token={token} viewer={user} cached={allProfiles[String(viewProfileId)]} room={rooms.find((room) => isDirectRoom(room) && String(room.peerId) === String(viewProfileId))} rooms={rooms} onViewerChange={onProfileChange} onMute={(room) => updateChatPreference(room, "muted", !room.muted)} onClearChat={clearChatForMe} onDeleteChat={(room) => { setViewProfileId(null); requestClearHistory(room); }} onOpenGroup={joinRoom} onForward={(message) => { forwardIdsRef.current = new Map(); setForwardingMessage(message); }} onBack={() => setViewProfileId(null)} />
+          {viewProfileId && profileRoom ? (
+            <RoomMemberPage userId={viewProfileId} roomName={profileRoom} viewerId={user?.id} token={token} onBack={() => setViewProfileId(null)} onChanged={loadRooms} onDirectMessage={async (profile) => {
+              const data = await apiFetch(`/api/users/lookup?username=${encodeURIComponent(profile.username)}`, { token });
+              if (String(data.user?.id) !== String(profile.id)) throw new Error("This username changed. Please open the member profile again.");
+              if (data.status === "accepted") await startDirectMessage(data.user.username, data.user.id);
+              else { setDirectUsername(data.user.username); setDirectLookup(data); setShowDirectMessage(true); }
+            }} />
+          ) : viewProfileId ? (
+            <ContactPage userId={viewProfileId} token={token} viewer={user} cached={allProfiles[String(viewProfileId)]} room={rooms.find((room) => isDirectRoom(room) && String(room.peerId) === String(viewProfileId))} rooms={rooms} onViewerChange={onProfileChange} onMute={(room) => updateChatPreference(room, "muted", !room.muted)} onClearChat={clearChatForMe} onOpenGroup={joinRoom} onForward={(message) => { forwardIdsRef.current = new Map(); setForwardingMessage(message); }} onBack={() => setViewProfileId(null)} />
           ) : showProfile ? (
             <ProfilePage
               user={user}
@@ -1741,25 +1784,12 @@ function Chat({
               chatRoom={rooms.find((room) => room.name === privateRoomPage)}
               messages={messages}
               loadingMessages={loadingMessages}
-              onDeleteHistory={setDeleteHistoryTarget}
               onDeleteRoom={deleteRoom}
-              onLeaveRoom={async (isOwner) => {
-                if (!window.confirm(`Leave this room? It will disappear from your list and its existing history will be cleared from your view. Other members keep their messages.${isOwner ? " Ownership will pass to another admin, or another member if there is no other admin." : ""}`)) return;
-                const fileIds = [...new Set(messages.filter((message) => message.room === privateRoomPage).map((message) => message.attachment?.id || message.voice?.id).filter(Boolean))];
-                try {
-                  await apiFetch(`/api/rooms/${encodeURIComponent(privateRoomPage)}/leave`, { method: "POST", token });
-                  leaveRoom(); loadRooms();
-                  const removed = await Promise.allSettled(fileIds.map((id) => removeCachedAttachment(user?.id, id)));
-                  if (removed.some((result) => result.status === "rejected")) notify.warning("You left the room, but some downloads could not be removed from this device.");
-                  else notify.success("You left the room.");
-                }
-                catch (error) { notify.fail(error, "Couldn't leave this room."); }
-              }}
-              onOpenProfile={setViewProfileId}
+              onLeaveRoom={(isOwner) => { setRoomConfirmationError(""); setRoomConfirmation({ type: "leave", room: rooms.find((item) => item.name === privateRoomPage) || { name: privateRoomPage }, isOwner }); }}
+              onOpenProfile={(id) => { setProfileRoom(privateRoomPage); setViewProfileId(id); }}
               onChanged={loadRooms}
               onMute={(room) => updateChatPreference(room, "muted", !room.muted)}
               onClearChat={clearChatForMe}
-              onDeleteChat={requestClearHistory}
               onForward={(message) => { forwardIdsRef.current = new Map(); setForwardingMessage(message); }}
               onHideMessage={hideMessage}
             />
@@ -1782,11 +1812,11 @@ function Chat({
                 isDirect={activeRoomIsDirect}
                 profiles={allProfiles}
                 onEnsureProfiles={ensureProfiles}
-                onOpenProfile={setViewProfileId}
+                onOpenProfile={(id) => { setProfileRoom(activeRoomIsDirect || String(currentRoom).startsWith("dm-") ? "" : currentRoom); setViewProfileId(id); }}
                 token={token}
               />
 
-              {activeRoom?.canSend === false ? <div role="status" className="border-t border-fog-200 bg-white px-4 py-4 text-center text-sm text-ink-500 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-400">An admin has restricted your ability to send messages in this room.</div> : <InputBox
+              {activeRoom?.blockedByYou || activeRoom?.blockedByPeer || activeRoom?.canSend === false ? <div role="status" className="border-t border-fog-200 bg-white px-4 py-4 text-center text-sm text-ink-500 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-400">{activeRoom?.blockedByYou ? "You blocked this user. Unblock them to send messages." : activeRoom?.blockedByPeer ? "This user blocked you. You can't send messages." : "An admin has restricted your ability to send messages in this room."}</div> : <InputBox
                 currentRoom={currentRoom}
                 onLeave={leaveRoom}
                 editing={editingMessage}
@@ -1829,7 +1859,7 @@ function Chat({
                       </button>
                     );
                   })}
-                  <button type="button" onClick={() => { setDirectUsername(""); setShowDirectMessage(true); }} aria-label="Start a new direct chat" title="New direct chat" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-iris-600 text-white shadow-sm transition hover:bg-iris-500 active:scale-95"><FiPlus size={19} /></button>
+                  <button type="button" onClick={() => { setDirectUsername(""); setDirectLookup(null); setShowDirectMessage(true); }} aria-label="Start a new direct chat" title="New direct chat" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-iris-600 text-white shadow-sm transition hover:bg-iris-500 active:scale-95"><FiPlus size={19} /></button>
                 </div>
 
                 {messageRequests.some((request) => request.direction === "incoming") && <button type="button" onClick={() => { loadRequests(); setRequestsInitialTab("received"); setShowRequests(true); }} className="mb-3 flex w-full items-center justify-between rounded-xl border border-iris-400/30 bg-iris-50 px-4 py-3 text-left text-sm font-semibold text-iris-700 dark:bg-white/10 dark:text-iris-300"><span>Message requests</span><span>{messageRequests.filter((request) => request.direction === "incoming").length}</span></button>}
@@ -1837,10 +1867,9 @@ function Chat({
                   {homeRooms.length ? <ul className="space-y-2">{homeRooms.map((room) => {
                     const direct = isDirectRoom(room);
                     const preview = roomPreviews[room.name];
-                    const ownMessage = preview?.senderId && String(preview.senderId) === String(user?.id);
                     const subtitle = room.kicked ? "You were removed from this room" : preview
-                      ? `${!direct && preview.sender ? `${ownMessage ? "You" : preview.sender}: ` : ""}${preview.voice ? "🎤 Voice message" : preview.attachment ? (preview.attachment.image ? "📷 Photo" : `📎 ${preview.attachment.name}`) : preview.text || "Message"}`
-                      : direct ? "Direct message" : "Private room";
+                      ? (preview.voice ? "🎤 Voice message" : preview.attachment ? (preview.attachment.image ? "📷 Photo" : `📎 ${preview.attachment.name}`) : preview.text || "Message")
+                      : "";
 
                     return (
                       <li key={room.name}>
@@ -1922,6 +1951,7 @@ function Chat({
         <DirectMessageModal
           token={token}
           initialUsername={directUsername}
+          initialResult={directLookup}
           onStart={startDirectMessage}
           onClose={() => setShowDirectMessage(false)}
         />
@@ -1949,13 +1979,17 @@ function Chat({
         </div>;
       })()}
 
+      {roomConfirmation && <ConfirmationDialog title={roomConfirmation.type === "clear" ? "Clear chat?" : "Leave room?"} confirmLabel={roomConfirmation.type === "clear" ? "Clear chat" : "Leave room"} busyLabel={roomConfirmation.type === "clear" ? "Clearing…" : "Leaving…"} busy={confirmingRoomAction} error={roomConfirmationError} icon={roomConfirmation.type} onConfirm={confirmRoomAction} onClose={() => { if (!confirmingRoomAction) setRoomConfirmation(null); }}>
+        {roomConfirmation.type === "clear" ? <p>Clear your messages in <strong>{roomConfirmation.room.displayName || roomConfirmation.room.name}</strong>? The chat stays; others keep their messages.</p> : <><p>Leave <strong>{roomConfirmation.room.displayName || roomConfirmation.room.name}</strong>? Your room history is cleared; others keep theirs.</p>{roomConfirmation.isOwner && <p className="mt-2">Ownership passes to another admin or member.</p>}</>}
+      </ConfirmationDialog>}
+
       {clearHistoryTarget && (
         <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 px-4 pb-[calc(var(--safe-bottom)+1rem)] pt-8 sm:items-center sm:pb-8" role="dialog" aria-modal="true" aria-labelledby="clear-history-title">
           <button type="button" disabled={deletingChatForMe} className="absolute inset-0" aria-label="Cancel deleting chat" onClick={() => setClearHistoryTarget(null)} />
           <section className="relative w-full max-w-sm rounded-3xl border border-fog-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-coal-raised">
             <h2 id="clear-history-title" className="font-display text-lg font-bold text-ink-900 dark:text-white">Delete this chat?</h2>
             <p className="mt-2 text-sm leading-6 text-ink-600 dark:text-neutral-300">
-              Delete <span className="font-semibold text-ink-800 dark:text-white">{clearHistoryTarget.displayName || clearHistoryTarget.name}</span> and its history for you? Other members keep their messages. The chat will return if a new message arrives.
+              Delete <span className="font-semibold text-ink-800 dark:text-white">{clearHistoryTarget.displayName || clearHistoryTarget.name}</span> for you? Others keep their messages. New messages bring the chat back.
             </p>
             <div className="mt-6 flex items-center justify-end gap-3">
               <button type="button" disabled={deletingChatForMe} onClick={() => setClearHistoryTarget(null)} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 transition hover:bg-fog-100 disabled:opacity-50 dark:text-neutral-200 dark:hover:bg-white/10">Cancel</button>
@@ -1968,7 +2002,7 @@ function Chat({
         <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 px-4 pb-[calc(var(--safe-bottom)+1rem)] pt-8 sm:items-center sm:pb-8" role="dialog" aria-modal="true" aria-labelledby="delete-history-title">
           <section className="relative w-full max-w-sm rounded-3xl border border-fog-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-coal-raised">
             <h2 id="delete-history-title" className="font-display text-lg font-bold text-ink-900 dark:text-white">Delete chat history for everyone?</h2>
-            <p className="mt-2 text-sm leading-6 text-ink-600 dark:text-neutral-300">All messages, photos, files, and voice messages in <span className="font-semibold text-ink-800 dark:text-white">{deleteHistoryTarget.displayName || deleteHistoryTarget.name}</span> will be permanently deleted for everyone. The conversation will remain. This cannot be undone.</p>
+            <p className="mt-2 text-sm leading-6 text-ink-600 dark:text-neutral-300">Permanently delete all messages and files in <span className="font-semibold text-ink-800 dark:text-white">{deleteHistoryTarget.displayName || deleteHistoryTarget.name}</span> for everyone? The chat stays. This cannot be undone.</p>
             <div className="mt-6 flex items-center justify-end gap-3">
               <button type="button" disabled={deletingHistory} onClick={() => setDeleteHistoryTarget(null)} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 hover:bg-fog-100 disabled:opacity-50 dark:text-neutral-200 dark:hover:bg-white/10">Cancel</button>
               <button type="button" disabled={deletingHistory} onClick={deleteHistoryForEveryone} className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">{deletingHistory ? "Deleting…" : "Delete for everyone"}</button>

@@ -26,7 +26,7 @@ exports.forwardMessage = async (req, res) => {
       if (target.isDirect) {
         const peerId = target.members.find((id) => String(id) !== uid);
         const peer = await User.findById(peerId).session(session);
-        if (!peer || peer.isDeleted || (peer.blockedUsers || []).some((id) => String(id) === uid) || (req.user.blockedUsers || []).some((id) => String(id) === String(peerId))) { const e = new Error("This conversation is unavailable."); e.status = 403; throw e; }
+        if (!peer || peer.isDeleted || (peer.blockedUsers || []).some((id) => String(id) === uid) || (req.user.blockedUsers || []).some((id) => String(id) === String(peerId))) { const e = new Error(!peer || peer.isDeleted ? "This account has been deleted." : (req.user.blockedUsers || []).some((id) => String(id) === String(peerId)) ? "You blocked this user. Unblock them to send messages." : "This user blocked you. You can't send messages."); e.status = 403; throw e; }
       }
       const existing = await Message.findOne({ userId: req.user._id, clientMessageId }).session(session);
       if (existing) {

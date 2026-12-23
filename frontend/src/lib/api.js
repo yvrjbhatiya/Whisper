@@ -35,14 +35,14 @@ export async function authenticatedFetch(url, { token, signal } = {}) {
 const TIMEOUT_MS = 30000;
 
 const messageForStatus = (status) => {
-  if (status === 400) return "That request wasn't valid. Please check it and try again.";
+  if (status === 400) return "Invalid request. Check and try again.";
   if (status === 401) return "Your session has expired. Please sign in again.";
   if (status === 403) return "You don't have permission to do that.";
   if (status === 404) return "We couldn't find that.";
   if (status === 409) return "That conflicts with something that already exists.";
   if (status === 413) return "That is too large to send.";
   if (status === 429) return "Too many attempts. Please wait a moment and try again.";
-  if (status >= 500) return "Something went wrong on our side. Please try again in a moment.";
+  if (status >= 500) return "Server error. Please try again.";
   return "Something went wrong. Please try again.";
 };
 
@@ -86,12 +86,12 @@ export async function apiFetch(path, { method = "GET", token, body, timeout = TI
         throw new ApiError("Your session has expired. Please sign in again.", { status: 401, code: "http" });
       }
       if (error.name === "AbortError") {
-        throw new ApiError("The server is taking too long to respond. It may be waking up — please try again in a few seconds.", { code: "timeout" });
+        throw new ApiError("Server is taking too long. Try again shortly.", { code: "timeout" });
       }
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        throw new ApiError("You're offline. Check your internet connection and try again.", { code: "offline" });
+        throw new ApiError("You're offline. Check your connection.", { code: "offline" });
       }
-      throw new ApiError("Can't reach the server. Please check your connection and try again.", { code: "network" });
+      throw new ApiError("Can't reach the server. Check your connection.", { code: "network" });
     }
 
     let data = null;

@@ -43,15 +43,15 @@ exports.createRoom = async (req, res) => {
 };
 
 exports.listRooms = async (req, res) => {
-  const rooms = await Room.find({ $or: [{ members: req.user._id }, { removedMembers: req.user._id, isDirect: { $ne: true } }], bannedMembers: { $ne: req.user._id }, requestStatus: { $nin: ["pending", "declined", "cancelled"] } }).populate("members", "username displayName avatar lastSeen privacySettings isDeleted").sort({ roomName: 1 });
+  const rooms = await Room.find({ $or: [{ members: req.user._id }, { removedMembers: req.user._id, isDirect: { $ne: true } }], bannedMembers: { $ne: req.user._id }, requestStatus: { $nin: ["pending", "declined", "cancelled"] } }).populate("members", "username displayName avatar lastSeen privacySettings isDeleted blockedUsers").sort({ roomName: 1 });
   const roomNames = rooms.map((room) => room.roomName);
   const directRoomNames = rooms.filter((room) => room.isDirect).map((room) => room.roomName);
   // Previews are an enhancement, never a reason to fail the whole inbox.
   // This also lets old Mongo deployments keep working while indexes are built.
   let latestMessages = [];
   let unreadCounts = [];
-  try {
-    [latestMessages, unreadCounts] = await Promise.all([
+  {
+    const [previewResult, unreadResult] = await Promise.allSettled([
       Message.aggregate([
         { $match: { room: { $in: roomNames }, _id: { $nin: req.user.hiddenMessages || [] }, deleted: { $ne: true } } },
         { $sort: { timestamp: -1 } },
@@ -62,11 +62,20 @@ exports.listRooms = async (req, res) => {
         { $group: { _id: "$room", count: { $sum: 1 } } },
       ]),
     ]);
-  } catch (error) {
-    console.error("Room preview query failed; returning room list without previews:", error);
+    if (previewResult.status === "fulfilled") latestMessages = previewResult.value;
+    else {
+      console.error("Room preview aggregation failed:", previewResult.reason);
+      const fallback = await Promise.allSettled(roomNames.map(async (name) => {
+        const message = await Message.findOne({ room: name, _id: { $nin: req.user.hiddenMessages || [] }, deleted: { $ne: true } }).sort({ timestamp: -1 }).lean();
+        return { _id: name, message };
+      }));
+      latestMessages = fallback.filter((result) => result.status === "fulfilled").map((result) => result.value);
+    }
+    if (unreadResult.status === "fulfilled") unreadCounts = unreadResult.value;
+    else console.error("Room unread count query failed:", unreadResult.reason);
   }
   const previews = new Map(latestMessages.filter(({ message }) => message).map(({ _id, message }) => [_id, {
-    text: message.text || "", voice: Boolean(message.voice), attachment: message.attachment ? { name: message.attachment.name, image: String(message.attachment.mimeType || "").startsWith("image/") } : null, sender: message.user || "",
+    text: message.text || "", voice: Boolean(message.voice?.id), attachment: message.attachment?.id ? { name: message.attachment.name, image: String(message.attachment.mimeType || "").startsWith("image/") } : null, sender: message.user || "",
     senderId: message.userId, timestamp: message.timestamp,
   }]));
   const unreadByRoom = new Map(unreadCounts.map(({ _id, count }) => [_id, count]));
@@ -75,11 +84,13 @@ exports.listRooms = async (req, res) => {
     const kicked = !room.members.some((member) => String(member._id) === String(req.user._id));
     if (kicked) return { name: room.roomName, displayName: room.displayName || room.roomName, icon: room.icon || "users", isPrivate: true, isDirect: false, kicked: true, preview: null, unreadCount: 0, pinned: false, muted: false };
     const peer = room.isDirect && room.members.find((member) => String(member._id) !== String(req.user._id));
+    const blockedByYou = Boolean(peer && (req.user.blockedUsers || []).some((id) => String(id) === String(peer._id)));
+    const blockedByPeer = Boolean(peer && (peer.blockedUsers || []).some((id) => String(id) === String(req.user._id)));
     const preview = previews.get(room.roomName);
     const cleared = clearedAtByRoom.get(room.roomName);
     const clearedAt = cleared?.clearedAt;
     const visiblePreview = preview && (!clearedAt || new Date(preview.timestamp) > new Date(clearedAt)) ? preview : null;
-    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : (room.displayName || room.roomName), icon: room.icon || "users", peerId: peer?._id, peerUsername: peer?.isDeleted ? "" : peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: !room.isDirect, isDirect: room.isDirect, canSend: canSendToRoom(room, req.user._id), historyCleared: Boolean((cleared?.hidden || (room.isDirect && !cleared?.keepVisible)) && clearedAt && !visiblePreview), pinned: (req.user.pinnedRooms || []).includes(room.roomName), muted: (req.user.mutedRooms || []).includes(room.roomName), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.inviteId, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
+    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : (room.displayName || room.roomName), icon: room.icon || "users", peerId: peer?._id, peerUsername: peer?.isDeleted ? "" : peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: !room.isDirect, isDirect: room.isDirect, blockedByYou, blockedByPeer, canSend: canSendToRoom(room, req.user._id), historyCleared: Boolean((cleared?.hidden || (room.isDirect && !cleared?.keepVisible)) && clearedAt && !visiblePreview), pinned: (req.user.pinnedRooms || []).includes(room.roomName), muted: (req.user.mutedRooms || []).includes(room.roomName), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.inviteId, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
   }));
 };
 

@@ -10,13 +10,13 @@ import {
   FiChevronRight,
   FiChevronDown,
   FiHardDrive,
-  FiImage,
   FiAlertCircle,
   FiMessageSquare,
 } from "react-icons/fi";
 
 import { apiFetch } from "../lib/api";
 import { notify } from "../lib/notify";
+import { useConfirm } from "../lib/confirmation";
 import { cachedAttachment, removeCachedAttachment } from "../lib/attachmentCache";
 import Avatar from "./Avatar";
 import RoomIcon from "./RoomIcon";
@@ -104,13 +104,9 @@ function SettingRow({
 }
 
 /* Empty state */
-function EmptyState({ icon: Icon, text }) {
+function EmptyState({ text }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 px-3 py-7 text-center">
-      <span className="grid h-11 w-11 place-items-center rounded-xl bg-fog-100 text-ink-400 dark:bg-white/5 dark:text-neutral-500">
-        <Icon size={21} />
-      </span>
-
+    <div className="px-3 py-4 text-center">
       <p className="text-xs text-ink-500 dark:text-neutral-400">
         {text}
       </p>
@@ -129,11 +125,11 @@ export default function ContactPage({
   onViewerChange,
   onMute,
   onClearChat,
-  onDeleteChat,
   onOpenGroup,
   onForward,
   onBack,
 }) {
+  const confirm = useConfirm();
   const [profile, setProfile] = useState(cached || null);
   const [messages, setMessages] = useState([]);
   const [groups, setGroups] = useState([]);
@@ -291,7 +287,7 @@ export default function ContactPage({
         }
       );
 
-      if (item.attachment?.id || item.voice?.id) await removeCachedAttachment(viewer?.id, item.attachment?.id || item.voice?.id).catch(() => notify.error("The message was removed, but its downloaded copy couldn't be removed from this device."));
+      if (item.attachment?.id || item.voice?.id) await removeCachedAttachment(viewer?.id, item.attachment?.id || item.voice?.id).catch(() => notify.error("Message removed, but its download couldn't be removed."));
 
       setMessages((previous) =>
         previous.filter(
@@ -402,7 +398,7 @@ export default function ContactPage({
           {/* About */}
           <div className={`${divider} mt-4 pt-4`}>
             <p className="mb-1.5 text-xs font-medium text-ink-500 dark:text-neutral-400">
-              About me
+              Bio
             </p>
 
             <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200">
@@ -525,7 +521,6 @@ export default function ContactPage({
                 </div>
               ) : (
                 <EmptyState
-                  icon={FiImage}
                   text="No shared images yet."
                 />
               )
@@ -551,7 +546,6 @@ export default function ContactPage({
                 </div>
               ) : (
                 <EmptyState
-                  icon={FiFileText}
                   text="No shared documents yet."
                 />
               )
@@ -592,7 +586,6 @@ export default function ContactPage({
                 </ul>
               ) : (
                 <EmptyState
-                  icon={FiLink}
                   text="No shared links yet."
                 />
               )
@@ -652,9 +645,7 @@ export default function ContactPage({
               <div className="space-y-3 px-2 pb-2 pt-3">
 
                 <p className={muted}>
-                  Remove items from your view. This does not
-                  erase the other person's copy or files
-                  saved to your phone.
+                  Remove items for you. Others and files saved outside Whisper are unaffected.
                 </p>
 
                 {loading ? (
@@ -692,15 +683,7 @@ export default function ContactPage({
                             item.attachment?.name ||
                             "voice message"
                           } for me`}
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                "Remove this item from your view?"
-                              )
-                            ) {
-                              removeForMe(item);
-                            }
-                          }}
+                          onClick={async () => { if (await confirm({ title: "Remove item?", description: "Remove this item for you? The other person keeps their copy.", confirmLabel: "Remove item" })) removeForMe(item); }}
                           className="
                             grid h-9 w-9 shrink-0
                             place-items-center rounded-lg
@@ -716,7 +699,6 @@ export default function ContactPage({
                   </div>
                 ) : (
                   <EmptyState
-                    icon={FiHardDrive}
                     text="No shared files or voice messages."
                   />
                 )}
@@ -732,7 +714,7 @@ export default function ContactPage({
         <section className="space-y-2">
 
           <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">
-            Manage your conversation and notifications.
+            Chat settings
           </p>
 
           <div className={`${card} p-1.5 sm:p-2`}>
@@ -762,19 +744,9 @@ export default function ContactPage({
             <SettingRow
               icon={FiTrash2}
               label="Clear chat"
-              description="Clear messages for you, keeping this chat in your list."
+              description="Clear messages; keep the chat."
               disabled={!room}
               onClick={() => onClearChat(room)}
-            />
-
-            <div className={`${divider} mx-3`} />
-
-            <SettingRow
-              icon={FiTrash2}
-              label="Delete chat"
-              description="Remove this chat and its history from your list."
-              disabled={!room}
-              onClick={() => onDeleteChat(room)}
             />
 
             <div className={`${divider} mx-3`} />
@@ -794,7 +766,7 @@ export default function ContactPage({
 
             {!room && (
               <p className={`px-3 pb-2 pt-2 ${muted}`}>
-                Start a direct chat to use chat settings.
+                Start a chat to use these settings.
               </p>
             )}
           </div>

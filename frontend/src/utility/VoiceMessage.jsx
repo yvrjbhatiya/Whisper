@@ -38,7 +38,7 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine }) {
       const response = await authenticatedFetch(`${API_URL}/api/messages/voice/${id}`, { token });
         if (!response.ok) throw new Error("download failed");
       const blob = await response.blob();
-      if (!(await cacheAttachment(accountId, id, blob))) notify.error("Voice message opened, but couldn't be saved on this device. Check available storage.");
+      if (!(await cacheAttachment(accountId, id, blob))) notify.error("Couldn't save the voice message. Check device storage.");
       return blob;
     })
       .then((blob) => {
