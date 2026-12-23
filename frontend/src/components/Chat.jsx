@@ -14,10 +14,10 @@ import {
   FiPlus,
   FiArrowLeft,
   FiSearch,
-  FiMapPin,
   FiBellOff,
   FiTrash2,
 } from "react-icons/fi";
+import { LuPin } from "react-icons/lu";
 import { notify, isRetryable } from "../lib/notify";
 import { apiFetch } from "../lib/api";
 import { formatLastSeen, formatTime } from "../lib/config";
@@ -1722,7 +1722,7 @@ function Chat({
                               {subtitle}
                             </span>
                             {(room.pinned || room.muted) && <span className="inline-flex shrink-0 items-center gap-1 text-ink-500 dark:text-neutral-400">
-                              {room.pinned && <FiMapPin size={13} aria-label="Pinned chat" title="Pinned chat" />}
+                              {room.pinned && <LuPin size={13} aria-label="Pinned chat" title="Pinned chat" />}
                               {room.muted && <FiBellOff size={13} aria-label="Muted notifications" title="Muted notifications" />}
                             </span>}
                             {(room.unreadCount || 0) > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-ember-500 px-1 text-[10px] font-bold text-white">{room.unreadCount > 99 ? "99+" : room.unreadCount}</span>}
@@ -1790,7 +1790,7 @@ function Chat({
         const mutePending = Boolean(pendingChatPreferences[JSON.stringify([room.name, "muted"])]);
         return <div className="fixed inset-0 z-[80] bg-black/10" role="dialog" aria-modal="true" aria-label={`Chat options for ${room.displayName || room.name}`} onPointerDown={(event) => { if (event.target === event.currentTarget) setChatActionTarget(null); }}>
           <section style={{ top, left }} className="fixed flex items-center gap-0.5 rounded-full border border-fog-200 bg-white p-1 text-ink-700 shadow-xl dark:border-white/10 dark:bg-coal-raised dark:text-neutral-200">
-            <button type="button" disabled={pinPending} aria-label={room.pinned ? "Unpin chat" : "Pin chat"} title={room.pinned ? "Unpin chat" : "Pin chat"} onClick={() => updateChatPreference(room, "pinned", !room.pinned)} className={`${actionClass} ${room.pinned ? "text-iris-600 dark:text-iris-300" : ""}`}><FiMapPin size={19} /></button>
+            <button type="button" disabled={pinPending} aria-label={room.pinned ? "Unpin chat" : "Pin chat"} title={room.pinned ? "Unpin chat" : "Pin chat"} onClick={() => updateChatPreference(room, "pinned", !room.pinned)} className={`${actionClass} ${room.pinned ? "text-iris-600 dark:text-iris-300" : ""}`}><LuPin size={19} /></button>
             <span aria-hidden="true" className="h-6 w-px bg-fog-200 dark:bg-white/15" />
             <button type="button" disabled={mutePending} aria-label={room.muted ? "Unmute notifications" : "Mute notifications"} title={room.muted ? "Unmute notifications" : "Mute notifications"} onClick={() => updateChatPreference(room, "muted", !room.muted)} className={actionClass}>{room.muted ? <FiBell size={19} /> : <FiBellOff size={19} />}</button>
             <span aria-hidden="true" className="h-6 w-px bg-fog-200 dark:bg-white/15" />

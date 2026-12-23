@@ -8,10 +8,10 @@ import {
   FiLogIn,
   FiEdit,
   FiMail,
-  FiMapPin,
   FiBellOff,
 } from "react-icons/fi";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { LuPin } from "react-icons/lu";
 import Avatar from "./Avatar";
 import { apiFetch } from "../lib/api";
 
@@ -171,7 +171,7 @@ function Sidebar({
                 {room.displayName || room.name}
               </span>
               {(room.pinned || room.muted) && <span className={`inline-flex shrink-0 items-center gap-1 ${active ? "text-white/80" : "text-ink-500 dark:text-neutral-400"}`}>
-                {room.pinned && <FiMapPin size={13} aria-label="Pinned chat" title="Pinned chat" />}
+                {room.pinned && <LuPin size={13} aria-label="Pinned chat" title="Pinned chat" />}
                 {room.muted && <FiBellOff size={13} aria-label="Muted notifications" title="Muted notifications" />}
               </span>}
 
