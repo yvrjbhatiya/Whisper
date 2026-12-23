@@ -22,6 +22,7 @@ const db = require("./config/db");
 const activityGate = require("./config/activityGate");
 const { retryPendingDeletions } = require("./services/accountDeletion");
 const { updateReactions } = require("./services/messageReactions");
+const { canSendPush } = require("./services/notificationPolicy");
 const { chatRoom, userRoom } = require("./config/socketRooms");
 
 const app = express();
@@ -77,9 +78,8 @@ const sendPush = async (room, senderId) => {
   try {
     const kind = room.isDirect ? "direct" : "room";
     const recipients = room.members.filter((id) => String(id) !== String(senderId));
-    const users = await User.find({ _id: { $in: recipients } }).select("notificationSettings");
-    const setting = room.isDirect ? "direct" : "rooms";
-    const allowed = new Set(users.filter((user) => user.notificationSettings?.enabled !== false && user.notificationSettings?.[setting] !== false).map((user) => String(user._id)));
+    const users = await User.find({ _id: { $in: recipients } }).select("notificationSettings mutedRooms");
+    const allowed = new Set(users.filter((user) => canSendPush(user, room)).map((user) => String(user._id)));
     const tokens = await DeviceToken.find({ userId: { $in: [...allowed] } }).select("token");
     if (!tokens.length) return;
     const response = await firebaseMessaging().sendEachForMulticast({

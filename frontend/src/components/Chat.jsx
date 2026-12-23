@@ -14,6 +14,9 @@ import {
   FiPlus,
   FiArrowLeft,
   FiSearch,
+  FiMapPin,
+  FiBellOff,
+  FiTrash2,
 } from "react-icons/fi";
 import { notify, isRetryable } from "../lib/notify";
 import { apiFetch } from "../lib/api";
@@ -107,6 +110,9 @@ function Chat({
   const [editingMessage, setEditingMessage] = useState(null);
   const [replyingTo, setReplyingTo] = useState(null);
   const [clearHistoryTarget, setClearHistoryTarget] = useState(null);
+  const [chatActionTarget, setChatActionTarget] = useState(null);
+  const [chatActionBusy, setChatActionBusy] = useState(false);
+  const [deletingChatForMe, setDeletingChatForMe] = useState(false);
   const [deleteHistoryTarget, setDeleteHistoryTarget] = useState(null);
   const [deletingHistory, setDeletingHistory] = useState(false);
 
@@ -120,6 +126,7 @@ function Chat({
   const privateRoomPageRef = useRef("");
   const showProfileRef = useRef(false);
   const roomsRef = useRef([]);
+  const mutedRoomsRef = useRef(new Set(user?.mutedRooms || []));
   const profilesRef = useRef({});
   const loadRoomsRef = useRef(() => {});
   const loadRequestsRef = useRef(() => {});
@@ -282,6 +289,7 @@ function Chat({
       if (chatVisible) return;
 
       const room = roomsRef.current.find((item) => item.name === notice.room);
+      const muted = Boolean(room?.muted || mutedRoomsRef.current.has(notice.room));
       const title = notice.title || room?.displayName || notice.room;
       const body = notice.text || "Sent you a message";
       const text =
@@ -290,7 +298,7 @@ function Chat({
           : body;
 
       // One entry per room, with a running count.
-      setNotifications((previous) => {
+      if (!muted) setNotifications((previous) => {
         const existing = previous.find((item) => item.room === notice.room);
 
         return [
@@ -322,6 +330,8 @@ function Chat({
           loadRoomsRef.current();
         }
       }
+
+      if (muted) return;
 
 
       notify.message(`${title}: ${text}`.slice(0, 140), {
@@ -466,7 +476,10 @@ function Chat({
     };
 
     // Direct messages and room messages share one handler.
-    const onIncomingNotice = (notice) => pushNotification(notice);
+    const onIncomingNotice = (notice) => {
+      if (roomsRef.current.find((room) => room.name === notice?.room)?.historyCleared) loadRoomsRef.current();
+      pushNotification(notice);
+    };
 
     const onRoomRead = ({ room }) => {
       setRooms((previous) =>
@@ -499,6 +512,19 @@ function Chat({
       if (room) apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, { token: tokenRef.current }).then((data) => { if (roomRef.current === room) setMessages(data); }).catch(() => {});
     };
     const onHistoryDeleted = ({ room }) => applySharedHistoryDeleted(room);
+    const onChatPreferencesUpdated = ({ room, pinned, muted, deleted }) => {
+      historyGenerationRef.current++;
+      if (muted === true) mutedRoomsRef.current.add(room);
+      if (muted === false) mutedRoomsRef.current.delete(room);
+      setRooms((previous) => previous.map((item) => item.name === room ? { ...item, ...(typeof pinned === "boolean" && { pinned }), ...(typeof muted === "boolean" && { muted }), ...(deleted && { historyCleared: true, pinned: false, preview: null, unreadCount: 0 }) } : item));
+      if (muted || deleted) setNotifications((previous) => previous.filter((item) => item.room !== room));
+      if (deleted) {
+        historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
+        setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
+        if (roomRef.current === room) { socket.emit("leaveRoom", room); setCurrentRoom(""); setMessages([]); setPrivateRoomPage(""); setEditingMessage(null); setReplyingTo(null); }
+      }
+      loadRoomsRef.current();
+    };
     const onMessageRequestsUpdated = () => { loadRequestsRef.current(); loadRoomsRef.current(); };
 
     const onPresence = ({ userId, online, lastSeen: seenAt }) => {
@@ -525,6 +551,7 @@ function Chat({
     socket.on("accountDeleted", onAccountDeleted);
     socket.on("historyDeleted", onHistoryDeleted);
     socket.on("messageRequestsUpdated", onMessageRequestsUpdated);
+    socket.on("chatPreferencesUpdated", onChatPreferencesUpdated);
 
     return () => {
       socket.off("message", onMessage);
@@ -541,6 +568,7 @@ function Chat({
       socket.off("accountDeleted", onAccountDeleted);
       socket.off("historyDeleted", onHistoryDeleted);
       socket.off("messageRequestsUpdated", onMessageRequestsUpdated);
+      socket.off("chatPreferencesUpdated", onChatPreferencesUpdated);
     };
   }, [user?.id, applySharedHistoryDeleted]);
 
@@ -595,7 +623,7 @@ function Chat({
     function load() {
       const generation = historyGenerationRef.current;
       apiFetch("/api/rooms", { token })
-        .then((data) => { if (historyGenerationRef.current === generation) setRooms(data); })
+        .then((data) => { if (historyGenerationRef.current === generation) { mutedRoomsRef.current = new Set(data.filter((room) => room.muted).map((room) => room.name)); setRooms(data); } })
         .catch((error) =>
           notify.fail(error, "Couldn't load your rooms.", {
             toastId: "rooms-load",
@@ -838,10 +866,12 @@ function Chat({
   // Android sends Back here for both the system button and the back gesture.
   // The order deliberately mirrors a navigation stack: overlay → detail → chat → home.
   const handleAndroidBack = useCallback(() => {
-      if (deleteHistoryTarget) {
+      if (chatActionTarget) {
+        if (!chatActionBusy) setChatActionTarget(null);
+      } else if (deleteHistoryTarget) {
         if (!deletingHistory) setDeleteHistoryTarget(null);
       } else if (clearHistoryTarget) {
-        setClearHistoryTarget(null);
+        if (!deletingChatForMe) setClearHistoryTarget(null);
       } else if (showRequests) {
         setShowRequests(false);
       } else if (showDirectMessage) {
@@ -876,8 +906,11 @@ function Chat({
       // close the Android app accidentally.
     }, [
       clearHistoryTarget,
+      chatActionTarget,
+      chatActionBusy,
       deleteHistoryTarget,
       deletingHistory,
+      deletingChatForMe,
       showDirectMessage,
       showRequests,
       viewProfileId,
@@ -1016,6 +1049,20 @@ function Chat({
     if (room?.name) setClearHistoryTarget(room);
   };
 
+  const updateChatPreference = async (room, key, value) => {
+    if (!room?.name || chatActionBusy) return;
+    setChatActionBusy(true);
+    try {
+      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/preferences`, { method: "PATCH", token, body: { [key]: value } });
+      if (key === "muted") { if (value) mutedRoomsRef.current.add(room.name); else mutedRoomsRef.current.delete(room.name); }
+      setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, [key]: value } : item));
+      if (key === "muted" && value) setNotifications((previous) => previous.filter((item) => item.room !== room.name));
+      setChatActionTarget(null);
+      notify.success(key === "pinned" ? (value ? "Chat pinned." : "Chat unpinned.") : (value ? "Notifications muted." : "Notifications unmuted."));
+    } catch (error) { notify.fail(error, "Couldn't update this chat."); }
+    finally { setChatActionBusy(false); }
+  };
+
   const requestDeleteDirectHistory = (peerId) => {
     const room = roomsRef.current.find((item) => isDirectRoom(item) && String(item.peerId) === String(peerId));
     if (!room) return notify.error("You don't have a direct conversation with this person yet.");
@@ -1039,9 +1086,10 @@ function Chat({
 
   const clearHistory = () => {
     const room = clearHistoryTarget;
-    if (!room?.name) return;
+    if (!room?.name || deletingChatForMe) return;
+    setDeletingChatForMe(true);
 
-    apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/clear-history`, {
+    apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/delete-for-me`, {
       method: "POST",
       token,
     })
@@ -1051,23 +1099,40 @@ function Chat({
           delete next[room.name];
           return next;
         });
-        setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, preview: null, unreadCount: 0, historyCleared: Boolean(item.isDirect) } : item));
-        if (currentRoom === room.name) leaveRoom();
+        setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, preview: null, unreadCount: 0, pinned: false, historyCleared: true } : item));
+        if (roomRef.current === room.name) leaveRoom();
         setClearHistoryTarget(null);
-        notify.success("New messages will appear here.", { title: "History cleared" });
+        notify.success("New messages will bring this chat back.", { title: "Chat deleted for you" });
       })
-      .catch((error) => notify.fail(error, "Couldn't clear this history."));
+      .catch((error) => notify.fail(error, "Couldn't delete this chat."))
+      .finally(() => setDeletingChatForMe(false));
   };
 
-  const beginHomeLongPress = (room) => () => {
+  const beginHomeLongPress = (room, event) => {
+    if (event.button !== 0) return;
+    clearTimeout(homeLongPress.current.timer);
     homeLongPress.current.fired = false;
+    homeLongPress.current.x = event.clientX;
+    homeLongPress.current.y = event.clientY;
+    const element = event.currentTarget;
     homeLongPress.current.timer = setTimeout(() => {
       homeLongPress.current.fired = true;
-      requestClearHistory(room);
+      setChatActionTarget({ ...room, actionRect: element.getBoundingClientRect() });
     }, 550);
   };
 
   const endHomeLongPress = () => clearTimeout(homeLongPress.current.timer);
+  const moveHomeLongPress = (event) => {
+    if (Math.hypot(event.clientX - homeLongPress.current.x, event.clientY - homeLongPress.current.y) > 10) endHomeLongPress();
+  };
+
+  useEffect(() => () => clearTimeout(homeLongPress.current.timer), []);
+  useEffect(() => {
+    if (!chatActionTarget) return undefined;
+    const closeOnEscape = (event) => { if (event.key === "Escape" && !chatActionBusy) setChatActionTarget(null); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [chatActionTarget, chatActionBusy]);
 
   const requireConnection = () => {
     if (socket.connected) return true;
@@ -1138,6 +1203,7 @@ function Chat({
         return !isDirectRoom(room);
       })
       .sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
         const aAt = new Date(roomPreviews[a.name]?.timestamp || 0).getTime();
         const bAt = new Date(roomPreviews[b.name]?.timestamp || 0).getTime();
         return bAt - aAt || (b.unreadCount || 0) - (a.unreadCount || 0);
@@ -1176,7 +1242,7 @@ function Chat({
     openMessageRequests: () => { loadRequests(); setShowRequests(true); setDrawerOpen(false); },
     requestCount: messageRequests.filter((request) => request.direction === "incoming").length,
     deleteRoom,
-    clearHistory: requestClearHistory,
+    openChatActions: (room, rect) => setChatActionTarget({ ...room, actionRect: rect }),
     presence,
   };
 
@@ -1601,10 +1667,12 @@ function Chat({
                           onClick={() => {
                             if (!homeLongPress.current.fired) joinRoom(room);
                           }}
-                          onPointerDown={beginHomeLongPress(room)}
+                          onPointerDown={(event) => beginHomeLongPress(room, event)}
+                          onPointerMove={moveHomeLongPress}
                           onPointerUp={endHomeLongPress}
                           onPointerLeave={endHomeLongPress}
                           onPointerCancel={endHomeLongPress}
+                          onContextMenu={(event) => { event.preventDefault(); endHomeLongPress(); homeLongPress.current.fired = true; setChatActionTarget({ ...room, actionRect: event.currentTarget.getBoundingClientRect() }); }}
                           className="group flex w-full items-center gap-2.5 rounded-xl bg-fog-100 px-2.5 py-2.5 text-left transition-all duration-200 hover:bg-fog-200 active:scale-[0.99] dark:bg-coal-raised dark:hover:bg-white/10"
                         >
                         <span className="relative shrink-0">
@@ -1625,6 +1693,8 @@ function Chat({
                         <span className="min-w-0 flex-1">
                           <span className="flex min-w-0 items-center gap-2">
                             <span className="min-w-0 flex-1 truncate text-sm font-semibold">{room.displayName || room.name}</span>
+                            {room.pinned && <FiMapPin size={14} aria-label="Pinned chat" title="Pinned chat" className="shrink-0 text-ink-500 dark:text-neutral-400" />}
+                            {room.muted && <FiBellOff size={14} aria-label="Muted notifications" title="Muted notifications" className="shrink-0 text-ink-500 dark:text-neutral-400" />}
                             {preview?.timestamp && <span className={`shrink-0 text-[10px] ${room.unreadCount > 0 ? "font-semibold text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-500"}`}>{formatTime(preview.timestamp)}</span>}
                           </span>
                           <span className="mt-0.5 flex min-w-0 items-center gap-2">
@@ -1685,17 +1755,35 @@ function Chat({
       )}
       {showRequests && <MessageRequestsModal requests={messageRequests} loading={requestsLoading} error={requestsError} busy={requestBusy} onRetry={loadRequests} onAction={respondToRequest} onClose={() => setShowRequests(false)} />}
 
+      {chatActionTarget && (() => {
+        const room = rooms.find((item) => item.name === chatActionTarget.name) || chatActionTarget;
+        const rect = chatActionTarget.actionRect;
+        const barWidth = 160;
+        const left = rect ? Math.max(8, Math.min(window.innerWidth - barWidth - 8, rect.left + (rect.width - barWidth) / 2)) : Math.max(8, (window.innerWidth - barWidth) / 2);
+        const top = rect ? Math.max(8, Math.min(window.innerHeight - 60, rect.top >= 60 ? rect.top - 56 : rect.bottom + 8)) : Math.max(8, (window.innerHeight - 52) / 2);
+        const actionClass = "grid h-11 w-11 shrink-0 place-items-center rounded-full transition hover:bg-fog-100 active:scale-95 disabled:opacity-50 dark:hover:bg-white/10";
+        return <div className="fixed inset-0 z-[80] bg-black/10" role="dialog" aria-modal="true" aria-label={`Chat options for ${room.displayName || room.name}`} onPointerDown={(event) => { if (event.target === event.currentTarget && !chatActionBusy) setChatActionTarget(null); }}>
+          <section style={{ top, left }} className="fixed flex items-center gap-0.5 rounded-full border border-fog-200 bg-white p-1 text-ink-700 shadow-xl dark:border-white/10 dark:bg-coal-raised dark:text-neutral-200">
+            <button type="button" disabled={chatActionBusy} aria-label={room.pinned ? "Unpin chat" : "Pin chat"} title={room.pinned ? "Unpin chat" : "Pin chat"} onClick={() => updateChatPreference(room, "pinned", !room.pinned)} className={`${actionClass} ${room.pinned ? "text-iris-600 dark:text-iris-300" : ""}`}><FiMapPin size={19} /></button>
+            <span aria-hidden="true" className="h-6 w-px bg-fog-200 dark:bg-white/15" />
+            <button type="button" disabled={chatActionBusy} aria-label={room.muted ? "Unmute notifications" : "Mute notifications"} title={room.muted ? "Unmute notifications" : "Mute notifications"} onClick={() => updateChatPreference(room, "muted", !room.muted)} className={actionClass}>{room.muted ? <FiBell size={19} /> : <FiBellOff size={19} />}</button>
+            <span aria-hidden="true" className="h-6 w-px bg-fog-200 dark:bg-white/15" />
+            <button type="button" disabled={chatActionBusy} aria-label="Delete chat" title="Delete chat" onClick={() => { setChatActionTarget(null); requestClearHistory(room); }} className={`${actionClass} text-red-600 dark:text-red-400`}><FiTrash2 size={19} /></button>
+          </section>
+        </div>;
+      })()}
+
       {clearHistoryTarget && (
         <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 px-4 pb-[calc(var(--safe-bottom)+1rem)] pt-8 sm:items-center sm:pb-8" role="dialog" aria-modal="true" aria-labelledby="clear-history-title">
-          <button type="button" className="absolute inset-0" aria-label="Cancel clear history" onClick={() => setClearHistoryTarget(null)} />
+          <button type="button" disabled={deletingChatForMe} className="absolute inset-0" aria-label="Cancel deleting chat" onClick={() => setClearHistoryTarget(null)} />
           <section className="relative w-full max-w-sm rounded-3xl border border-fog-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-coal-raised">
-            <h2 id="clear-history-title" className="font-display text-lg font-bold text-ink-900 dark:text-white">Clear chat history?</h2>
+            <h2 id="clear-history-title" className="font-display text-lg font-bold text-ink-900 dark:text-white">Delete this chat?</h2>
             <p className="mt-2 text-sm leading-6 text-ink-600 dark:text-neutral-300">
-              Clear the history of <span className="font-semibold text-ink-800 dark:text-white">{clearHistoryTarget.displayName || clearHistoryTarget.name}</span> for you? Other members will still have their messages.
+              Delete <span className="font-semibold text-ink-800 dark:text-white">{clearHistoryTarget.displayName || clearHistoryTarget.name}</span> and its history for you? Other members keep their messages. The chat will return if a new message arrives.
             </p>
             <div className="mt-6 flex items-center justify-end gap-3">
-              <button type="button" onClick={() => setClearHistoryTarget(null)} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10">Cancel</button>
-              <button type="button" onClick={clearHistory} className="rounded-xl bg-iris-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-iris-500 active:scale-95">Clear history</button>
+              <button type="button" disabled={deletingChatForMe} onClick={() => setClearHistoryTarget(null)} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 transition hover:bg-fog-100 disabled:opacity-50 dark:text-neutral-200 dark:hover:bg-white/10">Cancel</button>
+              <button type="button" disabled={deletingChatForMe} onClick={clearHistory} className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-50">{deletingChatForMe ? "Deleting…" : "Delete chat"}</button>
             </div>
           </section>
         </div>

@@ -62,24 +62,26 @@ exports.listRooms = async (req, res) => {
     senderId: message.userId, timestamp: message.timestamp,
   }]));
   const unreadByRoom = new Map(unreadCounts.map(({ _id, count }) => [_id, count]));
-  const clearedAtByRoom = new Map((req.user.clearedRooms || []).map(({ room, clearedAt }) => [room, clearedAt]));
+  const clearedAtByRoom = new Map((req.user.clearedRooms || []).map((item) => [item.room, item]));
   res.json(rooms.map((room) => {
     const peer = room.isDirect && room.members.find((member) => String(member._id) !== String(req.user._id));
     const preview = previews.get(room.roomName);
-    const clearedAt = clearedAtByRoom.get(room.roomName);
+    const cleared = clearedAtByRoom.get(room.roomName);
+    const clearedAt = cleared?.clearedAt;
     const visiblePreview = preview && (!clearedAt || new Date(preview.timestamp) > new Date(clearedAt)) ? preview : null;
-    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.isDeleted ? "" : peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: !room.isDirect, isDirect: room.isDirect, historyCleared: Boolean(room.isDirect && clearedAt && !visiblePreview), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.inviteId, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
+    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : room.roomName, peerId: peer?._id, peerUsername: peer?.isDeleted ? "" : peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: !room.isDirect, isDirect: room.isDirect, historyCleared: Boolean((room.isDirect || cleared?.hidden) && clearedAt && !visiblePreview), pinned: (req.user.pinnedRooms || []).includes(room.roomName), muted: (req.user.mutedRooms || []).includes(room.roomName), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.inviteId, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: (room.admins || []).some((id) => String(id) === String(req.user._id)) };
   }));
 };
 
-exports.clearHistory = async (req, res) => {
+const clearUserHistory = async (req, res, hide) => {
   const room = await Room.findOne({ roomName: req.params.roomName });
-  if (!room || !room.members.some((id) => String(id) === String(req.user._id))) {
+  if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (room.isDirect && room.requestStatus && room.requestStatus !== "accepted")) {
     return res.status(403).json({ error: "Room unavailable." });
   }
   const clearedAt = new Date();
   req.user.clearedRooms = (req.user.clearedRooms || []).filter((entry) => entry.room !== room.roomName);
-  req.user.clearedRooms.push({ room: room.roomName, clearedAt });
+  req.user.clearedRooms.push({ room: room.roomName, clearedAt, hidden: hide });
+  if (hide) req.user.pinnedRooms = (req.user.pinnedRooms || []).filter((name) => name !== room.roomName);
   await Promise.all([
     req.user.save(),
     Message.updateMany(
@@ -87,7 +89,24 @@ exports.clearHistory = async (req, res) => {
       { $addToSet: { readBy: req.user._id, deliveredTo: req.user._id } },
     ),
   ]);
+  req.app.get("io")?.to(userRoom(req.user._id)).emit("chatPreferencesUpdated", { room: room.roomName, deleted: hide });
   res.json({ success: true, clearedAt });
+};
+exports.clearHistory = (req, res) => clearUserHistory(req, res, false);
+exports.deleteChatForMe = (req, res) => clearUserHistory(req, res, true);
+
+exports.updateChatPreferences = async (req, res) => {
+  const room = await Room.findOne({ roomName: req.params.roomName });
+  if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (room.isDirect && room.requestStatus && room.requestStatus !== "accepted")) return res.status(403).json({ error: "Room unavailable." });
+  const { pinned, muted } = req.body || {};
+  if ((pinned === undefined && muted === undefined) || (pinned !== undefined && typeof pinned !== "boolean") || (muted !== undefined && typeof muted !== "boolean")) return res.status(400).json({ error: "Invalid chat preference." });
+  const add = {}; const remove = {};
+  if (pinned !== undefined) (pinned ? add : remove).pinnedRooms = room.roomName;
+  if (muted !== undefined) (muted ? add : remove).mutedRooms = room.roomName;
+  const update = { ...(Object.keys(add).length && { $addToSet: add }), ...(Object.keys(remove).length && { $pull: remove }) };
+  await User.updateOne({ _id: req.user._id }, update);
+  req.app.get("io")?.to(userRoom(req.user._id)).emit("chatPreferencesUpdated", { room: room.roomName, ...(pinned !== undefined && { pinned }), ...(muted !== undefined && { muted }) });
+  res.json({ success: true });
 };
 
 // Removing shared history also removes its binary media. The process-local

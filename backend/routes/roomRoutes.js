@@ -12,6 +12,8 @@ router.post("/direct", authenticate, asyncHandler(roomController.createDirectRoo
 router.get("/requests", authenticate, asyncHandler(roomController.listMessageRequests));
 router.post("/:roomName/request/:action", authenticate, asyncHandler(roomController.respondToMessageRequest));
 router.post("/:roomName/clear-history", authenticate, asyncHandler(roomController.clearHistory));
+router.post("/:roomName/delete-for-me", authenticate, asyncHandler(roomController.deleteChatForMe));
+router.patch("/:roomName/preferences", authenticate, asyncHandler(roomController.updateChatPreferences));
 router.post("/:roomName/delete-history", authenticate, asyncHandler(roomController.deleteHistoryForEveryone));
 router.get("/:roomName/details", authenticate, asyncHandler(roomController.getRoomDetails));
 router.post("/:roomName/members", authenticate, asyncHandler(roomController.addMember));

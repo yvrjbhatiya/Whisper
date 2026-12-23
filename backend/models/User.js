@@ -27,7 +27,10 @@ const userSchema = new mongoose.Schema({
   clearedRooms: [{
     room: { type: String, required: true },
     clearedAt: { type: Date, required: true },
+    hidden: { type: Boolean, default: false },
   }],
+  pinnedRooms: [{ type: String }],
+  mutedRooms: [{ type: String }],
   lastSeen: { type: Date }, // set whenever the user's last connection closes
 }, { timestamps: true });
 

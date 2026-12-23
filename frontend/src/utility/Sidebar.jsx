@@ -8,6 +8,8 @@ import {
   FiLogIn,
   FiEdit,
   FiMail,
+  FiMapPin,
+  FiBellOff,
 } from "react-icons/fi";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Avatar from "./Avatar";
@@ -35,7 +37,7 @@ function Sidebar({
   openMessageRequests,
   requestCount = 0,
   deleteRoom,
-  clearHistory,
+  openChatActions,
   presence = {},
   onClose,
   mobile,
@@ -47,14 +49,21 @@ function Sidebar({
   const [searchError, setSearchError] = useState(false);
   const longPress = useRef({ timer: null, fired: false });
 
-  const beginLongPress = (room) => () => {
+  const beginLongPress = (room, event) => {
+    if (event.button !== 0) return;
+    clearTimeout(longPress.current.timer);
     longPress.current.fired = false;
+    longPress.current.x = event.clientX;
+    longPress.current.y = event.clientY;
+    const element = event.currentTarget;
     longPress.current.timer = setTimeout(() => {
       longPress.current.fired = true;
-      clearHistory?.(room);
+      openChatActions?.(room, element.getBoundingClientRect());
     }, 550);
   };
   const endLongPress = () => clearTimeout(longPress.current.timer);
+  const moveLongPress = (event) => { if (Math.hypot(event.clientX - longPress.current.x, event.clientY - longPress.current.y) > 10) endLongPress(); };
+  useEffect(() => () => clearTimeout(longPress.current.timer), []);
 
   const trimmedQuery = query.trim().toLowerCase().replace(/^@/, "");
   const hasQuery = trimmedQuery.length > 0;
@@ -104,7 +113,7 @@ function Sidebar({
       const text = `${room.displayName || ""} ${room.name || ""} ${room.peerUsername || ""} ${room.inviteId || ""}`.toLowerCase();
       if (hasQuery) return text.includes(trimmedQuery);
       return inFilter(room, activeFilter);
-    });
+    }).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
   }, [rooms, trimmedQuery, hasQuery, activeFilter]);
 
   const renderRow = (room) => {
@@ -119,10 +128,12 @@ function Sidebar({
           onClick={() => {
             if (!longPress.current.fired) joinRoom(room);
           }}
-          onPointerDown={beginLongPress(room)}
+          onPointerDown={(event) => beginLongPress(room, event)}
+          onPointerMove={moveLongPress}
           onPointerUp={endLongPress}
           onPointerLeave={endLongPress}
           onPointerCancel={endLongPress}
+          onContextMenu={(event) => { event.preventDefault(); endLongPress(); longPress.current.fired = true; openChatActions?.(room, event.currentTarget.getBoundingClientRect()); }}
           aria-current={active ? "page" : undefined}
           className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
             active
@@ -159,6 +170,8 @@ function Sidebar({
               <span className="truncate text-sm font-semibold">
                 {room.displayName || room.name}
               </span>
+              {room.pinned && <FiMapPin size={14} aria-label="Pinned chat" title="Pinned chat" className="shrink-0" />}
+              {room.muted && <FiBellOff size={14} aria-label="Muted notifications" title="Muted notifications" className="shrink-0" />}
 
             </span>
 
