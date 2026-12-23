@@ -351,6 +351,13 @@ function Messages({
 
               prevDay = currentDay;
 
+              if (msg.system) return (
+                <div key={msg._id || `${msg.timestamp}-${i}`} className="w-full">
+                  {showDay && <div className="my-4 flex w-full items-center gap-3 sm:gap-4"><span className="h-px flex-1 bg-fog-200 dark:bg-white/10" /><span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[11px] font-semibold tracking-wide text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">{currentDay}</span><span className="h-px flex-1 bg-fog-200 dark:bg-white/10" /></div>}
+                  <div className="my-2 flex justify-center px-5"><p className="max-w-full rounded-xl bg-fog-200/70 px-3 py-1.5 text-center text-xs leading-relaxed text-ink-600 dark:bg-white/10 dark:text-neutral-300">{msg.text}</p></div>
+                </div>
+              );
+
               const profile = profiles[String(msg.userId)];
               const senderUsername = profile?.username || msg.user;
 
@@ -361,7 +368,7 @@ function Messages({
               const sameSender = (a, b) =>
                 Boolean(
                   a &&
-                  b &&
+                  b && !a.system && !b.system &&
                   ((a.userId &&
                     b.userId &&
                     String(a.userId) === String(b.userId)) ||

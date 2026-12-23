@@ -2,14 +2,17 @@ const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
 const Room = require("../models/Room");
 const User = require("../models/User");
+const Message = require("../models/Message");
 const mongoose = require("mongoose");
 const bcrypt = require("bcrypt");
 const controller = require("../controllers/roomController");
 const { canSendToRoom } = require("../services/roomPermissions");
 const { pushNotification } = require("../services/pushPayload");
 
-const originals = { findOne: Room.findOne, findById: User.findById, updateOne: User.updateOne, startSession: mongoose.startSession };
-after(() => { Room.findOne = originals.findOne; User.findById = originals.findById; User.updateOne = originals.updateOne; mongoose.startSession = originals.startSession; });
+const originals = { findOne: Room.findOne, findById: User.findById, updateOne: User.updateOne, startSession: mongoose.startSession, createMessage: Message.create };
+after(() => { Room.findOne = originals.findOne; User.findById = originals.findById; User.updateOne = originals.updateOne; mongoose.startSession = originals.startSession; Message.create = originals.createMessage; });
+const activity = [];
+Message.create = async (message) => { activity.push(message); return message; };
 const response = () => ({ statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
 const request = (id, body = {}, memberId = "member") => ({ user: { _id: id }, params: { roomName: "test", memberId }, body, app: { get: () => null } });
 const makeRoom = () => ({ roomName: "test", owner: "owner", members: ["owner", "admin", "member"], admins: ["owner", "admin"], mutedMembers: [], removedMembers: [], bannedMembers: [], isDirect: false, save: async () => {} });
@@ -68,6 +71,24 @@ test("only admins can update the displayed room profile without changing its ide
   res = response(); await controller.updateRoomProfile(request("admin", details), res);
   assert.equal(res.body.success, true); assert.equal(room.roomName, "test");
   assert.equal(room.displayName, "New name"); assert.equal(room.description, "About us"); assert.equal(room.icon, "star");
+});
+
+test("group changes record activity only when the change succeeds", async () => {
+  activity.length = 0;
+  const room = makeRoom(); Room.findOne = async () => room;
+  User.findById = () => ({ select: async () => ({ username: "member" }) });
+  let res = response();
+  await controller.setAdmin(request("member", { isAdmin: true }, "member"), res);
+  assert.equal(res.statusCode, 403);
+  assert.equal(activity.length, 0);
+  res = response();
+  await controller.setAdmin(request("owner", { isAdmin: true }, "member"), res);
+  assert.equal(res.body.success, true);
+  assert.equal(activity.length, 1);
+  assert.equal(activity[0].system, true);
+  assert.match(activity[0].text, /made member an admin/);
+  await controller.setAdmin(request("owner", { isAdmin: true }, "member"), response());
+  assert.equal(activity.length, 1);
 });
 
 test("Android push identifies the conversation and never includes message content", () => {

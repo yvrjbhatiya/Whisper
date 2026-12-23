@@ -266,7 +266,7 @@ io.on("connection", (socket) => {
     const reaction = String(emoji || "").trim();
     if (!reaction || reaction.length > 64) return;
     let message = await Message.findById(messageId).lean();
-    if (!message || message.deleted) return;
+    if (!message || message.deleted || message.system) return;
     const room = await Room.findOne({ roomName: message.room });
     if (!room?.members.some((id) => String(id) === userId)) return;
     const blockMessage = await directBlockMessage(room);
@@ -414,7 +414,7 @@ io.on("connection", (socket) => {
 
   handle("editMessage", async ({ messageId, text }) => {
     const message = await Message.findById(messageId);
-    if (!message || message.deleted || (message.userId && String(message.userId) !== String(socket.data.user._id)) || (!message.userId && message.user !== socket.data.user.username)) return;
+    if (!message || message.deleted || message.system || (message.userId && String(message.userId) !== String(socket.data.user._id)) || (!message.userId && message.user !== socket.data.user.username)) return;
     const room = await Room.findOne({ roomName: message.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room)) return;
     if (!canSendToRoom(room, userId)) return fail("An admin has restricted your ability to send messages in this room.");

@@ -5,6 +5,7 @@ const messageSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     clientMessageId: { type: String, maxlength: 80 },
     text: { type: String, default: "" },
+    system: { type: Boolean, default: false },
     // Set for voice messages; the audio itself lives in the Voice collection.
     voice: {
       id: { type: mongoose.Schema.Types.ObjectId, ref: "Voice" },

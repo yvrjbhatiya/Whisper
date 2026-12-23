@@ -15,7 +15,7 @@ exports.forwardMessage = async (req, res) => {
   try {
     await session.withTransaction(async () => {
       const original = await Message.findById(req.params.id).session(session);
-      if (!original || original.deleted || (req.user.hiddenMessages || []).some((id) => String(id) === String(original._id))) { const e = new Error("That message is no longer available."); e.status = 404; throw e; }
+      if (!original || original.deleted || original.system || (req.user.hiddenMessages || []).some((id) => String(id) === String(original._id))) { const e = new Error("That message is no longer available."); e.status = 404; throw e; }
       const source = await Room.findOne({ roomName: original.room }).session(session);
       target = await Room.findOne({ roomName: req.body.room }).session(session);
       const uid = String(req.user._id);

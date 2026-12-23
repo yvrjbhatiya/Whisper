@@ -24,6 +24,20 @@ const reopenHistory = async (user, roomName) => {
   await User.updateOne({ _id: user._id, "clearedRooms.room": roomName }, { $set: { "clearedRooms.$.hidden": false, "clearedRooms.$.keepVisible": true, "clearedRooms.$.left": false, ...(entry.left && { "clearedRooms.$.clearedAt": new Date() }) } });
 };
 const notifyRoomChange = (req, room) => req.app.get("io")?.to(room.members.map((id) => userRoom(id))).emit("roomPermissionsUpdated", { room: room.roomName });
+const displayUser = (user) => user?.displayName || user?.username || "A member";
+const memberName = async (id) => {
+  try { return displayUser(await User.findById(id).select("displayName username")); }
+  catch { return "a member"; }
+};
+const logRoomActivity = async (req, room, text) => {
+  try {
+    const message = await Message.create({ room: room.roomName, user: req.user.username, userId: req.user._id, text, system: true, readBy: [req.user._id] });
+    req.app.get("io")?.to([chatRoom(room.roomName), ...room.members.map(userRoom)]).emit("message", message);
+  } catch (error) {
+    // The membership change has already been saved; do not report it as failed.
+    console.error("Couldn't record room activity:", error.message);
+  }
+};
 
 exports.createRoom = async (req, res) => {
   try {
@@ -234,10 +248,12 @@ exports.joinPrivateRoom = async (req, res) => {
   const room = await Room.findOne({ inviteId }).select("+password");
   if (!room || !room.isPrivate || !(await bcrypt.compare(password || "", room.password || ""))) return res.status(403).json({ error: "That room ID or password is incorrect." });
   if ((room.bannedMembers || []).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "You can't join this room." });
-  if (!room.members.some((id) => String(id) === String(req.user._id))) room.members.push(req.user._id);
+  const joined = !room.members.some((id) => String(id) === String(req.user._id));
+  if (joined) room.members.push(req.user._id);
   room.removedMembers = (room.removedMembers || []).filter((id) => String(id) !== String(req.user._id));
   await room.save();
   await reopenHistory(req.user, room.roomName);
+  if (joined) await logRoomActivity(req, room, `${displayUser(req.user)} joined the group`);
   notifyRoomChange(req, room);
   res.json({ success: true, room: { name: room.roomName, displayName: room.displayName || room.roomName, icon: room.icon || "users", isPrivate: true, inviteId: room.inviteId } });
 };
@@ -287,8 +303,13 @@ exports.updateRoomProfile = async (req, res) => {
   if (typeof displayName !== "string" || !displayName.trim() || displayName.trim().length > 30) return res.status(400).json({ error: "Enter a room name up to 30 characters." });
   if (typeof description !== "string" || description.trim().length > 280) return res.status(400).json({ error: "About must be 280 characters or less." });
   if (!ROOM_ICONS.includes(icon)) return res.status(400).json({ error: "Choose a valid room icon." });
+  const changed = [];
+  if ((room.displayName || room.roomName) !== displayName.trim()) changed.push("name");
+  if ((room.description || "") !== description.trim()) changed.push("about");
+  if ((room.icon || "users") !== icon) changed.push("icon");
   room.displayName = displayName.trim(); room.description = description.trim(); room.icon = icon;
   await room.save(); notifyRoomChange(req, room);
+  if (changed.length) await logRoomActivity(req, room, `${displayUser(req.user)} changed the group ${changed.join(", ")}`);
   res.json({ success: true, room: { name: room.roomName, displayName: room.displayName, description: room.description, icon: room.icon } });
 };
 
@@ -300,7 +321,7 @@ exports.addMember = async (req, res) => {
   const member = await User.findOne({ username, isDeleted: { $ne: true } });
   if (!member) return res.status(404).json({ error: "No user has that username." });
   if ((room.bannedMembers || []).some((id) => String(id) === String(member._id))) return res.status(403).json({ error: "That user is banned from this room." });
-  if (!room.members.some((id) => String(id) === String(member._id))) { room.members.push(member._id); room.removedMembers = (room.removedMembers || []).filter((id) => String(id) !== String(member._id)); await room.save(); await reopenHistory(member, room.roomName); }
+  if (!room.members.some((id) => String(id) === String(member._id))) { room.members.push(member._id); room.removedMembers = (room.removedMembers || []).filter((id) => String(id) !== String(member._id)); await room.save(); await reopenHistory(member, room.roomName); await logRoomActivity(req, room, `${displayUser(req.user)} added ${displayUser(member)}`); }
   notifyRoomChange(req, room);
   res.json({ success: true });
 };
@@ -312,12 +333,14 @@ exports.removeMember = async (req, res) => {
   const memberId = req.params.memberId;
   if (String(room.owner) === memberId) return res.status(400).json({ error: "The room owner cannot be removed." });
   if (!room.members.some((id) => String(id) === memberId)) return res.status(404).json({ error: "That user is not in this room." });
+  const removedName = await memberName(memberId);
   room.members = room.members.filter((id) => String(id) !== memberId);
   room.admins = (room.admins || [room.owner]).filter((id) => String(id) !== memberId);
   room.mutedMembers = (room.mutedMembers || []).filter((id) => String(id) !== memberId);
   if (!(room.removedMembers || []).some((id) => String(id) === memberId)) room.removedMembers.push(memberId);
   await room.save();
   await evictMember(req, room.roomName, memberId);
+  await logRoomActivity(req, room, `${displayUser(req.user)} removed ${removedName}`);
   req.app.get("io")?.to(userRoom(memberId)).emit("roomRemoved", { room: room.roomName });
   notifyRoomChange(req, room);
   res.json({ success: true });
@@ -334,9 +357,11 @@ exports.setAdmin = async (req, res) => {
   if (memberId === String(room.owner) && !shouldBeAdmin) return res.status(400).json({ error: "The room owner must remain an admin." });
   if (!room.admins?.length) room.admins = [room.owner];
   const isAdmin = room.admins.some((id) => String(id) === memberId);
+  const changed = shouldBeAdmin !== isAdmin;
   if (shouldBeAdmin && !isAdmin) room.admins.push(memberId);
   if (!shouldBeAdmin && isAdmin) room.admins = room.admins.filter((id) => String(id) !== memberId);
   await room.save();
+  if (changed) await logRoomActivity(req, room, `${displayUser(req.user)} ${shouldBeAdmin ? "made" : "removed"} ${await memberName(memberId)} ${shouldBeAdmin ? "an admin" : "as an admin"}`);
   notifyRoomChange(req, room);
   res.json({ success: true });
 };
@@ -396,6 +421,7 @@ exports.leavePrivateRoom = async (req, res) => {
     return res.status(503).json({ error: "Couldn't leave the room. Please try again." });
   } finally { await session.endSession(); }
   await evictMember(req, room.roomName, id);
+  await logRoomActivity(req, room, `${displayUser(req.user)} left the group`);
   req.app.get("io")?.to(userRoom(id)).emit("roomLeft", { room: room.roomName });
   notifyRoomChange(req, room); res.json({ success: true });
 };
