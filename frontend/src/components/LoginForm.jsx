@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FiMoon, FiSun, FiArrowRight, FiEye, FiEyeOff } from "react-icons/fi";
+import { FiArrowRight, FiEye, FiEyeOff, FiUser, FiMail, FiLock, FiMessageCircle } from "react-icons/fi";
 import { notify } from "../lib/notify";
 import { apiFetch } from "../lib/api";
 import { firebaseAuth } from "../lib/firebaseAuth";
@@ -10,13 +10,12 @@ import LoadingScreen from "./LoadingScreen";
 
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/;
 
-// Mobile-first: compact by default, original sizes restored from `sm:` (640px) up.
-// Note: iOS auto-zooms inputs with font size under 16px on focus. If that bothers
-// you, change `text-sm` to `text-base`.
 const inputClass =
-  "w-full rounded-lg border border-fog-300 bg-fog-50 px-3 py-2 text-sm outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/20 dark:border-white/15 dark:bg-coal-raised sm:rounded-xl sm:px-4 sm:py-3 sm:text-base";
+  "w-full min-h-12 rounded-xl border border-fog-200 bg-fog-50 py-3 pl-11 pr-4 text-base outline-none transition placeholder:text-ink-400 focus:border-iris-500 focus:ring-2 focus:ring-iris-500/20 dark:border-white/10 dark:bg-coal dark:placeholder:text-neutral-500";
+const labelClass = "mb-2 block text-sm font-semibold";
+const iconClass = "pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-400 dark:text-neutral-400";
 
-function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
+function LoginForm({ onLogin }) {
   const [mode, setMode] = useState("login");
   const [form, setForm] = useState({ username: "", email: "", password: "", code: "" });
   const [busy, setBusy] = useState(false);
@@ -122,121 +121,86 @@ function LoginForm({ onLogin, isDarkTheme, toggleTheme }) {
     return <LoadingScreen />;
   }
 
+  const switchMode = (next) => {
+    setShowPassword(false);
+    setMode(next);
+  };
+
   return (
-    <main className="h-app aurora relative flex items-center justify-center overflow-y-auto bg-fog-50 px-4 text-ink-900 dark:bg-coal dark:text-neutral-100 safe-t">
-      {/* Theme toggle */}
-      <button
-        type="button"
-        onClick={toggleTheme}
-        aria-label="Toggle theme"
-        className="absolute right-5 top-[calc(var(--safe-top)+5rem)] z-10 grid h-10 w-10 place-items-center rounded-full bg-white/70 text-ink-700 shadow-sm transition hover:scale-105 dark:bg-coal dark:text-neutral-200 sm:right-4 sm:top-6 sm:h-11 sm:w-11"
-      >
-        {isDarkTheme ? <FiSun size={16} /> : <FiMoon size={16} />}
-      </button>
-
-      <div className="w-full max-w-sm animate-pop py-6 sm:max-w-md sm:py-10">
-        {/* Logo */}
-        <div className="mb-5 flex items-center gap-2 sm:mb-8 sm:gap-3">
-          <img
-            src={logo}
-            alt="Whisper"
-            width={40}
-            height={40}
-            className="h-8 w-8 rounded-lg sm:h-10 sm:w-10 sm:rounded-xl"
-          />
-          <span className="font-display text-2xl font-extrabold sm:text-3xl">Whisper</span>
-        </div>
-
-        {/* Heading */}
-        <h1 className="font-display text-3xl font-extrabold leading-[1.05] sm:text-5xl">
-          {isReset ? "Reset your password." : isSignup ? "Create your account." : "Welcome back."}
-        </h1>
-
-        <p className="mt-1.5 text-sm italic text-ink-600/80 dark:text-neutral-300/80 sm:mt-2 sm:text-base">
-          {isReset
-            ? "Enter your account email and Firebase will send a reset link."
-            : isSignup
-            ? "Pick a unique username. You can update it later from your profile."
-            : "Sign in with your username to continue."}
-        </p>
-
-        {/* Form */}
-        <form
-          onSubmit={submit}
-          noValidate
-          className="mt-5 rounded-2xl border border-fog-200 bg-white/80 p-4 shadow-xl dark:border-white/10 dark:bg-coal sm:mt-8 sm:rounded-3xl sm:p-5"
-        >
-          {!isReset && <><label htmlFor="username" className="mb-1.5 block text-xs font-semibold sm:mb-2 sm:text-sm">
-            {isSignup ? "Username" : "Email or username"}
-          </label>
-          <input
-            id="username"
-            autoFocus
-            required
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            autoComplete="username"
-            value={form.username}
-            onChange={change("username")}
-            maxLength={isSignup ? 24 : 254}
-            placeholder={isSignup ? "e.g. moonwalker" : "you@example.com or username"}
-            className={inputClass}
-          />
-          {isSignup && (
-            <p className="mt-1.5 text-[11px] text-ink-600/70 dark:text-neutral-300/80 sm:mt-2 sm:text-xs">
-              3–24 letters, numbers, or underscores. It must be unique.
-            </p>
-          )}</>}
-
-          {(isSignup || isReset) && <>
-            <label htmlFor="email" className="mb-1.5 mt-3 block text-xs font-semibold sm:mb-2 sm:mt-4 sm:text-sm">Email</label>
-            <input id="email" type="email" required autoComplete="email" value={form.email} onChange={change("email")} placeholder="you@example.com" className={inputClass} />
-            {isSignup && <p className="mt-1.5 text-[11px] text-ink-600/70 dark:text-neutral-300/80 sm:mt-2 sm:text-xs">Used only for password recovery. It is never shown publicly.</p>}
-          </>}
-
-          {!isReset && <><label
-            htmlFor="password"
-            className="mb-1.5 mt-3 block text-xs font-semibold sm:mb-2 sm:mt-4 sm:text-sm"
-          >
-            Password
-          </label>
-          <div className="relative">
-          <input
-            id="password"
-            type={showPassword ? "text" : "password"}
-            required
-            autoComplete={isSignup ? "new-password" : "current-password"}
-            value={form.password}
-            onChange={change("password")}
-            placeholder={isSignup ? "At least 8 characters" : "Enter your password"}
-            className={`${inputClass} pr-12`}
-          />
-          <button type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} title={showPassword ? "Hide password" : "Show password"} className="absolute right-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-lg text-ink-600 transition hover:bg-fog-200 dark:text-neutral-300 dark:hover:bg-white/10">{showPassword ? <FiEyeOff size={19} /> : <FiEye size={19} />}</button>
-          </div></>}
-
-          {/* Submit */}
-          <button
-            type="submit"
-            disabled={busy}
-            className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-iris-600 py-2.5 text-sm font-semibold text-white transition hover:bg-iris-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:mt-5 sm:rounded-xl sm:py-3 sm:text-base"
-          >
-            {isReset ? "Send reset link" : isSignup ? "Create account" : "Sign in"}
-            <FiArrowRight size={16} />
-          </button>
-
-          {/* Navigation */}
-          <div className="mt-3 flex items-center justify-between gap-3 text-xs sm:mt-4 sm:text-sm">
-            <button
-              type="button"
-              onClick={() => { setShowPassword(false); setMode(isSignup ? "login" : "signup"); }}
-              className="text-iris-600 transition hover:text-iris-700 dark:text-iris-400"
-            >
-              {isSignup ? "Already have an account? Sign in" : "Create an account"}
-            </button>
-            {!isSignup && <button type="button" onClick={() => { setShowPassword(false); setMode(isReset ? "login" : "reset"); }} className="text-iris-600 transition hover:text-iris-700 dark:text-iris-400">{isReset ? "Back to sign in" : "Forgot password?"}</button>}
+    <main className="h-app overflow-y-auto bg-fog-50 text-ink-900 dark:bg-coal dark:text-neutral-100">
+      <div className="relative flex min-h-full flex-col items-center justify-center px-4 pb-[calc(var(--safe-bottom,0px)+2rem)] pt-[calc(var(--safe-top,0px)+2rem)] sm:px-6">
+        <div className="w-full max-w-sm animate-pop sm:max-w-[420px]">
+          <div className="mb-6 flex items-center justify-center gap-3 sm:mb-8">
+            <img src={logo} alt="" width={56} height={56} className="h-12 w-12 rounded-2xl object-contain sm:h-14 sm:w-14" />
+            <span className="font-display text-3xl font-extrabold tracking-tight sm:text-4xl">Whisper</span>
           </div>
-        </form>
+
+          <form onSubmit={submit} noValidate className="space-y-5 rounded-2xl border border-fog-200 bg-white p-5 dark:border-white/10 dark:bg-coal-raised sm:rounded-3xl sm:p-7">
+            <div className="space-y-1.5 text-center">
+              <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
+                {isReset ? "Reset password" : isSignup ? "Create your account" : "Welcome back"}
+              </h1>
+              <p className="text-sm leading-relaxed text-ink-500 dark:text-neutral-400">
+                {isReset ? "Enter your registered email to receive a reset link." : isSignup ? "Start your first conversation." : "Sign in to continue to Whisper."}
+              </p>
+            </div>
+
+            {!isReset && (
+              <div>
+                <label htmlFor="username" className={labelClass}>{isSignup ? "Username" : "Email or username"}</label>
+                <div className="relative">
+                  <FiUser size={18} className={iconClass} />
+                  <input id="username" required autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" value={form.username} onChange={change("username")} maxLength={isSignup ? 24 : 254} placeholder={isSignup ? "e.g. moonwalker" : "Email or username"} className={inputClass} />
+                </div>
+                {isSignup && <p className="mt-2 text-xs text-ink-500 dark:text-neutral-400">3–24 letters, numbers, or underscores. Must be unique.</p>}
+              </div>
+            )}
+
+            {(isSignup || isReset) && (
+              <div>
+                <label htmlFor="email" className={labelClass}>Email</label>
+                <div className="relative">
+                  <FiMail size={18} className={iconClass} />
+                  <input id="email" type="email" required autoComplete="email" value={form.email} onChange={change("email")} placeholder="you@example.com" className={inputClass} />
+                </div>
+                {isSignup && <p className="mt-2 text-xs text-ink-500 dark:text-neutral-400">Your email is never shown publicly.</p>}
+              </div>
+            )}
+
+            {!isReset && (
+              <div>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="password" className="text-sm font-semibold">Password</label>
+                  {!isSignup && <button type="button" onClick={() => switchMode("reset")} className="text-xs font-medium text-iris-600 hover:underline dark:text-iris-300">Forgot password?</button>}
+                </div>
+                <div className="relative">
+                  <FiLock size={18} className={iconClass} />
+                  <input id="password" type={showPassword ? "text" : "password"} required autoComplete={isSignup ? "new-password" : "current-password"} value={form.password} onChange={change("password")} placeholder={isSignup ? "At least 8 characters" : "Enter your password"} className={`${inputClass} !pr-12`} />
+                  <button type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} className="absolute right-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-lg text-ink-500 transition hover:bg-fog-200 dark:text-neutral-400 dark:hover:bg-white/10">
+                    {showPassword ? <FiEyeOff size={18} /> : <FiEye size={18} />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button type="submit" disabled={busy} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-iris-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50">
+              {isReset ? "Send reset link" : isSignup ? "Create account" : "Sign in"}
+              <FiArrowRight size={17} />
+            </button>
+
+            <div className="space-y-1 text-center text-sm">
+              {!isReset && <p className="text-ink-500 dark:text-neutral-400">{isSignup ? "Already have an account?" : "Don't have an account?"}</p>}
+              <button type="button" onClick={() => switchMode(isSignup || isReset ? "login" : "signup")} className="font-semibold text-iris-600 transition hover:underline dark:text-iris-300">
+                {isSignup ? "Sign in" : isReset ? "Back to sign in" : "Create an account"}
+              </button>
+            </div>
+          </form>
+
+          <div className="mt-6 flex items-center justify-center gap-2 text-xs text-ink-400 dark:text-neutral-500">
+            <FiMessageCircle size={14} />
+            <span>Made for conversations.</span>
+          </div>
+        </div>
       </div>
     </main>
   );

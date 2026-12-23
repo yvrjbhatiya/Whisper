@@ -12,7 +12,7 @@ import { notify } from "../lib/notify";
 import Avatar from "./Avatar";
 import ProfileModal from "./ProfileModal";
 
-function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onOpenChat, onBack, onChanged, onDeleteHistory, onDeleteDirectHistory }) {
+function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onBack, onChanged, onDeleteHistory, onDeleteDirectHistory }) {
   const [room, setRoom] = useState(null);
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);

@@ -45,7 +45,6 @@ function Messages({
   messages = [],
   user,
   userId,
-  peerId,
   isDirect = false,
   currentRoom,
   loading,

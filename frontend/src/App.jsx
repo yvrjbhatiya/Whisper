@@ -160,18 +160,20 @@ function App() {
     }
   };
 
+  const handleProfileChange = useCallback((user) => {
+    setSession((previous) => {
+      if (!previous) return previous;
+      const next = { ...previous, user };
+      localStorage.setItem("whisperSession", JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
   const screen = isSignedIn ? (
     <Chat
       user={session.user}
       token={session.token}
-      onProfileChange={(user) => {
-        setSession((previous) => {
-          if (!previous) return previous;
-          const next = { ...previous, user };
-          localStorage.setItem("whisperSession", JSON.stringify(next));
-          return next;
-        });
-      }}
+      onProfileChange={handleProfileChange}
       isDarkTheme={isDarkTheme}
       toggleTheme={toggleTheme}
       onCheckUpdate={async () => {

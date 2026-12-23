@@ -90,7 +90,7 @@ function ProfileModal({
     return () => {
       cancelled = true;
     };
-  }, [userId, token, attempt]);
+  }, [userId, token, attempt, cached]);
 
   // Close modal with Escape key
   useEffect(() => {

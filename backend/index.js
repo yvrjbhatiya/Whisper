@@ -95,7 +95,6 @@ const sendPush = async (room, senderId) => {
 
 // Notifies every other member of a private room (they are not joined to its socket room).
 const notifyPrivateMembers = (room, message, preview, senderId) => {
-console.log("notifyPrivate", room.roomName, "private:", room.isPrivate, "direct:", room.isDirect, "members:", room.members.length);
   if (room.isDirect) return;
 
   room.members
@@ -120,10 +119,15 @@ app.use("/api/messages", messageRoutes);
 app.use("/api/app-update", appUpdateRoutes);
 
 io.use(async (socket, next) => {
-  const user = await getSessionUser(socket.handshake.auth?.token);
-  if (!user) return next(new Error("Authentication required"));
-  socket.data.user = user;
-  next();
+  try {
+    const user = await getSessionUser(socket.handshake.auth?.token);
+    if (!user) return next(new Error("Authentication required"));
+    socket.data.user = user;
+    next();
+  } catch (error) {
+    console.error("Socket authentication lookup failed:", error.message);
+    next(new Error("Service temporarily unavailable"));
+  }
 });
 
 // Socket.io events
@@ -157,7 +161,6 @@ io.on("connection", (socket) => {
   handle("sendMessage", async (data, acknowledge) => {
     const reply = typeof acknowledge === "function" ? acknowledge : () => {};
     const reject = (message) => { reply({ ok: false, error: message }); if (typeof acknowledge !== "function") fail(message); };
-    console.log("sendMessage received:", data?.message?.room);
     const text = String(data?.message?.text ?? "").trim();
     if (!text) return reject("Enter a message first.");
     if (text.length > 2000) return reject("Messages can be at most 2000 characters.");
@@ -384,12 +387,10 @@ io.on("connection", (socket) => {
     const requested = await Room.findOne({ roomName: room });
     if (!requested || !requested.members.some((id) => String(id) === String(socket.data.user._id)) || (requested.bannedMembers || []).some((id) => String(id) === userId) || (requested.isDirect && requested.requestStatus && requested.requestStatus !== "accepted")) return;
     socket.join(chatRoom(room));
-    console.log(`User joined room: ${room}`);
   });
 
   socket.on("leaveRoom", (room) => {
     socket.leave(chatRoom(room));
-    console.log(`User left room: ${room}`);
   });
 
   socket.on("disconnect", () => {

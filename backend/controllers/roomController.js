@@ -201,7 +201,7 @@ exports.joinPrivateRoom = async (req, res) => {
   const inviteId = req.body.inviteId?.trim().toUpperCase();
   const { password } = req.body;
   const room = await Room.findOne({ inviteId }).select("+password");
-  if (!room || !room.isPrivate || !(await bcrypt.compare(password || "", room.password || ""))) return res.status(401).json({ error: "That room ID or password is incorrect." });
+  if (!room || !room.isPrivate || !(await bcrypt.compare(password || "", room.password || ""))) return res.status(403).json({ error: "That room ID or password is incorrect." });
   if ((room.bannedMembers || []).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "You can't join this room." });
   if (!room.members.some((id) => String(id) === String(req.user._id))) {
     room.members.push(req.user._id);

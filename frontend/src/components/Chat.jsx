@@ -661,7 +661,7 @@ function Chat({
     apiFetch("/api/users/me", { token })
       .then((data) => data?.user && onProfileChange?.(data.user))
       .catch(() => {});
-  }, [token]);
+  }, [token, onProfileChange]);
 
   useEffect(() => {
     writeCache("whisperProfiles", profiles);
@@ -760,7 +760,7 @@ function Chat({
     return () => {
       cancelled = true;
     };
-  }, [currentRoom, token]);
+  }, [currentRoom, token, user?.id]);
 
   useEffect(() => {
     const active = rooms.find((room) => room.name === currentRoom);
@@ -779,7 +779,7 @@ function Chat({
         setPresence((previous) => ({ ...previous, ...status })),
       );
     }
-  }, [currentRoom, rooms]);
+  }, [currentRoom, rooms, markCurrentRoomRead]);
 
   // As soon as the chat is on screen (room opened, back from the room page,
   // tab focused again, new message while viewing) it counts as read:
@@ -1597,7 +1597,6 @@ function Chat({
               onViewerChange={onProfileChange}
               onDeleteHistory={setDeleteHistoryTarget}
               onDeleteDirectHistory={requestDeleteDirectHistory}
-              onOpenChat={() => setPrivateRoomPage("")}
               onBack={() => setPrivateRoomPage("")}
               onChanged={loadRooms}
             />
@@ -1614,7 +1613,6 @@ function Chat({
                 onDeleteMessage={deleteMessage}
                 onReply={setReplyingTo}
                 onReact={reactToMessage}
-                peerId={activeRoom?.peerId}
                 isDirect={activeRoomIsDirect}
                 profiles={allProfiles}
                 onEnsureProfiles={ensureProfiles}

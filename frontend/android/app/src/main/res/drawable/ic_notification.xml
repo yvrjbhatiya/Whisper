@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="128"
+    android:viewportHeight="128">
+    <!-- Notification icons use a single opaque color and transparent cutouts. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M28,8 H100 A20,20 0,0 1,120 28 V78 A20,20 0,0 1,100 98 H50 L15,122 Q8,125 8,116 V28 A20,20 0,0 1,28 8 Z M45,42 A10,10 0,1 0,45 62 A10,10 0,1 0,45 42 Z M83,42 A10,10 0,1 0,83 62 A10,10 0,1 0,83 42 Z" />
+</vector>

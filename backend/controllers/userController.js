@@ -22,24 +22,11 @@ exports.getSessionUser = async (token) => {
   if (!token) return null;
   const session = await Session.findOne({ tokenHash: hashToken(token) }).select("userId");
   if (session) return User.findOne({ _id: session.userId, isDeleted: { $ne: true } });
-  try {
-    const decoded = await verifyFirebaseToken(token);
-    let user = await User.findOne({ firebaseUid: decoded.uid });
-    // An email match is safe: Firebase verified the caller owns the email.
-    if (!user && decoded.email && decoded.email_verified) {
-      // A deleted Firebase account's previously issued token must not be able
-      // to link a different account while that token remains unexpired.
-      await verifyFirebaseToken(token, true);
-      user = await User.findOne({ email: String(decoded.email).toLowerCase() });
-      if (user && !user.firebaseUid) {
-        user.firebaseUid = decoded.uid;
-        await user.save();
-      }
-    }
-    return user?.isDeleted ? null : user;
-  } catch {
-    return null;
-  }
+  let decoded;
+  try { decoded = await verifyFirebaseToken(token); }
+  catch { return null; }
+  const user = await User.findOne({ firebaseUid: decoded.uid });
+  return user?.isDeleted ? null : user;
 };
 
 exports.authenticate = async (req, res, next) => {
@@ -49,7 +36,10 @@ exports.authenticate = async (req, res, next) => {
     if (!user) return res.status(401).json({ error: "Please sign in again." });
     req.user = user;
     next();
-  } catch { res.status(401).json({ error: "Please sign in again." }); }
+  } catch (error) {
+    console.error("Authentication lookup failed:", error.message);
+    res.status(503).json({ error: "Sign in is temporarily unavailable. Please try again." });
+  }
 };
 
 exports.signup = async (req, res) => {
@@ -99,8 +89,14 @@ exports.login = async (req, res) => {
       try {
         const auth = firebaseAuth();
         let firebaseUser;
-        try { firebaseUser = await auth.getUserByEmail(user.email); }
-        catch { firebaseUser = await auth.createUser({ uid: String(user._id), email: user.email, password }); }
+        try {
+          await auth.getUserByEmail(user.email);
+          // Email ownership alone must not grant access to an existing Firebase account.
+          throw new Error("The email is already associated with a Firebase account.");
+        } catch (error) {
+          if (error.code !== "auth/user-not-found") throw error;
+          firebaseUser = await auth.createUser({ uid: String(user._id), email: user.email, password });
+        }
         if (user.firebaseUid !== firebaseUser.uid) {
           user.firebaseUid = firebaseUser.uid;
           await user.save();
