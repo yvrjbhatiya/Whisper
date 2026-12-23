@@ -38,7 +38,6 @@ function Sidebar({
   requestCount = 0,
   deleteRoom,
   openChatActions,
-  presence = {},
   onClose,
   mobile,
 }) {
@@ -119,7 +118,6 @@ function Sidebar({
   const renderRow = (room) => {
     const active = room.name === currentRoom;
     const Icon = room.isDirect ? FiMessageCircle : room.isPrivate ? FiLock : FiHash;
-    const online = room.isDirect && room.peerId ? presence[String(room.peerId)] : false;
 
     return (
       <li key={room.name} className="group flex items-center gap-2">
@@ -147,7 +145,6 @@ function Sidebar({
                 name={room.peerUsername || room.displayName}
                 avatar={room.peerAvatar}
                 size={28}
-                className={online ? `ring-[3px] ring-emerald-500 ring-offset-2 ${active ? "ring-offset-iris-600" : "ring-offset-fog-100 dark:ring-offset-coal-raised"}` : ""}
               />
             </span>
           ) : (
@@ -165,7 +162,7 @@ function Sidebar({
           )}
 
           <span className="min-w-0 flex-1">
-            {/* Avatar and name stay on one line; online state is the avatar ring. */}
+            {/* Avatar and name stay on one line. */}
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="min-w-0 flex-1 truncate text-sm font-semibold">
                 {room.displayName || room.name}

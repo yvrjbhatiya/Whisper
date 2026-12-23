@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
-import { Capacitor } from "@capacitor/core";
 import logo from "../images/logo.svg";
 import {
   FiSun,
@@ -8,7 +7,6 @@ import {
   FiLock,
   FiHash,
   FiMessageCircle,
-  FiLogOut,
   FiBell,
   FiX,
   FiPlus,
@@ -33,6 +31,7 @@ import ProfileModal from "../utility/ProfileModal";
 import Avatar from "../utility/Avatar";
 import DirectMessageModal from "../utility/DirectMessageModal";
 import MessageRequestsModal from "../utility/MessageRequestsModal";
+import ForwardMessageModal from "../utility/ForwardMessageModal";
 import PrivateRoomPage from "../utility/PrivateRoomPage";
 import { startPushNotifications } from "../lib/pushNotifications";
 
@@ -109,6 +108,9 @@ function Chat({
   const [viewProfileId, setViewProfileId] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
   const [replyingTo, setReplyingTo] = useState(null);
+  const [forwardingMessage, setForwardingMessage] = useState(null);
+  const [forwardBusy, setForwardBusy] = useState(false);
+  const forwardIdsRef = useRef(new Map());
   const [clearHistoryTarget, setClearHistoryTarget] = useState(null);
   const [chatActionTarget, setChatActionTarget] = useState(null);
   const [pendingChatPreferences, setPendingChatPreferences] = useState({});
@@ -138,6 +140,7 @@ function Chat({
   const historyGenerationRef = useRef(0);
   const pendingChatPreferencesRef = useRef(new Map());
   const receivedMessagesRef = useRef({ sequence: 0, versions: {} });
+  const pendingMessagesRef = useRef(new Map());
 
   roomRef.current = currentRoom;
   tokenRef.current = token;
@@ -166,8 +169,10 @@ function Chat({
         if (roomRef.current === room && (historyVersionRef.current[room] || 0) === version) {
           setMessages((previous) => {
             const ids = new Set(data.map((message) => String(message._id)));
+            data.forEach((message) => { if (message.clientMessageId && pendingMessagesRef.current.has(message.clientMessageId) && String(message.userId) === String(pendingMessagesRef.current.get(message.clientMessageId).userId)) pendingMessagesRef.current.delete(message.clientMessageId); });
             const arrivedDuringRequest = previous.filter((message) => !ids.has(String(message._id)) && (receivedMessagesRef.current.versions[String(message._id)] || 0) > sequence);
-            return [...data, ...arrivedDuringRequest];
+            const pending = [...pendingMessagesRef.current.values()].filter((message) => message.room === room && !ids.has(String(message._id)) && !data.some((item) => item.clientMessageId === message.clientMessageId));
+            return [...data, ...arrivedDuringRequest.filter((message) => !pending.some((item) => item.clientMessageId === message.clientMessageId)), ...pending];
           });
         }
       }).catch(() => {});
@@ -373,11 +378,12 @@ function Chat({
       if (message.room === roomRef.current) {
         receivedMessagesRef.current.sequence++;
         receivedMessagesRef.current.versions[String(message._id)] = receivedMessagesRef.current.sequence;
-        setMessages((previous) =>
-          previous.some((item) => item._id === message._id)
-            ? previous
-            : [...previous, message],
-        );
+        if (message.clientMessageId && String(message.userId) === String(user?.id)) pendingMessagesRef.current.delete(message.clientMessageId);
+        setMessages((previous) => {
+          const index = previous.findIndex((item) => item._id === message._id || (item.pendingState && item.clientMessageId === message.clientMessageId && String(message.userId) === String(user?.id)));
+          if (index < 0) return [...previous, message];
+          return previous.map((item, i) => i === index ? message : item);
+        });
 
         if (String(message.userId) !== String(user?.id)) {
           socket.emit("messageReceived", { messageId: message._id });
@@ -479,6 +485,11 @@ function Chat({
     // Direct messages and room messages share one handler.
     const onIncomingNotice = (notice) => {
       if (roomsRef.current.find((room) => room.name === notice?.room)?.historyCleared) loadRoomsRef.current();
+      if (notice?.room) setRoomPreviews((previous) => {
+        const timestamp = notice.timestamp || new Date().toISOString();
+        if (previous[notice.room] && new Date(previous[notice.room].timestamp) > new Date(timestamp)) return previous;
+        return { ...previous, [notice.room]: { text: notice.text || "Message", sender: notice.senderName || "", senderId: notice.userId, timestamp } };
+      });
       pushNotification(notice);
     };
 
@@ -513,6 +524,13 @@ function Chat({
       if (room) apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, { token: tokenRef.current }).then((data) => { if (roomRef.current === room) setMessages(data); }).catch(() => {});
     };
     const onHistoryDeleted = ({ room }) => applySharedHistoryDeleted(room);
+    const onMessageHidden = ({ messageId, room }) => {
+      historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
+      historyGenerationRef.current++;
+      if (roomRef.current === room) { setMessages((previous) => previous.filter((message) => String(message._id) !== messageId)); refreshOpenHistory(room); }
+      setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
+      loadRoomsRef.current();
+    };
     const onChatPreferencesUpdated = ({ room, pinned, muted, deleted }) => {
       historyGenerationRef.current++;
       const pendingPinned = pendingChatPreferencesRef.current.has(JSON.stringify([room, "pinned"]));
@@ -553,6 +571,7 @@ function Chat({
     socket.on("profileUpdated", onProfileUpdated);
     socket.on("accountDeleted", onAccountDeleted);
     socket.on("historyDeleted", onHistoryDeleted);
+    socket.on("messageHidden", onMessageHidden);
     socket.on("messageRequestsUpdated", onMessageRequestsUpdated);
     socket.on("chatPreferencesUpdated", onChatPreferencesUpdated);
 
@@ -570,10 +589,11 @@ function Chat({
       socket.off("profileUpdated", onProfileUpdated);
       socket.off("accountDeleted", onAccountDeleted);
       socket.off("historyDeleted", onHistoryDeleted);
+      socket.off("messageHidden", onMessageHidden);
       socket.off("messageRequestsUpdated", onMessageRequestsUpdated);
       socket.off("chatPreferencesUpdated", onChatPreferencesUpdated);
     };
-  }, [user?.id, applySharedHistoryDeleted]);
+  }, [user?.id, applySharedHistoryDeleted, refreshOpenHistory]);
 
   useEffect(() => {
     const onConnect = () => {
@@ -675,7 +695,11 @@ function Chat({
     const previews = Object.fromEntries(
       rooms.filter((room) => room.preview).map((room) => [room.name, room.preview]),
     );
-    if (Object.keys(previews).length) setRoomPreviews((previous) => ({ ...previous, ...previews }));
+    if (Object.keys(previews).length) setRoomPreviews((previous) => {
+      const next = { ...previous };
+      for (const [room, preview] of Object.entries(previews)) if (!next[room] || new Date(preview.timestamp) >= new Date(next[room].timestamp)) next[room] = preview;
+      return next;
+    });
   }, [rooms]);
 
   // Total unread in the browser tab title.
@@ -735,7 +759,10 @@ function Chat({
     })
       .then((data) => {
         if (!cancelled && (historyVersionRef.current[currentRoom] || 0) === historyVersion) {
-          setMessages(data);
+          const ids = new Set(data.map((message) => message.clientMessageId).filter(Boolean));
+          const pending = [...pendingMessagesRef.current.values()].filter((message) => message.room === currentRoom && !ids.has(message.clientMessageId));
+          data.forEach((message) => { if (message.clientMessageId && String(message.userId) === String(user?.id)) pendingMessagesRef.current.delete(message.clientMessageId); });
+          setMessages([...data, ...pending]);
 
           data
             .filter((message) => String(message.userId) !== String(user?.id))
@@ -877,8 +904,12 @@ function Chat({
   // Android sends Back here for both the system button and the back gesture.
   // The order deliberately mirrors a navigation stack: overlay → detail → chat → home.
   const handleAndroidBack = useCallback(() => {
-      if (chatActionTarget) {
+      if (window.__whisperCloseImagePreview) {
+        window.__whisperCloseImagePreview();
+      } else if (chatActionTarget) {
         setChatActionTarget(null);
+      } else if (forwardingMessage) {
+        if (!forwardBusy) setForwardingMessage(null);
       } else if (deleteHistoryTarget) {
         if (!deletingHistory) setDeleteHistoryTarget(null);
       } else if (clearHistoryTarget) {
@@ -918,6 +949,8 @@ function Chat({
     }, [
       clearHistoryTarget,
       chatActionTarget,
+      forwardingMessage,
+      forwardBusy,
       deleteHistoryTarget,
       deletingHistory,
       deletingChatForMe,
@@ -1174,8 +1207,62 @@ function Chat({
   const deleteMessage = (messageId) =>
     requireConnection() && socket.emit("deleteMessage", { messageId });
 
+  const hideMessage = async (message) => {
+    try {
+      await apiFetch(`/api/messages/${encodeURIComponent(message._id)}/hide`, { method: "POST", token });
+      historyVersionRef.current[message.room] = (historyVersionRef.current[message.room] || 0) + 1;
+      setMessages((previous) => previous.filter((item) => item._id !== message._id));
+      setRoomPreviews((previous) => { const next = { ...previous }; delete next[message.room]; return next; });
+      loadRooms();
+    } catch (error) { notify.fail(error, "Couldn't delete this image."); }
+  };
+
+  const forwardMessage = async (room) => {
+    if (!forwardingMessage || forwardBusy) return;
+    setForwardBusy(true);
+    try {
+      if (!forwardIdsRef.current.has(room.name)) forwardIdsRef.current.set(room.name, globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+      const data = await apiFetch(`/api/messages/${encodeURIComponent(forwardingMessage._id)}/forward`, { method: "POST", token, body: { room: room.name, clientMessageId: forwardIdsRef.current.get(room.name) }, timeout: 120000 });
+      const message = data.message;
+      if (roomRef.current === room.name) setMessages((previous) => previous.some((item) => item._id === message._id) ? previous : [...previous, message]);
+      setRoomPreviews((previous) => ({ ...previous, [room.name]: { text: message.text || "", voice: Boolean(message.voice?.id), attachment: message.attachment ? { name: message.attachment.name, image: message.attachment.mimeType?.startsWith("image/") } : null, sender: message.user, senderId: message.userId, timestamp: message.timestamp } }));
+      setForwardingMessage(null);
+      loadRooms();
+      notify.success("Message forwarded.");
+    } catch (error) { notify.fail(error, "Couldn't forward this message."); }
+    finally { setForwardBusy(false); }
+  };
+
   const reactToMessage = (messageId, emoji, action) =>
     requireConnection() && socket.emit("reactMessage", { messageId, emoji, action });
+
+  const transmitMessage = (message) => {
+    const id = message.clientMessageId;
+    const pending = { ...message, pendingState: "sending" };
+    pendingMessagesRef.current.set(id, pending);
+    if (roomRef.current === message.room) setMessages((previous) => previous.some((item) => item.clientMessageId === id) ? previous.map((item) => item.clientMessageId === id ? pending : item) : [...previous, pending]);
+    socket.timeout(10000).emit("sendMessage", { message: { text: message.text, room: message.room, replyToId: message.replyToId, clientMessageId: id } }, (error, result) => {
+      if (result?.ok && result.message) {
+        pendingMessagesRef.current.delete(id);
+        if (roomRef.current === message.room) setMessages((previous) => {
+          if (previous.some((item) => item._id === result.message._id)) return previous.filter((item) => !(item.pendingState && item.clientMessageId === id));
+          if (previous.some((item) => item.pendingState && item.clientMessageId === id)) return previous.map((item) => item.pendingState && item.clientMessageId === id ? result.message : item);
+          return [...previous, result.message];
+        });
+      } else if (pendingMessagesRef.current.has(id)) {
+        const failed = { ...pendingMessagesRef.current.get(id), pendingState: "failed" };
+        pendingMessagesRef.current.set(id, failed);
+        if (roomRef.current === message.room) setMessages((previous) => previous.map((item) => item.clientMessageId === id ? failed : item));
+        notify.error(result?.error || "Message not confirmed. Tap it to retry.", { title: "Message not sent" });
+      }
+    });
+  };
+
+  const sendImmediateMessage = (payload, reply) => {
+    const message = { ...payload, _id: `pending-${payload.clientMessageId}`, user: username, userId: user.id, timestamp: new Date().toISOString(), readBy: [user.id], deliveredTo: [], ...(reply && { replyTo: { id: reply._id, user: reply.user, text: reply.text || (reply.voice ? "Voice message" : "Message") } }) };
+    transmitMessage(message);
+    setRoomPreviews((previous) => ({ ...previous, [payload.room]: { text: payload.text, sender: username, senderId: user.id, timestamp: message.timestamp } }));
+  };
 
   const toggleNotifications = () => {
     // Ask for system-notification permission on a user tap (never automatically).
@@ -1265,7 +1352,6 @@ function Chat({
     requestCount: messageRequests.filter((request) => request.direction === "incoming").length,
     deleteRoom,
     openChatActions: (room, rect) => setChatActionTarget({ ...room, actionRect: rect }),
-    presence,
   };
 
   return (
@@ -1325,7 +1411,9 @@ function Chat({
             >
               <FiArrowLeft size={22} />
             </button>
-          ) : !currentRoom && (
+          ) : currentRoom ? (
+            <button type="button" onClick={leaveRoom} aria-label="Back to chats" title="Back to chats" className="-ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"><FiArrowLeft size={22} /></button>
+          ) : (
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
@@ -1368,7 +1456,6 @@ function Chat({
                         activeRoom.peerAvatar
                       }
                       size={36}
-                      className={activePeerOnline ? "ring-[3px] ring-emerald-500 ring-offset-2 ring-offset-white dark:ring-offset-coal-raised" : ""}
                     />
                   </span>
 
@@ -1424,26 +1511,15 @@ function Chat({
             ) : null}
           </div>
 
-          {/* Exit chat */}
+          {/* Chat search */}
           {currentRoom && !showProfile && !accountOpen && !privateRoomPage && (
             <button type="button" onClick={() => { setChatSearchOpen((open) => !open); setChatSearch(""); }} aria-label={chatSearchOpen ? "Close chat search" : "Search this chat"} aria-expanded={chatSearchOpen} title="Search this chat" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"><FiSearch size={19} /></button>
-          )}
-          {currentRoom && !showProfile && !accountOpen && !privateRoomPage && Capacitor.getPlatform() !== "android" && (
-            <button
-              type="button"
-              onClick={leaveRoom}
-              aria-label="Exit chat"
-              title="Exit chat"
-              className="flex h-10  shrink-0 items-center gap-1.5 rounded-xl bg-red-500/10 px-3.5 text-sm font-semibold text-red-500 transition hover:bg-red-500/15 active:scale-95"
-            >
-              <FiLogOut size={16} />
-            </button>
           )}
 
           {/* Header actions */}
           <div
             className={`shrink-0 items-center gap-1 sm:gap-2 ${
-              currentRoom && !showProfile && !accountOpen && !privateRoomPage ? "hidden md:flex" : "flex"
+              currentRoom && !showProfile && !accountOpen && !privateRoomPage ? "hidden" : "flex"
             }`}
           >
             {/* Notifications */}
@@ -1613,6 +1689,9 @@ function Chat({
                 onDeleteMessage={deleteMessage}
                 onReply={setReplyingTo}
                 onReact={reactToMessage}
+                onRetryMessage={transmitMessage}
+                onForwardMessage={(message) => { forwardIdsRef.current = new Map(); setForwardingMessage(message); }}
+                onHideMessage={hideMessage}
                 isDirect={activeRoomIsDirect}
                 profiles={allProfiles}
                 onEnsureProfiles={ensureProfiles}
@@ -1626,7 +1705,12 @@ function Chat({
                 editing={editingMessage}
                 onCancelEdit={() => setEditingMessage(null)}
                 onSubmitEdit={editMessage}
-                onMessageConfirmed={(message) => { if (message?.room === roomRef.current) setMessages((previous) => previous.some((item) => item._id === message._id) ? previous : [...previous, message]); }}
+                onSendMessage={sendImmediateMessage}
+                onFileConfirmed={(message) => {
+                  if (!message) return;
+                  if (message.room === roomRef.current) setMessages((previous) => previous.some((item) => item._id === message._id) ? previous : [...previous, message]);
+                  setRoomPreviews((previous) => ({ ...previous, [message.room]: { text: "", attachment: { name: message.attachment?.name, image: message.attachment?.mimeType?.startsWith("image/") }, sender: message.user, senderId: message.userId, timestamp: message.timestamp } }));
+                }}
                 replying={replyingTo}
                 onCancelReply={() => setReplyingTo(null)}
               />
@@ -1673,12 +1757,11 @@ function Chat({
                 <section aria-label="Conversations">
                   {homeRooms.length ? <ul className="space-y-2">{homeRooms.map((room) => {
                     const direct = isDirectRoom(room);
-                    const online = direct && room.peerId && presence[String(room.peerId)];
                     const preview = roomPreviews[room.name];
                     const ownMessage = preview?.senderId && String(preview.senderId) === String(user?.id);
                     const subtitle = preview
                       ? `${!direct && preview.sender ? `${ownMessage ? "You" : preview.sender}: ` : ""}${preview.voice ? "🎤 Voice message" : preview.attachment ? (preview.attachment.image ? "📷 Photo" : `📎 ${preview.attachment.name}`) : preview.text || "Message"}`
-                      : online ? "Online" : direct ? "Offline" : "Private room";
+                      : direct ? "Direct message" : "Private room";
 
                     return (
                       <li key={room.name}>
@@ -1701,7 +1784,6 @@ function Chat({
                               name={room.peerUsername || room.displayName}
                               avatar={room.peerAvatar}
                               size={38}
-                              className={online ? "ring-[3px] ring-emerald-500 ring-offset-2 ring-offset-fog-100 dark:ring-offset-coal" : ""}
                             />
                           ) : (
                             <span className={`grid h-[38px] w-[38px] place-items-center rounded-xl ${room.isPrivate ? "bg-ember-500/10 text-ember-500" : "bg-iris-500/10 text-iris-600 dark:text-iris-300"}`}>
@@ -1716,7 +1798,7 @@ function Chat({
                             {preview?.timestamp && <span className={`shrink-0 text-[10px] ${room.unreadCount > 0 ? "font-semibold text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-500"}`}>{formatTime(preview.timestamp)}</span>}
                           </span>
                           <span className="mt-0.5 flex min-w-0 items-center gap-2">
-                            <span className={`min-w-0 flex-1 truncate text-xs leading-4 ${online && !preview ? "font-medium text-emerald-600 dark:text-emerald-400" : "text-ink-600/80 dark:text-neutral-400"}`}>
+                            <span className="min-w-0 flex-1 truncate text-xs leading-4 text-ink-600/80 dark:text-neutral-400">
                               {subtitle}
                             </span>
                             {(room.pinned || room.muted) && <span className="inline-flex shrink-0 items-center gap-1 text-ink-500 dark:text-neutral-400">
@@ -1776,6 +1858,7 @@ function Chat({
         />
       )}
       {showRequests && <MessageRequestsModal requests={messageRequests} loading={requestsLoading} error={requestsError} busy={requestBusy} onRetry={loadRequests} onAction={respondToRequest} onClose={() => setShowRequests(false)} />}
+      {forwardingMessage && <ForwardMessageModal rooms={rooms} busy={forwardBusy} onForward={forwardMessage} onClose={() => { if (!forwardBusy) setForwardingMessage(null); }} />}
 
       {chatActionTarget && (() => {
         const room = rooms.find((item) => item.name === chatActionTarget.name) || chatActionTarget;

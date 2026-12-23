@@ -31,6 +31,7 @@ const messageSchema = new mongoose.Schema({
     timestamp: { type: Date, default: Date.now }, // Add default value for timestamp
     room: String,
     edited: { type: Boolean, default: false },
+    forwarded: { type: Boolean, default: false },
     deleted: { type: Boolean, default: false },
     // These arrays make delivery state durable, so it survives refreshes/reconnects.
     deliveredTo: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],

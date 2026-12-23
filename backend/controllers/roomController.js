@@ -45,12 +45,12 @@ exports.listRooms = async (req, res) => {
   try {
     [latestMessages, unreadCounts] = await Promise.all([
       Message.aggregate([
-        { $match: { room: { $in: roomNames }, deleted: { $ne: true } } },
+        { $match: { room: { $in: roomNames }, _id: { $nin: req.user.hiddenMessages || [] }, deleted: { $ne: true } } },
         { $sort: { timestamp: -1 } },
         { $group: { _id: "$room", message: { $first: "$$ROOT" } } },
       ]),
       Message.aggregate([
-        { $match: { room: { $in: directRoomNames }, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id }, deleted: false } },
+        { $match: { room: { $in: directRoomNames }, _id: { $nin: req.user.hiddenMessages || [] }, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id }, deleted: false } },
         { $group: { _id: "$room", count: { $sum: 1 } } },
       ]),
     ]);

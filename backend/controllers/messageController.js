@@ -2,6 +2,66 @@ const Message = require("../models/Message");
 const Room = require("../models/Room");
 const Voice = require("../models/Voice");
 const Attachment = require("../models/Attachment");
+const User = require("../models/User");
+const mongoose = require("mongoose");
+
+exports.forwardMessage = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id) || typeof req.body?.room !== "string") return res.status(400).json({ error: "Choose a valid message and chat." });
+  const clientMessageId = String(req.body?.clientMessageId || "");
+  if (!/^[a-zA-Z0-9-]{1,80}$/.test(clientMessageId)) return res.status(400).json({ error: "Invalid forwarding request." });
+  const session = await mongoose.startSession();
+  let forwarded, target, alreadyForwarded = false;
+  try {
+    await session.withTransaction(async () => {
+      const original = await Message.findById(req.params.id).session(session);
+      if (!original || original.deleted || (req.user.hiddenMessages || []).some((id) => String(id) === String(original._id))) { const e = new Error("That message is no longer available."); e.status = 404; throw e; }
+      const source = await Room.findOne({ roomName: original.room }).session(session);
+      target = await Room.findOne({ roomName: req.body.room }).session(session);
+      const uid = String(req.user._id);
+      const allowed = (room) => room && room.members.some((id) => String(id) === uid) && !(room.bannedMembers || []).some((id) => String(id) === uid) && (!room.isDirect || !room.requestStatus || room.requestStatus === "accepted");
+      const cleared = (req.user.clearedRooms || []).find((entry) => entry.room === original.room)?.clearedAt;
+      if (!allowed(source) || !allowed(target) || (cleared && new Date(original.timestamp) <= new Date(cleared))) { const e = new Error("This chat or message is unavailable."); e.status = 403; throw e; }
+      if (target.isDirect) {
+        const peerId = target.members.find((id) => String(id) !== uid);
+        const peer = await User.findById(peerId).session(session);
+        if (!peer || peer.isDeleted || (peer.blockedUsers || []).some((id) => String(id) === uid) || (req.user.blockedUsers || []).some((id) => String(id) === String(peerId))) { const e = new Error("This conversation is unavailable."); e.status = 403; throw e; }
+      }
+      const existing = await Message.findOne({ userId: req.user._id, clientMessageId }).session(session);
+      if (existing) {
+        if (existing.room !== target.roomName || !existing.forwarded) { const e = new Error("This forwarding request conflicts with another message."); e.status = 409; throw e; }
+        forwarded = existing; alreadyForwarded = true; return;
+      }
+      const data = { room: target.roomName, user: req.user.username, userId: req.user._id, clientMessageId, text: original.text || "", forwarded: true, readBy: [req.user._id], deliveredTo: [] };
+      if (original.attachment?.id) {
+        const file = await Attachment.findOne({ _id: original.attachment.id, room: original.room }).session(session);
+        if (!file) { const e = new Error("The file is no longer available."); e.status = 404; throw e; }
+        const [copy] = await Attachment.create([{ room: target.roomName, userId: req.user._id, data: file.data, name: file.name, mimeType: file.mimeType, size: file.size }], { session });
+        data.attachment = { id: copy._id, name: copy.name, mimeType: copy.mimeType, size: copy.size };
+      } else if (original.voice?.id) {
+        const voice = await Voice.findOne({ _id: original.voice.id, room: original.room }).session(session);
+        if (!voice) { const e = new Error("The voice message is no longer available."); e.status = 404; throw e; }
+        const [copy] = await Voice.create([{ room: target.roomName, userId: req.user._id, data: voice.data, mimeType: voice.mimeType, size: voice.size }], { session });
+        data.voice = { id: copy._id, duration: original.voice.duration, mimeType: voice.mimeType };
+      }
+      [forwarded] = await Message.create([data], { session });
+    });
+    if (!alreadyForwarded) req.app.get("deliverForward")?.(target, forwarded, req.user._id);
+    res.json({ message: forwarded });
+  } catch (error) {
+    console.error("Forward failed:", error.message);
+    res.status(error.status || 503).json({ error: error.status ? error.message : "Couldn't forward this message. Please try again." });
+  } finally { await session.endSession(); }
+};
+
+exports.hideMessage = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "Invalid message." });
+  const message = await Message.findById(req.params.id);
+  const room = message && await Room.findOne({ roomName: message.room });
+  if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (room.isDirect && room.requestStatus && room.requestStatus !== "accepted")) return res.status(403).json({ error: "Message unavailable." });
+  await User.updateOne({ _id: req.user._id }, { $addToSet: { hiddenMessages: message._id } });
+  req.app.get("io")?.to(`user:${req.user._id}`).emit("messageHidden", { messageId: String(message._id), room: message.room });
+  res.json({ success: true });
+};
 
 exports.searchMessages = async (req, res) => {
   try {
@@ -12,7 +72,7 @@ exports.searchMessages = async (req, res) => {
     const accessible = rooms.map(({ roomName }) => ({ room: roomName, ...(cleared.has(roomName) ? { timestamp: { $gt: cleared.get(roomName) } } : {}) }));
     if (!accessible.length) return res.json({ messages: [] });
     const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const messages = await Message.find({ $or: accessible, deleted: { $ne: true }, text: { $regex: escaped, $options: "i" } }).select("room user text timestamp").sort({ timestamp: -1 }).limit(50).lean();
+    const messages = await Message.find({ $or: accessible, _id: { $nin: req.user.hiddenMessages || [] }, deleted: { $ne: true }, text: { $regex: escaped, $options: "i" } }).select("room user text timestamp").sort({ timestamp: -1 }).limit(50).lean();
     res.json({ messages });
   } catch { res.status(500).json({ error: "Couldn't search messages." }); }
 };
@@ -26,7 +86,7 @@ exports.getMessages = async (req, res, next) => {
     // `lean` skips Mongoose document hydration; chats only need plain JSON and
     // this noticeably shortens room-open time on mobile.
     const clearedAt = (req.user.clearedRooms || []).find((entry) => entry.room === room)?.clearedAt;
-    const query = { room };
+    const query = { room, _id: { $nin: req.user.hiddenMessages || [] } };
     if (clearedAt) query.timestamp = { $gt: clearedAt };
     const messages = await Message.find(query).sort({ timestamp: 1 }).lean();
     res.json(messages);

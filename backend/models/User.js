@@ -31,6 +31,7 @@ const userSchema = new mongoose.Schema({
   }],
   pinnedRooms: [{ type: String }],
   mutedRooms: [{ type: String }],
+  hiddenMessages: [{ type: mongoose.Schema.Types.ObjectId, ref: "Message" }],
   lastSeen: { type: Date }, // set whenever the user's last connection closes
 }, { timestamps: true });
 

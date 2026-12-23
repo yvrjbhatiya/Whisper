@@ -23,6 +23,7 @@ import { getAndroidVersion } from "../lib/appUpdater";
 import { notify } from "../lib/notify";
 import { firebaseAuth } from "../lib/firebaseAuth";
 import { sendPasswordResetEmail } from "firebase/auth";
+import { requestPushPermission } from "../lib/pushNotifications";
 
 const helpTopics = [
   [
@@ -175,6 +176,15 @@ export default function SettingsPage({
       setBusy(false);
     }
   };
+  const enablePhoneNotifications = async () => {
+    setBusy(true);
+    try {
+      const result = await requestPushPermission();
+      if (result === "granted") notify.success("Phone notifications are enabled.");
+      else notify.error("Allow notifications when prompted. If Android no longer asks, enable them in Whisper's app settings.");
+    } catch { notify.error("Couldn't check phone notification permission. Please try again."); }
+    finally { setBusy(false); }
+  };
   const card =
     "rounded-2xl border border-fog-200 bg-white p-4 dark:border-white/10 dark:bg-coal-raised sm:p-5";
   const muted = "text-sm leading-relaxed text-ink-500 dark:text-neutral-400";
@@ -295,6 +305,7 @@ export default function SettingsPage({
                 <p className={muted}>
                   {"Push alerts show ‘New message’ without message content."}
                 </p>
+                {Capacitor.getPlatform() === "android" && <button type="button" disabled={busy} onClick={enablePhoneNotifications} className={button}>Check phone notification permission</button>}
                 <div
                   className={`${card} divide-y divide-fog-200 dark:divide-white/10`}
                 >

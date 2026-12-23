@@ -2,6 +2,9 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "re
 import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2, FiCornerUpLeft, FiPaperclip } from "react-icons/fi";
 import socket from "../socket";
 import { notify } from "../lib/notify";
+import { Capacitor, registerPlugin } from "@capacitor/core";
+
+const MicrophonePermission = registerPlugin("MicrophonePermission");
 
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 
@@ -23,19 +26,19 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onMessageConfirmed }) {
+function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onFileConfirmed }) {
   const [message, setMessage] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
   const [pickerTheme, setPickerTheme] = useState("light");
   const [pickerHeight, setPickerHeight] = useState(360);
   const [recording, setRecording] = useState(false);
-  const [sending, setSending] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [slide, setSlide] = useState(0); // negative px while sliding left
+  const [fileTransfer, setFileTransfer] = useState(null);
+  const [uploadPreview, setUploadPreview] = useState("");
 
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
-  const pendingRef = useRef(null);
   const fileRef = useRef(null);
 
   // Recording state lives in refs so pointer handlers never see stale values.
@@ -51,6 +54,13 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
   roomRef.current = currentRoom;
 
   const hasText = Boolean(message.trim());
+
+  useEffect(() => {
+    if (!fileTransfer?.file?.type.startsWith("image/")) { setUploadPreview(""); return undefined; }
+    const url = URL.createObjectURL(fileTransfer.file);
+    setUploadPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [fileTransfer?.file]);
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
@@ -134,6 +144,22 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
     cancelledRef.current = false;
     setSlide(0);
 
+    if (Capacitor.getPlatform() === "android") {
+      try {
+        const current = await MicrophonePermission.checkPermissions();
+        if (current.microphone !== "granted") {
+          const result = await MicrophonePermission.requestPermissions();
+          holdingRef.current = false;
+          if (result.microphone !== "granted") return notify.error("Allow microphone access when prompted. If Android no longer asks, enable Microphone in Whisper's app settings.", { title: "Microphone permission needed" });
+          return notify.info("Microphone access is ready. Hold the microphone again to record.", { title: "Microphone allowed" });
+        }
+      } catch {
+        holdingRef.current = false;
+        return notify.error("Couldn't check microphone access. Open Whisper's app settings and allow Microphone.", { title: "Microphone unavailable" });
+      }
+      if (!holdingRef.current) return;
+    }
+
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -145,7 +171,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
       return notify.error(
         noMic
           ? "Connect a microphone and try again."
-          : "Allow microphone access in your browser settings to record.",
+          : Capacitor.getPlatform() === "android" ? "Allow Microphone in Whisper's app settings, then try again." : "Allow microphone access in your browser settings to record.",
         {
           title: noMic ? "No microphone found" : "Microphone blocked",
           icon: noMic ? "blocked" : "lock",
@@ -283,7 +309,6 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
   };
 
   const send = () => {
-    if (sending) return;
     const text = message.trim();
     if (!text) return;
 
@@ -306,34 +331,43 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
     }
 
     const replyToId = replying?._id;
-    const previous = pendingRef.current;
-    const same = previous && previous.text === text && previous.room === currentRoom && previous.replyToId === replyToId;
-    const clientMessageId = same ? previous.clientMessageId : (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    pendingRef.current = { text, room: currentRoom, replyToId, clientMessageId };
-    setSending(true);
-    socket.timeout(10000).emit("sendMessage", { message: pendingRef.current }, (error, result) => {
-      setSending(false);
-      if (error || !result?.ok) {
-        notify.error(result?.error || "Couldn't confirm delivery. Your message is still here; tap send to retry.", { title: "Message not confirmed" });
-        return;
-      }
-      onMessageConfirmed?.(result.message);
-      pendingRef.current = null;
-      setMessage((current) => current.trim() === text && roomRef.current === currentRoom ? "" : current);
-      if (roomRef.current === currentRoom) onCancelReply?.();
-      setShowEmoji(false);
-      textareaRef.current?.focus();
-    });
+    const clientMessageId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    onSendMessage?.({ text, room: currentRoom, replyToId, clientMessageId }, replying);
+    setMessage("");
+    onCancelReply?.();
+    setShowEmoji(false);
+    textareaRef.current?.focus();
   };
 
-  const sendFile = async (event) => {
+  const uploadFile = async (transfer) => {
+    if (!socket.connected) return notify.error("Wait for the connection to come back, then try again.", { title: "Can't send right now", icon: "offline" });
+    setFileTransfer({ ...transfer, status: "sending" });
+    try {
+      const bytes = await transfer.file.arrayBuffer();
+      socket.timeout(30000).emit("sendAttachment", { room: transfer.room, file: bytes, name: transfer.file.name, mimeType: transfer.file.type, clientMessageId: transfer.id }, (error, result) => {
+        if (error || !result?.ok) {
+          setFileTransfer({ ...transfer, status: "failed" });
+          notify.error(result?.error || "Upload not confirmed. Tap retry; Whisper will avoid sending duplicates.", { title: "File not confirmed" });
+          return;
+        }
+        setFileTransfer(null);
+        onFileConfirmed?.(result.message);
+      });
+    } catch {
+      setFileTransfer({ ...transfer, status: "failed" });
+      notify.error("Couldn't read the selected file. Please try again.", { title: "File unavailable" });
+    }
+  };
+
+  const sendFile = (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"];
-    if (!allowed.includes(file.type) || file.size > 3 * 1024 * 1024) return notify.error("Choose an image, PDF, or text file up to 3 MB.", { title: "File not supported" });
-    if (!socket.connected) return notify.error("Wait for the connection to come back, then try again.", { title: "Can't send right now", icon: "offline" });
-    socket.emit("sendAttachment", { room: currentRoom, file: await file.arrayBuffer(), name: file.name, mimeType: file.type });
+    if (file.size > 3 * 1024 * 1024) return notify.error("This file exceeds the 3 MB limit. Choose a smaller file.", { title: "File too large" });
+    if (!allowed.includes(file.type)) return notify.error("Choose a JPEG, PNG, WebP, GIF, PDF, or text file.", { title: "File not supported" });
+    const id = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    uploadFile({ file, room: currentRoom, id });
   };
 
   // Buttons must not steal focus from the textarea, or the keyboard flickers/closes.
@@ -344,6 +378,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
   return (
     <div className="shrink-0 select-none bg-[#f2f2f2] px-4 pt-2 pb-[calc(var(--safe-bottom)+0.75rem)] dark:bg-coal sm:px-6">
       <div className="mx-auto max-w-3xl">
+        {fileTransfer && fileTransfer.room === currentRoom && <div role="status" className="mb-2 flex items-center gap-3 rounded-xl border border-fog-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-coal-raised"><span className="relative grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-fog-100 dark:bg-white/10">{uploadPreview && <img src={uploadPreview} alt="" className="absolute inset-0 h-full w-full object-cover" />}<span className={`relative grid h-8 w-8 place-items-center rounded-full ${uploadPreview ? "bg-black/50 text-white" : ""} ${fileTransfer.status === "sending" ? "animate-spin border-2 border-iris-200 border-t-iris-600" : "border border-red-400 text-red-500"}`}>{fileTransfer.status === "failed" ? "!" : ""}</span></span><span className="min-w-0 flex-1 truncate">{fileTransfer.file.name}</span>{fileTransfer.status === "failed" ? <><button type="button" onClick={() => uploadFile(fileTransfer)} className="font-semibold text-iris-600 dark:text-iris-300">Retry</button><button type="button" aria-label="Dismiss file" onClick={() => setFileTransfer(null)} className="p-1"><FiX /></button></> : <span className="text-xs text-ink-600 dark:text-neutral-300">Sending…</span>}</div>}
         {editing && !recording && (
           <div className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
             <FiEdit2 size={14} className="shrink-0" />
@@ -438,7 +473,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
                   <FiSmile size={21} />
                 </button>
                 <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain" onChange={sendFile} className="hidden" />
-                <button type="button" onMouseDown={keepFocus} onClick={() => fileRef.current?.click()} aria-label="Attach photo or file" title="Attach photo or file" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"><FiPaperclip size={20} /></button>
+                <button type="button" disabled={Boolean(fileTransfer)} onMouseDown={keepFocus} onClick={() => fileRef.current?.click()} aria-label="Attach photo or file" title="Attach photo or file" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"><FiPaperclip size={20} /></button>
 
                 <textarea
                   ref={textareaRef}
@@ -471,11 +506,11 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
               type="button"
               onMouseDown={keepFocus}
               onClick={send}
-              disabled={!hasText || sending}
+              disabled={!hasText}
               aria-label={editing ? "Save edit" : "Send message"}
               className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-gradient-to-br from-iris-500 to-iris-700 text-white shadow-md transition active:scale-90 disabled:bg-fog-200 disabled:from-fog-200 disabled:to-fog-200 disabled:text-ink-400 disabled:shadow-none dark:disabled:bg-neutral-700 dark:disabled:from-neutral-700 dark:disabled:to-neutral-700 dark:disabled:text-neutral-500"
             >
-              {sending ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : editing ? <FiCheck size={21} /> : <FiSend size={20} className="-ml-px mt-px" />}
+              {editing ? <FiCheck size={21} /> : <FiSend size={20} className="-ml-px mt-px" />}
             </button>
           ) : (
             <button

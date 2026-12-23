@@ -65,7 +65,7 @@ async function cleanup(userId, io) {
       }
       // Direct rooms retain this anonymous placeholder for the other member.
       await User.updateOne({ _id: userId }, {
-        $set: { username: `deleted_${userId}`, displayName: "Account deleted", bio: "", avatar: "", blockedUsers: [], clearedRooms: [], pinnedRooms: [], mutedRooms: [], isDeleted: true, deletionPending: true },
+        $set: { username: `deleted_${userId}`, displayName: "Account deleted", bio: "", avatar: "", blockedUsers: [], clearedRooms: [], pinnedRooms: [], mutedRooms: [], hiddenMessages: [], isDeleted: true, deletionPending: true },
         $unset: { email: 1, password: 1, lastSeen: 1 },
       }, { session });
     });

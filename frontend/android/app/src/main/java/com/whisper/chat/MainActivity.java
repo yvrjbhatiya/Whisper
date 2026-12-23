@@ -12,6 +12,8 @@ public class MainActivity extends BridgeActivity {
         // handoff on older Android versions before the WebView is created.
         SplashScreen.installSplashScreen(this);
         registerPlugin(AppUpdatePlugin.class);
+        registerPlugin(MicrophonePermissionPlugin.class);
+        registerPlugin(SaveImagePlugin.class);
         super.onCreate(savedInstanceState);
 
         // OnBackPressedDispatcher handles both the button and gesture Back on

@@ -5,6 +5,14 @@ import { apiFetch } from "./api";
 const isAndroid = () => Capacitor.getPlatform() === "android";
 const tokenKey = "whisperPushToken";
 
+export async function requestPushPermission() {
+  if (!isAndroid()) return "unavailable";
+  let permission = await PushNotifications.checkPermissions();
+  if (permission.receive !== "granted") permission = await PushNotifications.requestPermissions();
+  if (permission.receive === "granted") await PushNotifications.register();
+  return permission.receive;
+}
+
 export async function startPushNotifications(authToken, onOpenRoom) {
   if (!isAndroid()) return () => {};
   let stopped = false;

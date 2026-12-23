@@ -112,6 +112,17 @@ const notifyPrivateMembers = (room, message, preview, senderId) => {
     );
 };
 
+app.set("deliverForward", (room, message, senderId) => {
+  const preview = message.text || (message.voice?.id ? "🎤 Voice message" : message.attachment?.mimeType?.startsWith("image/") ? "📷 Photo" : `📎 ${message.attachment?.name || "File"}`);
+  io.to(chatRoom(room.roomName)).emit("message", message);
+  if (room.isDirect) room.members.filter((id) => String(id) !== String(senderId)).forEach((id) => {
+    io.to(userRoom(id)).emit("message", message);
+    io.to(userRoom(id)).emit("directNotification", { id: String(message._id), room: room.roomName, title: message.user, text: preview, timestamp: message.timestamp });
+  });
+  notifyPrivateMembers(room, message, preview, String(senderId));
+  sendPush(room, senderId);
+});
+
 // Routes
 app.use("/api/users", userRoutes);
 app.use("/api/rooms", roomRoutes);
@@ -150,7 +161,9 @@ io.on("connection", (socket) => {
         await handler(...args);
       } catch (error) {
         console.error(`Socket "${event}" failed:`, error);
-        if (fallbackErrors[event]) fail(fallbackErrors[event]);
+        const callback = args[args.length - 1];
+        if (event === "sendAttachment" && typeof callback === "function") callback({ ok: false, error: fallbackErrors[event] });
+        else if (fallbackErrors[event]) fail(fallbackErrors[event]);
       } finally { leave(); }
     });
   socket.join(userRoom(userId));
@@ -294,26 +307,43 @@ io.on("connection", (socket) => {
     sendPush(room, userId);
   });
 
-  handle("sendAttachment", async (data) => {
+  handle("sendAttachment", async (data, acknowledge) => {
+    const reply = typeof acknowledge === "function" ? acknowledge : () => {};
+    const reject = (message) => { reply({ ok: false, error: message }); if (typeof acknowledge !== "function") fail(message); };
     const MAX_BYTES = 3 * 1024 * 1024;
     const file = data?.file;
     const name = String(data?.name || "file").replace(/[\\/\r\n]/g, "_").slice(0, 120);
     const mimeType = String(data?.mimeType || "").toLowerCase().split(";")[0].slice(0, 100);
     const allowed = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"]);
-    if (!Buffer.isBuffer(file) || !file.length || file.length > MAX_BYTES || !allowed.has(mimeType)) return fail("Send an image, PDF, or text file up to 3 MB.");
+    if (!Buffer.isBuffer(file) || !file.length || file.length > MAX_BYTES || !allowed.has(mimeType)) return reject("Send an image, PDF, or text file up to 3 MB.");
     const room = await Room.findOne({ roomName: data?.room });
-    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
-    if (requestPending(room)) return fail("The message request must be accepted first.");
+    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that room.");
+    if (requestPending(room)) return reject("The message request must be accepted first.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
       const peer = peerId && await User.findById(peerId).select("blockedUsers isDeleted");
       const sender = await User.findById(userId).select("blockedUsers");
-      if (!peer || peer.isDeleted) return fail("This account has been deleted.");
-      if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("This conversation is unavailable.");
+      if (!peer || peer.isDeleted) return reject("This account has been deleted.");
+      if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("This conversation is unavailable.");
+    }
+    const clientMessageId = typeof data?.clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(data.clientMessageId) ? data.clientMessageId : undefined;
+    if (clientMessageId) {
+      const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
+      if (existing) return existing.room === room.roomName && existing.attachment?.id ? reply({ ok: true, message: existing }) : reject("This file request conflicts with another message.");
     }
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const attachment = await Attachment.create({ room: room.roomName, userId: socket.data.user._id, data: file, name, mimeType, size: file.length });
-    const newMessage = await Message.create({ user: socket.data.user.username, userId: socket.data.user._id, text: "", attachment: { id: attachment._id, name, mimeType, size: file.length }, timestamp: new Date(), room: room.roomName, deliveredTo: [], readBy: [socket.data.user._id] });
+    let newMessage;
+    try { newMessage = await Message.create({ user: socket.data.user.username, userId: socket.data.user._id, clientMessageId, text: "", attachment: { id: attachment._id, name, mimeType, size: file.length }, timestamp: new Date(), room: room.roomName, deliveredTo: [], readBy: [socket.data.user._id] }); }
+    catch (error) {
+      await Attachment.deleteOne({ _id: attachment._id });
+      if (error.code === 11000 && clientMessageId) {
+        const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
+        if (existing?.room === room.roomName && existing.attachment?.id) return reply({ ok: true, message: existing });
+      }
+      throw error;
+    }
+    reply({ ok: true, message: newMessage });
     io.to(chatRoom(room.roomName)).emit("message", newMessage);
     recipients.forEach((id) => {
       io.to(userRoom(id)).emit("message", newMessage);
