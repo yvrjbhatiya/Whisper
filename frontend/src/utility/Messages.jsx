@@ -208,9 +208,9 @@ function Messages({
       <div
         ref={boxRef}
         onScroll={onScroll}
-        className="scroll-thin min-h-0 w-full flex-1 overflow-y-auto px-3 py-3.5 sm:px-6 sm:py-5"
+        className="scroll-thin min-h-0 w-full flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"
       >
-        <div className="mx-auto w-full max-w-3xl p-2 sm:p-4">
+        <div className="mx-auto w-full max-w-3xl">
           {/* Loading skeleton */}
           {loading && (
             <div className="space-y-4 py-4" aria-busy="true">

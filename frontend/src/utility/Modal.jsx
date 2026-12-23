@@ -9,13 +9,13 @@ function Modal({ title, subtitle, onClose, children }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 pb-[var(--safe-bottom)] backdrop-blur-sm animate-fade sm:items-center sm:p-4 sm:pb-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pt-[calc(var(--safe-top)+1rem)] pb-[calc(var(--safe-bottom)+1rem)] backdrop-blur-sm animate-fade sm:items-center sm:p-6"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className="w-full max-w-md animate-pop rounded-t-3xl bg-white p-6 shadow-2xl dark:bg-coal-raised sm:rounded-3xl">
+      <div className="scroll-thin max-h-full w-full max-w-md animate-pop overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl dark:bg-coal-raised sm:p-6">
         <h2 className="font-display text-2xl font-bold tracking-tight">{title}</h2>
         {subtitle && <p className="mt-1 text-sm text-ink-600/70 dark:text-neutral-300/70">{subtitle}</p>}
         <div className="mt-5">{children}</div>

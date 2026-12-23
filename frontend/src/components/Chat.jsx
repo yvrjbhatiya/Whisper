@@ -1632,7 +1632,7 @@ function Chat({
               />
             </>
           ) : (
-            <main className="min-h-0 flex-1 overflow-y-auto bg-fog-50 px-4 py-4 dark:bg-coal sm:px-6 sm:py-6">
+            <main className="min-h-0 flex-1 overflow-y-auto bg-fog-50 px-4 pt-4 pb-[calc(var(--safe-bottom)+1rem)] dark:bg-coal sm:px-6 sm:pt-6">
               <div className="mx-auto max-w-3xl">
                 <div className="mb-3 flex gap-2 rounded-xl bg-fog-100 p-1.5 dark:bg-coal-raised" role="tablist" aria-label="Chat filters">
                   {homeFilters.map(({ id, label }) => {

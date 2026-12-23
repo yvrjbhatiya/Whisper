@@ -108,7 +108,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
   };
 
   return (
-    <div className="scroll-thin page-pad flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-coal sm:p-8">
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-fog-50 px-4 pt-4 pb-[calc(var(--safe-bottom)+1rem)] dark:bg-coal sm:px-8 sm:pt-6">
       <form onSubmit={save} className="mx-auto w-full max-w-2xl space-y-5">
         {/* Header card: big avatar + current identity */}
         <section className="overflow-hidden rounded-2xl border border-fog-300 bg-white shadow-sm dark:border-white/15 dark:bg-coal">

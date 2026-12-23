@@ -2,10 +2,9 @@
 import { useState } from "react";
 import {
   FiMail,
-  FiEdit3,
+  FiChevronRight,
   FiTrash2,
   FiAlertTriangle,
-  FiX,
   FiCheckCircle,
 } from "react-icons/fi";
 
@@ -20,7 +19,7 @@ import { firebaseAuth } from "../lib/firebaseAuth";
 import { apiFetch } from "../lib/api";
 
 const inputClass =
-  "mt-2 w-full rounded-xl border border-fog-300 bg-white px-3.5 py-2.5 text-base text-ink-900 outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/10 dark:border-white/15 dark:bg-coal-raised dark:text-white";
+  "mt-2 w-full rounded-xl border border-fog-300 bg-fog-50 px-3 py-2 text-base text-ink-900 outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/10 dark:border-white/15 dark:bg-coal dark:text-white";
 
 const secondaryButton =
   "inline-flex items-center justify-center gap-2 rounded-xl border border-fog-300 px-4 py-2.5 text-sm font-semibold transition hover:bg-fog-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/15 dark:hover:bg-white/5";
@@ -233,63 +232,26 @@ export default function AccountPage({
     }
   };
 
+  const rowClass = "group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-fog-100 disabled:opacity-50 dark:hover:bg-white/5";
+
   return (
-    <div className="w-full min-w-0 space-y-6 sm:space-y-8">
-
-      {/* Email Section */}
-      <section className="space-y-4">
-
-        {/* Section Heading */}
-        <div className="space-y-1">
-          <h2 className="text-lg font-semibold tracking-tight">
-            Email
-          </h2>
-
-          <p className="text-sm leading-relaxed text-ink-500 dark:text-neutral-400">
-            Manage your email address and sign-in details.
-          </p>
-        </div>
-
-        {/* Current Email Card */}
-        <div className="space-y-4 rounded-2xl border border-fog-200 p-4 sm:p-5 dark:border-white/10">
-
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-
-            <div className="flex min-w-0 items-center gap-3">
-
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300">
-                <FiMail size={20} />
-              </div>
-
-              <div className="min-w-0 space-y-1">
-                <p className="text-xs font-medium text-ink-500 dark:text-neutral-400">
-                  Current email
-                </p>
-
-                <p className="break-all text-sm font-semibold sm:text-base">
-                  {user.email || "No email available"}
-                </p>
-              </div>
-
-            </div>
-
-            <button
-              type="button"
-              disabled={busy}
-              onClick={toggleEmailChange}
-              aria-expanded={open}
-              className={`${secondaryButton} w-full shrink-0 sm:w-auto`}
-            >
-              {open ? <FiX size={15} /> : <FiEdit3 size={15} />}
-
-              {open ? "Cancel" : "Change email"}
-            </button>
-
-          </div>
-
+    <div className="w-full min-w-0 space-y-4">
+      <section className="space-y-2">
+        <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">Manage your email address and sign-in details.</p>
+      <div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
+        <button type="button" disabled={busy || deleting} onClick={() => { cancelDelete(); toggleEmailChange(); }} aria-expanded={open} className={rowClass}>
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300">
+            <FiMail size={18} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold">Email address</span>
+            <span className="mt-0.5 block break-all text-xs text-ink-500 dark:text-neutral-400">{user.email || "No email available"}</span>
+          </span>
+          <FiChevronRight size={17} className={`shrink-0 text-ink-400 transition-transform ${open ? "rotate-90" : ""}`} />
+        </button>
           {/* Change Email Form */}
           {open && (
-            <div className="space-y-4 border-t border-fog-200 pt-4 dark:border-white/10">
+            <div className="space-y-3 px-3 pb-3">
 
               <div className="space-y-1">
                 <h3 className="text-sm font-semibold">
@@ -302,7 +264,7 @@ export default function AccountPage({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3">
 
                 <label className="block text-sm font-medium">
                   New email
@@ -338,7 +300,7 @@ export default function AccountPage({
 
               </div>
 
-              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+              <div className="flex flex-col gap-2">
 
                 <button
                   type="button"
@@ -400,67 +362,26 @@ export default function AccountPage({
             </div>
           )}
 
-        </div>
 
+      </div>
       </section>
 
-      {/* Section Divider */}
-      <hr className="border-fog-200 dark:border-white/10" />
-
-      {/* Account Management Section */}
-      <section className="space-y-4">
-
-        {/* Section Heading */}
-        <div className="space-y-1">
-          <h2 className="text-lg font-semibold tracking-tight">
-            Account management
-          </h2>
-
-          <p className="text-sm leading-relaxed text-ink-500 dark:text-neutral-400">
-            Manage your account and associated data.
-          </p>
-        </div>
-
-        {/* Delete Account Card */}
-        <div className="space-y-4 rounded-2xl border border-fog-200 p-4 sm:p-5 dark:border-white/10">
-
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-
-            <div className="flex min-w-0 items-center gap-3">
-
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-500/10 text-red-600 dark:text-red-400">
-                <FiTrash2 size={20} />
-              </div>
-
-              <div className="min-w-0 space-y-1">
-
-                <h3 className="text-sm font-semibold">
-                  Delete account
-                </h3>
-
-                <p className="text-xs leading-relaxed text-ink-500 dark:text-neutral-400">
-                  Permanently delete your account and messages.
-                </p>
-
-              </div>
-
-            </div>
-
-            {!confirmDelete && (
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl border border-red-500/30 px-4 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-500/10 sm:w-auto dark:text-red-400"
-              >
-                Delete account
-              </button>
-            )}
-
-          </div>
-
+      <section className="space-y-2">
+        <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">Manage your account and associated data.</p>
+        <div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
+        <button type="button" disabled={busy || deleting} onClick={() => { if (open) toggleEmailChange(); if (confirmDelete) cancelDelete(); else setConfirmDelete(true); }} aria-expanded={confirmDelete} className={rowClass}>
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-500/10 text-red-600 dark:text-red-400">
+            <FiTrash2 size={18} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-semibold text-red-600 dark:text-red-400">Delete account</span>
+            <span className="mt-0.5 block text-xs text-ink-500 dark:text-neutral-400">Permanently delete your account and messages.</span>
+          </span>
+          <FiChevronRight size={17} className={`shrink-0 text-ink-400 transition-transform ${confirmDelete ? "rotate-90" : ""}`} />
+        </button>
           {/* Delete Confirmation */}
           {confirmDelete && (
-            <div className="space-y-4 border-t border-fog-200 pt-4 dark:border-white/10">
+            <div className="space-y-3 px-3 pb-3">
 
               {/* Warning */}
               <div className="flex items-start gap-3 rounded-xl border border-red-500/20 bg-red-500/5 p-3.5">
@@ -513,7 +434,7 @@ export default function AccountPage({
               )}
 
               {/* Confirmation Buttons */}
-              <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="flex flex-col gap-2">
 
                 <button
                   type="button"
@@ -542,10 +463,8 @@ export default function AccountPage({
             </div>
           )}
 
-        </div>
-
+      </div>
       </section>
-
     </div>
   );
 }

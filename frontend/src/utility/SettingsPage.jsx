@@ -208,7 +208,7 @@ export default function SettingsPage({
   );
 
   return (
-    <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 px-3 py-4 text-ink-900 dark:bg-coal dark:text-white sm:p-6">
+    <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 px-4 pt-4 pb-[calc(var(--safe-bottom)+1rem)] text-ink-900 dark:bg-coal dark:text-white sm:px-6 sm:pt-6">
       <div className="mx-auto w-full max-w-xl space-y-4 sm:space-y-6">
         {!section ? (
           <>
@@ -351,36 +351,34 @@ export default function SettingsPage({
             )}
             {section === "appearance" && (
               <>
-                <p className={muted}>
-                  {"Choose how Whisper looks on this device."}
-                </p>
-                <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2">
+                <p className={muted}>Choose how Whisper looks on this device.</p>
+                <div className="space-y-1 rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
                   {[
-                    ["Light", false, FiSun],
-                    ["Dark", true, FiMoon],
-                  ].map(([label, dark, Icon]) => (
-                    <button
-                      key={label}
-                      type="button"
-                      aria-pressed={isDarkTheme === dark}
-                      onClick={() => {
-                        if (isDarkTheme !== dark) toggleTheme();
-                      }}
-                      className={`${card} flex flex-col items-start gap-3 text-left transition ${isDarkTheme === dark ? "ring-2 ring-iris-500" : "hover:border-iris-500"}`}
-                    >
-                      <div
-                        className={`flex h-20 w-full items-center justify-center rounded-xl ${dark ? "bg-ink-950 text-white" : "bg-fog-100 text-ink-900"}`}
+                    ["Light", "Clean and bright appearance", false, FiSun],
+                    ["Dark", "Soft and comfortable appearance", true, FiMoon],
+                  ].map(([label, description, dark, Icon]) => {
+                    const selected = isDarkTheme === dark;
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => { if (!selected) toggleTheme(); }}
+                        className={`flex min-h-[64px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition sm:px-4 ${selected ? "bg-fog-50 dark:bg-white/5" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
                       >
-                        <Icon size={28} />
-                      </div>
-                      <span className="flex w-full items-center justify-between text-sm font-semibold">
-                        {label}
-                        {isDarkTheme === dark && (
-                          <FiCheck className="text-iris-500" />
-                        )}
-                      </span>
-                    </button>
-                  ))}
+                        <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${dark ? "bg-ink-950 text-white" : "bg-fog-100 text-iris-600"}`}>
+                          <Icon size={19} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold">{label}</span>
+                          <span className="mt-0.5 block text-xs text-ink-500 dark:text-neutral-400">{description}</span>
+                        </span>
+                        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${selected ? "border-iris-600 bg-iris-600 text-white" : "border-fog-300 dark:border-white/20"}`}>
+                          {selected && <FiCheck size={13} />}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </>
             )}

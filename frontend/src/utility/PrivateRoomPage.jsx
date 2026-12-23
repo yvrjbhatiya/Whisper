@@ -93,7 +93,7 @@ function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onBack, onCh
     : null;
 
   return (
-    <div className="scroll-thin page-pad flex-1 overflow-y-auto bg-fog-50 p-4 dark:bg-coal sm:p-8">
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-fog-50 px-4 pt-4 pb-[calc(var(--safe-bottom)+1rem)] dark:bg-coal sm:px-8 sm:pt-6">
       <main className="mx-auto max-w-2xl space-y-5">
         <section className="overflow-hidden rounded-2xl border border-fog-300 bg-white shadow-sm dark:border-white/15 dark:bg-coal-raised">
           {/* gradient stays at the top */}
