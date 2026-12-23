@@ -15,6 +15,9 @@ const roomSchema = new mongoose.Schema({
   bannedMembers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   isDirect: { type: Boolean, default: false },
   directKey: { type: String, unique: true, sparse: true },
+  // Existing direct chats predate requests and remain accepted.
+  requestStatus: { type: String, enum: ["pending", "accepted", "declined", "cancelled"], default: "accepted" },
+  requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
 }, { timestamps: true });
 
 module.exports = mongoose.model("Room", roomSchema);

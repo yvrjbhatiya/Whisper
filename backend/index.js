@@ -22,6 +22,7 @@ const db = require("./config/db");
 const activityGate = require("./config/activityGate");
 const { retryPendingDeletions } = require("./services/accountDeletion");
 const { updateReactions } = require("./services/messageReactions");
+const { chatRoom, userRoom } = require("./config/socketRooms");
 
 const app = express();
 app.use(cors());
@@ -66,7 +67,7 @@ const io = require("socket.io")(server, {
 });
 app.set("io", io); // lets controllers broadcast (e.g. profile updates)
 const onlineUsers = new Map();
-const userRoom = (id) => `user:${String(id)}`;
+const requestPending = (room) => room?.isDirect && room.requestStatus && room.requestStatus !== "accepted";
 const broadcastPresence = (userId, online, lastSeen) => io.emit("userPresence", { userId: String(userId), online, lastSeen });
 
 // Push payloads intentionally never contain message text. Notification content
@@ -95,7 +96,7 @@ const sendPush = async (room, senderId) => {
 // Notifies every other member of a private room (they are not joined to its socket room).
 const notifyPrivateMembers = (room, message, preview, senderId) => {
 console.log("notifyPrivate", room.roomName, "private:", room.isPrivate, "direct:", room.isDirect, "members:", room.members.length);
-  if (!room.isPrivate || room.isDirect) return;
+  if (room.isDirect) return;
 
   room.members
     .filter((id) => String(id) !== String(senderId))
@@ -163,6 +164,7 @@ io.on("connection", (socket) => {
     const clientMessageId = typeof data?.message?.clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(data.message.clientMessageId) ? data.message.clientMessageId : undefined;
     const room = await Room.findOne({ roomName: data.message.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that room.");
+    if (requestPending(room)) return reject("The message request must be accepted first.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
       const peer = peerId && await User.findById(peerId).select("blockedUsers isDeleted");
@@ -205,7 +207,7 @@ io.on("connection", (socket) => {
 
     // Room delivery is instant for the open conversation; user rooms ensure DMs
     // arrive even when the recipient is looking elsewhere.
-    io.to(data.message.room).emit("message", newMessage);
+    io.to(chatRoom(data.message.room)).emit("message", newMessage);
     recipients.forEach((id) => {
       io.to(userRoom(id)).emit("message", newMessage);
       io.to(userRoom(id)).emit("directNotification", {
@@ -236,7 +238,7 @@ io.on("connection", (socket) => {
         { new: true },
       );
       if (updated) {
-        io.to(updated.room).emit("messageUpdated", updated);
+        io.to(chatRoom(updated.room)).emit("messageUpdated", updated);
         return;
       }
       message = await Message.findById(messageId).lean();
@@ -256,7 +258,12 @@ io.on("connection", (socket) => {
     if (!mimeType.startsWith("audio/") && !mimeType.startsWith("video/")) return fail("That voice message isn't valid.");
     const room = await Room.findOne({ roomName: data.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
-    if (room.isDirect && await User.exists({ _id: { $in: room.members, $ne: socket.data.user._id }, isDeleted: true })) return fail("This account has been deleted.");
+    if (requestPending(room)) return fail("The message request must be accepted first.");
+    if (room.isDirect) {
+      const peerId = room.members.find((id) => String(id) !== userId);
+      const [peer, sender] = await Promise.all([User.findById(peerId).select("blockedUsers isDeleted"), User.findById(userId).select("blockedUsers")]);
+      if (!peer || peer.isDeleted || (peer.blockedUsers || []).some((id) => String(id) === userId) || (sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("This conversation is unavailable.");
+    }
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const voice = await Voice.create({ room: data.room, userId: socket.data.user._id, data: audio, mimeType, size: audio.length });
     const newMessage = new Message({
@@ -270,7 +277,7 @@ io.on("connection", (socket) => {
       readBy: [socket.data.user._id],
     });
     await newMessage.save();
-    io.to(data.room).emit("message", newMessage);
+    io.to(chatRoom(data.room)).emit("message", newMessage);
     recipients.forEach((id) => {
       io.to(userRoom(id)).emit("message", newMessage);
       io.to(userRoom(id)).emit("directNotification", {
@@ -293,16 +300,18 @@ io.on("connection", (socket) => {
     if (!Buffer.isBuffer(file) || !file.length || file.length > MAX_BYTES || !allowed.has(mimeType)) return fail("Send an image, PDF, or text file up to 3 MB.");
     const room = await Room.findOne({ roomName: data?.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
+    if (requestPending(room)) return fail("The message request must be accepted first.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
       const peer = peerId && await User.findById(peerId).select("blockedUsers isDeleted");
+      const sender = await User.findById(userId).select("blockedUsers");
       if (!peer || peer.isDeleted) return fail("This account has been deleted.");
-      if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (socket.data.user.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("This conversation is unavailable.");
+      if ((peer?.blockedUsers || []).some((id) => String(id) === userId) || (sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("This conversation is unavailable.");
     }
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const attachment = await Attachment.create({ room: room.roomName, userId: socket.data.user._id, data: file, name, mimeType, size: file.length });
     const newMessage = await Message.create({ user: socket.data.user.username, userId: socket.data.user._id, text: "", attachment: { id: attachment._id, name, mimeType, size: file.length }, timestamp: new Date(), room: room.roomName, deliveredTo: [], readBy: [socket.data.user._id] });
-    io.to(room.roomName).emit("message", newMessage);
+    io.to(chatRoom(room.roomName)).emit("message", newMessage);
     recipients.forEach((id) => {
       io.to(userRoom(id)).emit("message", newMessage);
       io.to(userRoom(id)).emit("directNotification", { id: String(newMessage._id), room: newMessage.room, title: newMessage.user, text: mimeType.startsWith("image/") ? "📷 Photo" : `📎 ${name}`, timestamp: newMessage.timestamp });
@@ -341,18 +350,22 @@ io.on("connection", (socket) => {
   handle("editMessage", async ({ messageId, text }) => {
     const message = await Message.findById(messageId);
     if (!message || message.deleted || (message.userId && String(message.userId) !== String(socket.data.user._id)) || (!message.userId && message.user !== socket.data.user.username)) return;
+    const room = await Room.findOne({ roomName: message.room });
+    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room)) return;
     if (message.voice?.id) return fail("Voice messages can't be edited.");
     const nextText = text?.trim();
     if (!nextText || nextText.length > 2000) return fail("Messages must be between 1 and 2000 characters.");
     message.text = nextText;
     message.edited = true;
     await message.save();
-    io.to(message.room).emit("messageUpdated", message);
+    io.to(chatRoom(message.room)).emit("messageUpdated", message);
   });
 
   handle("deleteMessage", async ({ messageId }) => {
     const message = await Message.findById(messageId);
     if (!message || message.deleted || (message.userId && String(message.userId) !== String(socket.data.user._id)) || (!message.userId && message.user !== socket.data.user.username)) return;
+    const room = await Room.findOne({ roomName: message.room });
+    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room)) return;
     if (message.voice?.id) {
       await Voice.deleteOne({ _id: message.voice.id });
       message.voice = undefined;
@@ -364,22 +377,18 @@ io.on("connection", (socket) => {
     message.text = "Message deleted";
     message.deleted = true;
     await message.save();
-    io.to(message.room).emit("messageDeleted", message);
+    io.to(chatRoom(message.room)).emit("messageDeleted", message);
   });
 
   handle("joinRoom", async (room) => {
     const requested = await Room.findOne({ roomName: room });
-    if (!requested || (requested.isPrivate && !requested.members.some((id) => String(id) === String(socket.data.user._id))) || (requested.bannedMembers || []).some((id) => String(id) === userId)) return;
-    if (!requested.isPrivate && !requested.isDirect && !requested.members.some((id) => String(id) === userId)) {
-      requested.members.push(socket.data.user._id);
-      await requested.save();
-    }
-    socket.join(room);
+    if (!requested || !requested.members.some((id) => String(id) === String(socket.data.user._id)) || (requested.bannedMembers || []).some((id) => String(id) === userId) || (requested.isDirect && requested.requestStatus && requested.requestStatus !== "accepted")) return;
+    socket.join(chatRoom(room));
     console.log(`User joined room: ${room}`);
   });
 
   socket.on("leaveRoom", (room) => {
-    socket.leave(room);
+    socket.leave(chatRoom(room));
     console.log(`User left room: ${room}`);
   });
 

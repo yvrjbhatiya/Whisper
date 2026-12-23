@@ -4,7 +4,6 @@ import {
   FiLock,
   FiPlus,
   FiShield,
-  FiSlash,
   FiTrash2,
   FiUsers,
 } from "react-icons/fi";
@@ -82,21 +81,6 @@ function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onOpenChat, 
     }
   };
 
-  const banMember = async (member) => {
-    if (!window.confirm(`Ban ${member.displayName} from this public room? They won't be able to rejoin.`)) return;
-    try {
-      await apiFetch(
-        `/api/rooms/${encodeURIComponent(roomName)}/members/${member.id}/ban`,
-        { method: "POST", token },
-      );
-      await load();
-      onChanged?.();
-      notify.success(`${member.displayName} has been banned.`, { title: "Public room" });
-    } catch (error) {
-      notify.fail(error, "Couldn't ban that member.");
-    }
-  };
-
   if (!room)
     return (
       <div className="grid flex-1 place-items-center text-sm text-ink-500 dark:text-neutral-300">
@@ -130,13 +114,13 @@ function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onOpenChat, 
                 {room.description || "No room description yet."}
               </p>
 
-              {room.isPrivate ? (
+              {room.inviteId ? (
                 <span className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-full border border-fog-200 bg-fog-50 px-3 py-1 text-xs font-semibold tracking-wide text-ink-600 dark:border-white/10 dark:bg-white/5 dark:text-neutral-300">
                   <span className="text-ink-500 dark:text-neutral-400">ROOM ID -</span>
                   <span className="truncate text-iris-600 dark:text-iris-300">{room.inviteId}</span>
                 </span>
               ) : (
-                <span className="mt-1 inline-flex rounded-full border border-fog-200 bg-fog-50 px-3 py-1 text-xs font-semibold tracking-wide text-iris-600 dark:border-white/10 dark:bg-white/5 dark:text-iris-300">PUBLIC ROOM</span>
+                <span className="mt-1 inline-flex rounded-full border border-fog-200 bg-fog-50 px-3 py-1 text-xs font-semibold tracking-wide text-iris-600 dark:border-white/10 dark:bg-white/5 dark:text-iris-300">PRIVATE ROOM · ADMIN INVITES</span>
               )}
             </div>
           </div>
@@ -222,17 +206,6 @@ function PrivateRoomPage({ roomName, token, viewer, onViewerChange, onOpenChat, 
                     >
                       <FiTrash2 size={15} />
                     </button>
-                    {!room.isPrivate && (
-                      <button
-                        type="button"
-                        onClick={() => banMember(member)}
-                        className="grid h-8 w-8 place-items-center rounded-lg text-red-600 hover:bg-red-500/10"
-                        aria-label={`Ban ${member.displayName}`}
-                        title="Ban member"
-                      >
-                        <FiSlash size={15} />
-                      </button>
-                    )}
                   </>
                 )}
               </li>

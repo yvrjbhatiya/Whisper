@@ -7,6 +7,7 @@ import {
   FiMessageCircle,
   FiLogIn,
   FiEdit,
+  FiMail,
 } from "react-icons/fi";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Avatar from "./Avatar";
@@ -15,26 +16,24 @@ import { apiFetch } from "../lib/api";
 const FILTERS = [
   { id: "direct", label: "Direct", icon: FiMessageCircle },
   { id: "private", label: "Private", icon: FiLock },
-  { id: "public", label: "Public", icon: FiHash },
 ];
 
 const inFilter = (room, id) =>
   id === "direct"
     ? room.isDirect
-    : id === "private"
-      ? room.isPrivate && !room.isDirect
-      : !room.isPrivate && !room.isDirect;
+    : !room.isDirect;
 
 function Sidebar({
   rooms = [],
   token,
   currentRoom,
   joinRoom,
-  createPublicRoom,
   createPrivateRoom,
   joinPrivateRoom,
   startDirectMessage,
   searchDirectMessage,
+  openMessageRequests,
+  requestCount = 0,
   deleteRoom,
   clearHistory,
   presence = {},
@@ -84,9 +83,9 @@ function Sidebar({
 
   const quickActions = [
     { label: "New message", Icon: FiEdit, tint: "bg-iris-500/10 text-iris-600 dark:text-iris-300", onClick: run(startDirectMessage) },
-    { label: "Public room", Icon: FiHash, tint: "bg-sky-500/10 text-sky-600 dark:text-sky-300", onClick: run(createPublicRoom) },
     { label: "Private room", Icon: FiLock, tint: "bg-ember-500/10 text-ember-500", onClick: run(createPrivateRoom) },
     { label: "Join with ID", Icon: FiLogIn, tint: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300", onClick: run(joinPrivateRoom) },
+    { label: requestCount ? `Requests (${requestCount})` : "Requests", Icon: FiMail, tint: "bg-sky-500/10 text-sky-600 dark:text-sky-300", onClick: run(openMessageRequests) },
   ];
 
   const counts = useMemo(
@@ -199,9 +198,7 @@ function Sidebar({
 
   // What to offer when the current tab has nothing in it.
   const emptyActions =
-    activeFilter === "public"
-      ? [{ label: "Create a public room", onClick: run(createPublicRoom), primary: true }]
-      : activeFilter === "private"
+    activeFilter === "private"
         ? [
             { label: "Create a private room", onClick: run(createPrivateRoom), primary: true },
             { label: "Join with an ID", onClick: run(joinPrivateRoom) },
@@ -312,9 +309,7 @@ function Sidebar({
         ) : (
           <div className="flex flex-col items-center justify-center px-1 py-3 text-center">
             <div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-fog-100 dark:bg-coal-raised">
-              {activeFilter === "public" ? (
-                <FiHash size={23} className="text-iris-500" />
-              ) : activeFilter === "private" ? (
+              {activeFilter === "private" ? (
                 <FiLock size={23} className="text-ember-500" />
               ) : (
                 <FiMessageCircle size={23} className="text-iris-500" />

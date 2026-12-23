@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
+import { Capacitor } from "@capacitor/core";
 import logo from "../images/logo.svg";
 import {
   FiSun,
@@ -28,6 +29,7 @@ import SettingsPage from "../utility/SettingsPage";
 import ProfileModal from "../utility/ProfileModal";
 import Avatar from "../utility/Avatar";
 import DirectMessageModal from "../utility/DirectMessageModal";
+import MessageRequestsModal from "../utility/MessageRequestsModal";
 import PrivateRoomPage from "../utility/PrivateRoomPage";
 import { startPushNotifications } from "../lib/pushNotifications";
 
@@ -74,18 +76,25 @@ function Chat({
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearch, setChatSearch] = useState("");
-  const [rooms, setRooms] = useState(() => readCache("whisperRooms", []));
+  const [rooms, setRooms] = useState(() => {
+    const cached = readCache("whisperRooms", []);
+    return Array.isArray(cached) ? cached.filter((room) => room.isDirect || room.isPrivate) : [];
+  });
   const [homeFilter, setHomeFilter] = useState("all");
   const [roomPreviews, setRoomPreviews] = useState({});
   const [currentRoom, setCurrentRoom] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
-  const [createPrivate, setCreatePrivate] = useState(false);
   const [showJoinPrivate, setShowJoinPrivate] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState("");
   const [showProfile, setShowProfile] = useState(false);
   const [showDirectMessage, setShowDirectMessage] = useState(false);
+  const [showRequests, setShowRequests] = useState(false);
+  const [messageRequests, setMessageRequests] = useState([]);
+  const [requestsLoading, setRequestsLoading] = useState(false);
+  const [requestsError, setRequestsError] = useState("");
+  const [requestBusy, setRequestBusy] = useState("");
   const [privateRoomPage, setPrivateRoomPage] = useState("");
   const [presence, setPresence] = useState({});
   const [lastSeen, setLastSeen] = useState({});
@@ -113,6 +122,8 @@ function Chat({
   const roomsRef = useRef([]);
   const profilesRef = useRef({});
   const loadRoomsRef = useRef(() => {});
+  const loadRequestsRef = useRef(() => {});
+  const requestsSequenceRef = useRef(0);
   const seenNotices = useRef(new Set());
   const enterRoomRef = useRef(() => {});
   const homeLongPress = useRef({ timer: null, fired: false });
@@ -126,6 +137,18 @@ function Chat({
   showProfileRef.current = showProfile || accountOpen;
   roomsRef.current = rooms;
   profilesRef.current = profiles;
+
+  const loadRequests = useCallback(async () => {
+    if (!token) return;
+    const sequence = ++requestsSequenceRef.current;
+    setRequestsLoading(true);
+    try {
+      const data = await apiFetch("/api/rooms/requests", { token });
+      if (sequence === requestsSequenceRef.current) { setMessageRequests(data.requests || []); setRequestsError(""); }
+    } catch (error) { if (sequence === requestsSequenceRef.current) setRequestsError(error.message || "Couldn't load requests."); }
+    finally { if (sequence === requestsSequenceRef.current) setRequestsLoading(false); }
+  }, [token]);
+  loadRequestsRef.current = loadRequests;
 
   const refreshOpenHistory = useCallback((room) => {
     const version = historyVersionRef.current[room] || 0;
@@ -228,7 +251,7 @@ function Chat({
   useEffect(() => {
     /**
      * One entry point for every incoming notification
-     * (direct messages, private rooms, public rooms).
+     * (direct messages and private rooms).
      *
      * notice: { id?, messageId?, room, title?, text?, senderName?, userId? }
      */
@@ -442,7 +465,7 @@ function Chat({
       );
     };
 
-    // Direct messages and private/public room messages share one handler.
+    // Direct messages and room messages share one handler.
     const onIncomingNotice = (notice) => pushNotification(notice);
 
     const onRoomRead = ({ room }) => {
@@ -471,10 +494,12 @@ function Chat({
       setNotifications((previous) => previous.filter((notice) => String(notice.userId) !== String(userId)));
       setReplyingTo(null);
       loadRoomsRef.current();
+      loadRequestsRef.current();
       const room = roomRef.current;
       if (room) apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, { token: tokenRef.current }).then((data) => { if (roomRef.current === room) setMessages(data); }).catch(() => {});
     };
     const onHistoryDeleted = ({ room }) => applySharedHistoryDeleted(room);
+    const onMessageRequestsUpdated = () => { loadRequestsRef.current(); loadRoomsRef.current(); };
 
     const onPresence = ({ userId, online, lastSeen: seenAt }) => {
       setPresence((previous) => ({ ...previous, [userId]: online }));
@@ -499,6 +524,7 @@ function Chat({
     socket.on("profileUpdated", onProfileUpdated);
     socket.on("accountDeleted", onAccountDeleted);
     socket.on("historyDeleted", onHistoryDeleted);
+    socket.on("messageRequestsUpdated", onMessageRequestsUpdated);
 
     return () => {
       socket.off("message", onMessage);
@@ -514,6 +540,7 @@ function Chat({
       socket.off("profileUpdated", onProfileUpdated);
       socket.off("accountDeleted", onAccountDeleted);
       socket.off("historyDeleted", onHistoryDeleted);
+      socket.off("messageRequestsUpdated", onMessageRequestsUpdated);
     };
   }, [user?.id, applySharedHistoryDeleted]);
 
@@ -521,7 +548,8 @@ function Chat({
     const onConnect = () => {
       setRoomPreviews({});
       loadRoomsRef.current();
-      if (roomRef.current) refreshOpenHistory(roomRef.current);
+      loadRequestsRef.current();
+      if (roomRef.current) { socket.emit("joinRoom", roomRef.current); refreshOpenHistory(roomRef.current); }
     };
 
     const onDisconnect = () => {};
@@ -586,6 +614,8 @@ function Chat({
     loadRooms();
   }, [loadRooms]);
 
+  useEffect(() => { loadRequests(); }, [loadRequests]);
+
   useEffect(() => {
     if (!token) return;
 
@@ -599,7 +629,7 @@ function Chat({
   }, [profiles]);
 
   useEffect(() => {
-    if (rooms.length) writeCache("whisperRooms", rooms);
+    writeCache("whisperRooms", rooms);
   }, [rooms]);
 
   useEffect(() => {
@@ -787,19 +817,6 @@ function Chat({
       return;
     }
 
-    if (!room.isPrivate && !room.isDirect) {
-      apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/join`, {
-        method: "POST",
-        token,
-      })
-        .then(() => {
-          loadRooms();
-          enterRoom(room.name);
-        })
-        .catch((error) => notify.fail(error, "Couldn't join that public room."));
-      return;
-    }
-
     enterRoom(room.name);
   };
 
@@ -825,6 +842,8 @@ function Chat({
         if (!deletingHistory) setDeleteHistoryTarget(null);
       } else if (clearHistoryTarget) {
         setClearHistoryTarget(null);
+      } else if (showRequests) {
+        setShowRequests(false);
       } else if (showDirectMessage) {
         setShowDirectMessage(false);
       } else if (viewProfileId) {
@@ -860,6 +879,7 @@ function Chat({
       deleteHistoryTarget,
       deletingHistory,
       showDirectMessage,
+      showRequests,
       viewProfileId,
       showJoinPrivate,
       showCreate,
@@ -944,13 +964,31 @@ function Chat({
       .then((data) => {
         setShowDirectMessage(false);
         loadRooms();
-        enterRoom(data.room.name);
+        if (data.status === "accepted") enterRoom(data.room.name);
+        else {
+          loadRequests();
+          setShowRequests(true);
+          notify.info(data.status === "incoming" ? "This person has already sent you a request." : "Request sent. You can chat after they accept.");
+        }
       })
       .catch((error) =>
         notify.fail(error, "Couldn't start a direct message.", {
           title: error.status === 404 ? "User not found" : undefined,
         }),
       );
+  };
+
+  const respondToRequest = async (request, action) => {
+    if (requestBusy) return;
+    setRequestBusy(request.name);
+    try {
+      const data = await apiFetch(`/api/rooms/${encodeURIComponent(request.name)}/request/${action}`, { method: "POST", token });
+      await loadRequests();
+      loadRooms();
+      if (action === "accept") { setShowRequests(false); enterRoom(data.room); }
+      else notify.success(action === "decline" ? "Request declined." : "Request cancelled.");
+    } catch (error) { notify.fail(error, "Couldn't update the message request."); loadRequests(); }
+    finally { setRequestBusy(""); }
   };
 
   const deleteRoom = (room) => {
@@ -1122,13 +1160,7 @@ function Chat({
     rooms: rooms.filter((room) => !room.historyCleared),
     currentRoom,
     joinRoom,
-    createPublicRoom: () => {
-      setCreatePrivate(false);
-      setShowCreate(true);
-      setDrawerOpen(false);
-    },
     createPrivateRoom: () => {
-      setCreatePrivate(true);
       setShowCreate(true);
       setDrawerOpen(false);
     },
@@ -1141,6 +1173,8 @@ function Chat({
       setDrawerOpen(false);
     },
     searchDirectMessage: startDirectMessage,
+    openMessageRequests: () => { loadRequests(); setShowRequests(true); setDrawerOpen(false); },
+    requestCount: messageRequests.filter((request) => request.direction === "incoming").length,
     deleteRoom,
     clearHistory: requestClearHistory,
     presence,
@@ -1306,7 +1340,7 @@ function Chat({
           {currentRoom && !showProfile && !accountOpen && !privateRoomPage && (
             <button type="button" onClick={() => { setChatSearchOpen((open) => !open); setChatSearch(""); }} aria-label={chatSearchOpen ? "Close chat search" : "Search this chat"} aria-expanded={chatSearchOpen} title="Search this chat" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"><FiSearch size={19} /></button>
           )}
-          {currentRoom && !showProfile && !accountOpen && !privateRoomPage && (
+          {currentRoom && !showProfile && !accountOpen && !privateRoomPage && Capacitor.getPlatform() !== "android" && (
             <button
               type="button"
               onClick={leaveRoom}
@@ -1549,6 +1583,7 @@ function Chat({
                   </button>
                 </div>
 
+                {messageRequests.some((request) => request.direction === "incoming") && <button type="button" onClick={() => { loadRequests(); setShowRequests(true); }} className="mb-3 flex w-full items-center justify-between rounded-xl border border-iris-400/30 bg-iris-50 px-4 py-3 text-left text-sm font-semibold text-iris-700 dark:bg-white/10 dark:text-iris-300"><span>Message requests</span><span>{messageRequests.filter((request) => request.direction === "incoming").length}</span></button>}
                 <section aria-label="Conversations">
                   {homeRooms.length ? <ul className="space-y-2">{homeRooms.map((room) => {
                     const direct = isDirectRoom(room);
@@ -1557,7 +1592,7 @@ function Chat({
                     const ownMessage = preview?.senderId && String(preview.senderId) === String(user?.id);
                     const subtitle = preview
                       ? `${!direct && preview.sender ? `${ownMessage ? "You" : preview.sender}: ` : ""}${preview.voice ? "🎤 Voice message" : preview.attachment ? (preview.attachment.image ? "📷 Photo" : `📎 ${preview.attachment.name}`) : preview.text || "Message"}`
-                      : online ? "Online" : direct ? "Offline" : room.isPrivate ? "Private room" : "Public room";
+                      : online ? "Online" : direct ? "Offline" : "Private room";
 
                     return (
                       <li key={room.name}>
@@ -1619,7 +1654,6 @@ function Chat({
       {showCreate && (
         <CreatePrivateRoomModal
           createPrivateRoom={createPrivateRoom}
-          defaultPrivate={createPrivate}
           onClose={() => setShowCreate(false)}
         />
       )}
@@ -1649,6 +1683,7 @@ function Chat({
           onClose={() => setShowDirectMessage(false)}
         />
       )}
+      {showRequests && <MessageRequestsModal requests={messageRequests} loading={requestsLoading} error={requestsError} busy={requestBusy} onRetry={loadRequests} onAction={respondToRequest} onClose={() => setShowRequests(false)} />}
 
       {clearHistoryTarget && (
         <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 px-4 pb-[calc(var(--safe-bottom)+1rem)] pt-8 sm:items-center sm:pb-8" role="dialog" aria-modal="true" aria-labelledby="clear-history-title">

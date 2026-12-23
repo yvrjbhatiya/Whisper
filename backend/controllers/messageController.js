@@ -7,7 +7,7 @@ exports.searchMessages = async (req, res) => {
   try {
     const term = String(req.query.q || "").trim().slice(0, 100);
     if (!term) return res.json({ messages: [] });
-    const rooms = await Room.find({ members: req.user._id, bannedMembers: { $ne: req.user._id } }).select("roomName").lean();
+    const rooms = await Room.find({ members: req.user._id, bannedMembers: { $ne: req.user._id }, requestStatus: { $nin: ["pending", "declined", "cancelled"] } }).select("roomName").lean();
     const cleared = new Map((req.user.clearedRooms || []).map((item) => [item.room, item.clearedAt]));
     const accessible = rooms.map(({ roomName }) => ({ room: roomName, ...(cleared.has(roomName) ? { timestamp: { $gt: cleared.get(roomName) } } : {}) }));
     if (!accessible.length) return res.json({ messages: [] });
@@ -22,7 +22,7 @@ exports.getMessages = async (req, res, next) => {
   const room = req.params.room;
   try {
     const roomInfo = await Room.findOne({ roomName: room });
-    if (!roomInfo || !roomInfo.members.some((id) => String(id) === String(req.user._id)) || (roomInfo.bannedMembers || []).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "Room unavailable." });
+    if (!roomInfo || !roomInfo.members.some((id) => String(id) === String(req.user._id)) || (roomInfo.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (roomInfo.isDirect && roomInfo.requestStatus && roomInfo.requestStatus !== "accepted")) return res.status(403).json({ error: "Room unavailable." });
     // `lean` skips Mongoose document hydration; chats only need plain JSON and
     // this noticeably shortens room-open time on mobile.
     const clearedAt = (req.user.clearedRooms || []).find((entry) => entry.room === room)?.clearedAt;
@@ -42,7 +42,7 @@ exports.getVoice = async (req, res) => {
     const voice = await Voice.findById(req.params.id);
     if (!voice) return res.status(404).json({ error: "Voice message not found." });
     const room = await Room.findOne({ roomName: voice.room });
-    if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id))) {
+    if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (room.isDirect && room.requestStatus && room.requestStatus !== "accepted")) {
       return res.status(403).json({ error: "Room unavailable." });
     }
     res.set({ "Content-Type": voice.mimeType, "Cache-Control": "private, max-age=86400" });
@@ -58,7 +58,7 @@ exports.getAttachment = async (req, res) => {
     const attachment = await Attachment.findById(req.params.id);
     if (!attachment) return res.status(404).json({ error: "File not found." });
     const room = await Room.findOne({ roomName: attachment.room });
-    if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "Room unavailable." });
+    if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (room.isDirect && room.requestStatus && room.requestStatus !== "accepted")) return res.status(403).json({ error: "Room unavailable." });
     const safeName = attachment.name.replace(/[\\"\r\n]/g, "_");
     res.set({ "Content-Type": attachment.mimeType, "Content-Length": attachment.size, "Content-Disposition": `inline; filename="${safeName}"`, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" });
     res.send(attachment.data);

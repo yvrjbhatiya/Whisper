@@ -27,11 +27,11 @@ import { sendPasswordResetEmail } from "firebase/auth";
 const helpTopics = [
   [
     "How do I send a direct message?",
-    "Open the sidebar, choose New message, enter the person's username, and start the conversation. Type your message and tap Send.",
+    "Open the sidebar, choose New message, and enter the person's username. They can accept or decline your request under Requests. Once accepted, open the chat and send a message.",
   ],
   [
     "How do I create or join a room?",
-    "Open the sidebar and choose Public room or Private room to create one. To join a private room, choose Join with ID and enter its room ID and password.",
+    "Open the sidebar and choose Private room to create one. To join, choose Join with ID and enter the room ID and password shared with you.",
   ],
   [
     "How do I send a voice message or file?",
