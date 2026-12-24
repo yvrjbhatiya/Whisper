@@ -73,6 +73,25 @@ test("only admins can update the displayed room profile without changing its ide
   assert.equal(room.displayName, "New name"); assert.equal(room.description, "About us"); assert.equal(room.icon, "star");
 });
 
+test("an admin can update just the group avatar without changing its name or bio", async () => {
+  const room = makeRoom(); room.displayName = "Original"; room.description = "Existing bio"; room.icon = "star";
+  Room.findOne = async () => room;
+  let res = response();
+  await controller.updateRoomProfile(request("member", { icon: "users" }), res);
+  assert.equal(res.statusCode, 403);
+  assert.equal(room.icon, "star");
+  res = response();
+  await controller.updateRoomProfile(request("admin", { icon: "users" }), res);
+  assert.equal(res.body.success, true);
+  assert.equal(room.icon, "users");
+  assert.equal(room.displayName, "Original");
+  assert.equal(room.description, "Existing bio");
+  res = response();
+  await controller.updateRoomProfile(request("admin", { icon: "invalid" }), res);
+  assert.equal(res.statusCode, 400);
+  assert.equal(room.icon, "users");
+});
+
 test("group changes record activity only when the change succeeds", async () => {
   activity.length = 0;
   const room = makeRoom(); Room.findOne = async () => room;

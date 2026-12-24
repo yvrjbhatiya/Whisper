@@ -2,9 +2,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   FiArrowDown,
   FiTrash2,
-  FiEdit2,
-  FiCopy,
-  FiType,
   FiCheck,
   FiX,
   FiCornerUpLeft,
@@ -75,11 +72,15 @@ function Messages({
   mentionMembers = [],
   onEnsureProfiles,
   onOpenProfile,
+  onSelectionChange,
+  selectionActionsRef,
   token,
   search = "",
 }) {
   const boxRef = useRef(null);
   const pressRef = useRef({ timer: null, fired: false, x: 0, y: 0 });
+  const swipeRef = useRef(null);
+  const suppressSwipeClickRef = useRef(false);
   const reactionPressRef = useRef({ timer: null, fired: false, x: 0, y: 0 });
 
   const [atBottom, setAtBottom] = useState(true);
@@ -88,6 +89,35 @@ function Messages({
   const [recentReactions, setRecentReactions] = useState([]);
   const [pickerTheme, setPickerTheme] = useState("light");
   const [reactionFilter, setReactionFilter] = useState("all");
+  useEffect(() => {
+    const selecting = selected && ["reactions", "picker"].includes(selected.mode);
+    const message = selecting ? selected.msg : null;
+    const mine = message && (message.userId ? String(message.userId) === String(userId) : message.user === user);
+    const hasFile = Boolean(message?.attachment?.id || message?.voice?.id);
+    onSelectionChange?.(message ? { canEdit: Boolean(mine && !hasFile), hasCaption: Boolean(hasFile && message.text) } : null);
+    return () => onSelectionChange?.(null);
+  }, [selected, onSelectionChange, userId, user]);
+
+  useEffect(() => {
+    if (!selectionActionsRef) return undefined;
+    const perform = (action) => {
+      if (!selected || !["reactions", "picker"].includes(selected.mode)) return;
+      const target = messages.find((message) => String(message._id) === String(selected.msg._id));
+      if (!target || target.deleted || target.pendingState) { setSelected(null); return; }
+      if (action === "reply") onReply?.(target);
+      if (action === "copy") onCopy?.(target);
+      if (action === "copyCaption" && target.text) onCopy?.(target, true);
+      if (action === "forward") onForwardMessage?.(target);
+      if (action === "edit") {
+        const mine = target.userId ? String(target.userId) === String(userId) : target.user === user;
+        if (mine && !target.attachment?.id && !target.voice?.id) onStartEdit?.(target);
+      }
+      if (action === "delete") setDeleteTarget(target);
+      setSelected(null);
+    };
+    selectionActionsRef.current = perform;
+    return () => { if (selectionActionsRef.current === perform) selectionActionsRef.current = null; };
+  }, [selected, messages, userId, user, onReply, onCopy, onForwardMessage, onStartEdit, selectionActionsRef]);
   const reactionStorageKey = `whisperRecentReactions:${userId || "guest"}`;
   const reactions = [
     ...recentReactions,
@@ -174,11 +204,16 @@ function Messages({
 
   useEffect(() => {
     if (!selected) return undefined;
+    const close = () => setSelected(null);
+    window.__whisperCloseMessageSelection = close;
     const closeOnEscape = (event) => {
       if (event.key === "Escape") setSelected(null);
     };
     document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
+    return () => {
+      if (window.__whisperCloseMessageSelection === close) delete window.__whisperCloseMessageSelection;
+      document.removeEventListener("keydown", closeOnEscape);
+    };
   }, [selected]);
 
   useEffect(() => {
@@ -193,7 +228,7 @@ function Messages({
   const startPress = (event, msg) => {
     if (
       event.button !== 0 ||
-      event.target.closest("button, a, [role='slider']")
+      (event.target.closest("button, a, input, [role='slider']") && !event.target.closest("[data-reply-swipe]"))
     )
       return;
     clearTimeout(pressRef.current.timer);
@@ -219,6 +254,56 @@ function Messages({
       ) > 10
     )
       clearTimeout(pressRef.current.timer);
+  };
+
+  const startReplySwipe = (event, message) => {
+    if (event.touches.length !== 1) { endReplySwipe(true); return; }
+    if (message.pendingState || message.deleted) return;
+    const interactive = event.target.closest("button, a, input, [role='slider']");
+    if (interactive && !interactive.hasAttribute("data-reply-swipe")) return;
+    pressRef.current.fired = false;
+    const touch = event.touches[0];
+    swipeRef.current = { x: touch.clientX, y: touch.clientY, horizontal: false, cancelled: false, node: event.currentTarget, message };
+  };
+  const moveReplySwipe = (event) => {
+    const swipe = swipeRef.current;
+    if (!swipe || swipe.cancelled || event.touches.length !== 1) return;
+    if (pressRef.current.fired) { swipe.cancelled = true; return; }
+    const dx = event.touches[0].clientX - swipe.x;
+    const dy = event.touches[0].clientY - swipe.y;
+    if (!swipe.horizontal && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { swipe.cancelled = true; return; }
+    if (swipe.horizontal || (dx > 12 && dx > Math.abs(dy) * 1.3)) {
+      swipe.horizontal = true;
+      clearTimeout(pressRef.current.timer);
+      swipe.distance = Math.max(0, dx);
+      swipe.node.classList.add("reply-swipe-dragging");
+      swipe.node.style.transform = `translateX(${Math.min(swipe.distance * 0.65, 54)}px)`;
+      const indicator = swipe.node.parentElement?.querySelector("[data-swipe-indicator]");
+      if (indicator) {
+        indicator.style.opacity = String(Math.min(1, swipe.distance / 50));
+        indicator.style.transform = `translateY(-50%) scale(${Math.min(1, 0.65 + swipe.distance / 180)})`;
+        indicator.classList.toggle("reply-swipe-ready", swipe.distance >= 70);
+      }
+    }
+  };
+  const endReplySwipe = (cancelled = false) => {
+    const swipe = swipeRef.current;
+    swipeRef.current = null;
+    if (!swipe) return;
+    swipe.node.classList.remove("reply-swipe-dragging");
+    swipe.node.style.transform = "";
+    const indicator = swipe.node.parentElement?.querySelector("[data-swipe-indicator]");
+    if (indicator) {
+      indicator.style.opacity = "";
+      indicator.style.transform = "";
+      indicator.classList.remove("reply-swipe-ready");
+    }
+    if (swipe.horizontal) {
+      clearTimeout(pressRef.current.timer);
+      suppressSwipeClickRef.current = true;
+      setTimeout(() => { suppressSwipeClickRef.current = false; }, 400);
+      if (!cancelled && swipe.distance >= 70) onReply?.(swipe.message);
+    }
   };
 
   const showRemoveReaction = (msg, emoji, element) => {
@@ -311,7 +396,7 @@ function Messages({
       >
         <div className="mx-auto w-full max-w-3xl">
           {/* Loading skeleton */}
-          {loading && (
+          {loading && visibleMessages.length === 0 && (
             <div className="space-y-4 py-4" aria-busy="true">
               {[65, 42, 75, 50].map((w, i) => (
                 <div
@@ -339,7 +424,7 @@ function Messages({
           )}
 
           {/* Message list */}
-          {!loading &&
+          {(!loading || visibleMessages.length > 0) &&
             visibleMessages.map((msg, i) => {
               const mine = msg.userId
                 ? String(msg.userId) === String(userId)
@@ -466,6 +551,7 @@ function Messages({
                           : "max-w-[calc(100%-40px)] sm:max-w-[75%]"
                       } ${mine ? "items-end" : "items-start"}`}
                     >
+                      {!msg.deleted && !msg.pendingState && <span data-swipe-indicator aria-hidden="true" className="reply-swipe-indicator pointer-events-none absolute left-2 top-1/2 grid h-8 w-8 place-items-center rounded-full bg-fog-200 text-ink-700 dark:bg-white/15 dark:text-white"><FiCornerUpLeft size={17} /></span>}
                       {/* Deleted message */}
                       {msg.deleted ? (
                         <div
@@ -494,22 +580,25 @@ function Messages({
                               This message was deleted
                             </span>
 
-                            <span
-                              className={`ml-1 inline-flex translate-y-[1px] whitespace-nowrap text-[11px] leading-none ${
-                                mine
-                                  ? "text-white/80"
-                                  : "text-ink-600/75 dark:text-neutral-300/80"
-                              }`}
-                            >
-                              {formatTime(msg.timestamp)}
-                            </span>
                           </div>
+                          <span className={`mt-1 self-end whitespace-nowrap text-[11px] leading-none ${mine ? "text-white/80" : "text-ink-600/75 dark:text-neutral-300/80"}`}>
+                            {formatTime(msg.timestamp)}
+                          </span>
                         </div>
                       ) : (
                         /* Normal message bubble */
                         <div
                           role="button"
                           tabIndex={0}
+                          onTouchStartCapture={(event) => startReplySwipe(event, msg)}
+                          onTouchMoveCapture={moveReplySwipe}
+                          onTouchEndCapture={() => endReplySwipe()}
+                          onTouchCancelCapture={() => endReplySwipe(true)}
+                          onClickCapture={(event) => {
+                            if (suppressSwipeClickRef.current) { event.preventDefault(); event.stopPropagation(); suppressSwipeClickRef.current = false; }
+                            else if (pressRef.current.fired) { event.preventDefault(); event.stopPropagation(); pressRef.current.fired = false; }
+                          }}
+                          style={{ touchAction: "pan-y" }}
                           onKeyDown={(e) => {
                             if (e.target !== e.currentTarget) return;
                             if (msg.pendingState) {
@@ -527,7 +616,7 @@ function Messages({
                               setSelected({
                                 msg,
                                 rect: e.currentTarget.getBoundingClientRect(),
-                                mode: "actions",
+                                mode: "reactions",
                               });
                             }
                             if (
@@ -553,7 +642,7 @@ function Messages({
                             clearTimeout(pressRef.current.timer)
                           }
                           onContextMenu={(e) => {
-                            if (e.target.closest("button, a, [role='slider']"))
+                            if (e.target.closest("button, a, input, [role='slider']") && !e.target.closest("[data-reply-swipe]"))
                               return;
                             e.preventDefault();
                             if (msg.pendingState) return;
@@ -565,7 +654,7 @@ function Messages({
                               mode: "reactions",
                             });
                           }}
-                          onClick={(e) => {
+                          onClick={() => {
                             if (msg.pendingState) {
                               if (msg.pendingState === "failed")
                                 onRetryMessage?.(msg);
@@ -575,18 +664,13 @@ function Messages({
                               pressRef.current.fired = false;
                               return;
                             }
-                            setSelected({
-                              msg,
-                              rect: e.currentTarget.getBoundingClientRect(),
-                              mode: "actions",
-                            });
                           }}
-                          title="Tap for actions; hold or right-click to react"
-                          className={`animate-pop relative flex max-w-full flex-col text-left text-[15px] leading-[1.45] transition-colors duration-200 ${cardMessage ? `overflow-hidden p-1 ${msg.attachment?.id && !msg.attachment.mimeType?.startsWith("image/") ? "w-[278px]" : ""}` : "px-3.5 py-2"} ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
+                          title="Hold or right-click for message options"
+                          className={`reply-swipe-bubble animate-pop relative z-[1] flex max-w-full flex-col text-left text-[15px] leading-[1.45] transition-colors duration-200 ${cardMessage ? `overflow-hidden p-1 ${msg.attachment?.id && !msg.attachment.mimeType?.startsWith("image/") ? "w-[278px]" : ""}` : "px-3.5 py-2"} ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
                             mine
                               ? "bg-iris-600 text-white"
                               : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-100"
-                          } ${"cursor-pointer active:scale-[0.99]"}`}
+                          } ${selected && ["reactions", "picker"].includes(selected.mode) && String(selected.msg._id) === String(msg._id) ? "ring-2 ring-iris-400" : ""}`}
                         >
                           {msg.forwarded && (
                             <span className={`mb-1 text-xs italic opacity-75 ${cardMessage ? "px-2 pt-1" : ""}`}>
@@ -662,11 +746,11 @@ function Messages({
                               </span>
                             </>
                           ) : (
-                            <span className="block min-w-0 whitespace-pre-wrap break-words">
+                            <div className="min-w-0 whitespace-pre-wrap break-words">
                               <MessageText text={msg.text} mine={mine} preview mentionMembers={mentionMembers} onMention={onOpenProfile} insetText={cardMessage} />
 
                               <span
-                                className={`ml-2 inline-flex translate-y-[2px] items-center gap-1 whitespace-nowrap text-[11px] leading-none ${
+                                className={`mt-1 flex items-center justify-end gap-1 whitespace-nowrap text-[11px] leading-none ${cardMessage ? "px-2 pb-1" : ""} ${
                                   mine
                                     ? "text-white/85"
                                     : "text-ink-600/75 dark:text-neutral-300/80"
@@ -676,7 +760,7 @@ function Messages({
                                 {formatTime(msg.timestamp)}
                                 {mine && <Ticks msg={msg} />}
                               </span>
-                            </span>
+                            </div>
                           )}
                         </div>
                       )}
@@ -791,13 +875,6 @@ function Messages({
               below ? rect.bottom + 8 : rect.top - 56,
             ),
           );
-          const mine = target.userId
-            ? String(target.userId) === String(userId)
-            : target.user === user;
-          const hasFile = Boolean(target.attachment?.id || target.voice?.id);
-          const canEdit = mine && !hasFile;
-          const hasCaption = hasFile && Boolean(target.text);
-          const copyLabel = hasFile ? "Copy file" : "Copy message";
           const menuWidth =
             mode === "reactions"
               ? Math.min(
@@ -807,7 +884,7 @@ function Messages({
                 )
               : mode === "removeReaction"
                 ? 160
-                : canEdit || hasCaption ? 208 : 167;
+                : 167;
           const right = Math.max(
             8,
             Math.min(
@@ -820,7 +897,7 @@ function Messages({
             <div
               className="fixed inset-0 z-50"
               role="dialog"
-              aria-modal="true"
+              aria-modal={mode === "reactionDetails" || mode === "picker" ? "true" : undefined}
               aria-label={
                 mode === "picker"
                   ? "Choose a reaction"
@@ -1039,99 +1116,7 @@ function Messages({
                         <FiPlus size={20} />
                       </button>
                     </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        aria-label="Reply"
-                        title="Reply"
-                        onClick={() => {
-                          onReply?.(target);
-                          setSelected(null);
-                        }}
-                        className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-fog-100 dark:hover:bg-white/10"
-                      >
-                        <FiCornerUpLeft size={16} />
-                      </button>
-                      <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15" />
-                      <button
-                        type="button"
-                        aria-label={copyLabel}
-                        title={copyLabel}
-                        onClick={() => { onCopy(target); setSelected(null); }}
-                        className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-fog-100 dark:hover:bg-white/10"
-                      >
-                        <FiCopy size={16} />
-                      </button>
-                      {hasCaption && <>
-                        <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15" />
-                        <button
-                          type="button"
-                          aria-label="Copy caption"
-                          title="Copy caption"
-                          onClick={() => { onCopy(target, true); setSelected(null); }}
-                          className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-fog-100 dark:hover:bg-white/10"
-                        >
-                          <FiType size={16} />
-                        </button>
-                      </>}
-                      <span
-                        aria-hidden="true"
-                        className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15"
-                      />
-                      <button
-                        type="button"
-                        aria-label="Forward message"
-                        title="Forward message"
-                        onClick={() => {
-                          onForwardMessage?.(target);
-                          setSelected(null);
-                        }}
-                        className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-fog-100 dark:hover:bg-white/10"
-                      >
-                        <GoShareAndroid size={16} />
-                      </button>
-                      {mine && (
-                        <>
-                          <span
-                            aria-hidden="true"
-                            className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15"
-                          />
-                          {canEdit && (
-                            <>
-                              <button
-                                type="button"
-                                aria-label="Edit message"
-                                title="Edit message"
-                                onClick={() => {
-                                  onStartEdit?.(target);
-                                  setSelected(null);
-                                }}
-                                className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-fog-100 active:scale-95 dark:hover:bg-white/10"
-                              >
-                                <FiEdit2 size={16} />
-                              </button>
-                              <span
-                                aria-hidden="true"
-                                className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15"
-                              />
-                            </>
-                          )}
-
-                        </>
-                      )}
-                      {!mine && <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15" />}
-                      <button
-                        type="button"
-                        aria-label="Delete message"
-                        title="Delete message"
-                        onClick={() => { setSelected(null); setDeleteTarget(target); }}
-                        className="grid h-9 w-9 place-items-center rounded-full text-red-500 transition hover:bg-red-500/10 active:scale-95 dark:text-red-400"
-                      >
-                        <FiTrash2 size={16} />
-                      </button>
-                    </>
-                  )}
+                  ) : null}
                 </div>
               )}
             </div>

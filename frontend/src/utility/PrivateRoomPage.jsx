@@ -17,7 +17,7 @@ import Avatar from "./Avatar";
 import RoomSharedContent from "./RoomSharedContent";
 import RoomIcon from "./RoomIcon";
 import GroupIdPill from "./GroupIdPill";
-import { ROOM_ICONS } from "../lib/avatars";
+import AvatarPicker from "./AvatarPicker";
 import Modal, { fieldClass, primaryBtn, ghostBtn } from "./Modal";
 import socket from "../socket";
 
@@ -33,7 +33,8 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [editingProfile, setEditingProfile] = useState(false);
-  const [profileDraft, setProfileDraft] = useState({ displayName: "", description: "", icon: "users" });
+  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [profileDraft, setProfileDraft] = useState({ displayName: "", description: "" });
 
   const load = useCallback(async () => {
     try {
@@ -84,6 +85,22 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
     } catch (err) { notify.fail(err, "Couldn't update group details."); }
     finally { setBusy(false); }
   };
+  const selectGroupAvatar = async (icon) => {
+    setShowAvatarPicker(false);
+    if (busy || !room.isAdmin || icon === room.icon) return;
+    const previousIcon = room.icon;
+    setRoom((previous) => previous ? { ...previous, icon } : previous);
+    setBusy(true);
+    try {
+      const data = await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/profile`, { method: "PATCH", token, body: { icon } });
+      setRoom((previous) => previous ? { ...previous, icon: data.room.icon } : previous);
+      onChanged?.();
+    } catch (error) {
+      setRoom((previous) => previous?.icon === icon ? { ...previous, icon: previousIcon } : previous);
+      notify.fail(error, "Couldn't update the group avatar.");
+      load();
+    } finally { setBusy(false); }
+  };
   const leave = async () => {
     if (busy) return;
     setBusy(true);
@@ -122,17 +139,17 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
       <main className="mx-auto w-full max-w-xl page-stack">
         <section className="rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
           <div className="identity-row">
-            <div className="identity-avatar"><RoomIcon icon={room.icon} size="100%" /></div>
+            {room.isAdmin ? <button type="button" aria-label="Choose group avatar" disabled={busy} onClick={() => setShowAvatarPicker(true)} className="identity-avatar rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-iris-500 disabled:opacity-60"><RoomIcon icon={room.icon} size="100%" /></button> : <div className="identity-avatar"><RoomIcon icon={room.icon} size="100%" /></div>}
             <div className="min-w-0 flex-1 space-y-1">
               <h1 className="break-words font-display text-xl font-bold leading-tight tracking-tight sm:text-2xl">
                 {room.displayName || room.name}
               </h1>
               <p className="text-sm font-medium text-iris-600 dark:text-iris-300">Private group · {room.members.length} {room.members.length === 1 ? "member" : "members"}</p>
             </div>
-            {room.isAdmin && <button type="button" aria-label="Edit group details" title="Edit group details" onClick={() => { setProfileDraft({ displayName: room.displayName || room.name, description: room.description || "", icon: room.icon || "users" }); setEditingProfile(true); }} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 dark:bg-white/5 dark:text-iris-300 dark:hover:bg-white/10"><FiEdit2 size={18} /></button>}
+            {room.isAdmin && <button type="button" aria-label="Edit group details" title="Edit group details" onClick={() => { setProfileDraft({ displayName: room.displayName || room.name, description: room.description || "" }); setEditingProfile(true); }} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 dark:bg-white/5 dark:text-iris-300 dark:hover:bg-white/10"><FiEdit2 size={18} /></button>}
           </div>
           {room.inviteId && <GroupIdPill key={room.inviteId} inviteId={room.inviteId} />}
-          <div className="mt-4 border-t border-fog-200 pt-4 dark:border-white/10"><p className="mb-1.5 text-xs font-medium text-ink-500 dark:text-neutral-400">About this group</p><p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200">{room.description || "No group description yet."}</p></div>
+          <div className="mt-4 border-t border-fog-200 pt-4 dark:border-white/10"><p className="mb-1.5 text-xs font-medium text-ink-500 dark:text-neutral-400">Description</p><p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200">{room.description || "No group description yet."}</p></div>
           {error && <p role="alert" className="mt-3 text-xs text-red-500">{error} <button type="button" onClick={load} className="underline">Try again</button></p>}
         </section>
 
@@ -224,9 +241,9 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
           <label className="block text-sm font-semibold" htmlFor="edit-room-about">About</label>
           <textarea id="edit-room-about" maxLength={280} disabled={busy} rows={3} value={profileDraft.description} onChange={(event) => setProfileDraft((draft) => ({ ...draft, description: event.target.value }))} className={`${fieldClass} resize-none`} />
         </div>
-        <fieldset><legend className="mb-2 text-sm font-semibold">Group avatar</legend><div className="grid grid-cols-4 gap-2 sm:grid-cols-6">{ROOM_ICONS.map((choice) => <label key={choice.id} className={`flex cursor-pointer flex-col items-center gap-1 rounded-xl p-2 text-center text-[10px] ${profileDraft.icon === choice.id ? "bg-iris-500/10 ring-2 ring-iris-500" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}><input type="radio" name="room-icon" value={choice.id} checked={profileDraft.icon === choice.id} disabled={busy} onChange={() => setProfileDraft((draft) => ({ ...draft, icon: choice.id }))} className="sr-only" /><RoomIcon icon={choice.id} size={38} /><span>{choice.label}</span></label>)}</div></fieldset>
         <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setEditingProfile(false)} className={ghostBtn}>Cancel</button><button type="submit" disabled={busy || !profileDraft.displayName.trim()} className={`${primaryBtn} px-4 py-2`}>{busy ? "Saving…" : "Save"}</button></div>
       </form></Modal>}
+      {showAvatarPicker && <AvatarPicker group value={room.icon} onClose={() => setShowAvatarPicker(false)} onSelect={selectGroupAvatar} />}
 
     </div>
   );

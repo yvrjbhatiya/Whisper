@@ -30,13 +30,13 @@ export default function MessageText({ text, mine = false, preview = false, menti
     try {
       const url = new URL(value);
       if (!["http:", "https:"].includes(url.protocol)) throw new Error("Unsupported URL");
-      parts.push(<a key={start} href={url.href} target="_blank" rel="noopener noreferrer" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} className={`break-all underline underline-offset-2 ${mine ? "text-white" : "text-iris-600 dark:text-iris-300"}`}>{value}</a>);
+      parts.push(<a key={start} data-reply-swipe="true" href={url.href} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className={`break-all underline underline-offset-2 ${mine ? "text-white" : "text-iris-600 dark:text-iris-300"}`}>{value}</a>);
     } catch { parts.push(value); }
     position = start + value.length;
   });
   addText(String(text || "").slice(position), position);
   return <>
-    {preview && hostname && <a href={first} target="_blank" rel="noopener noreferrer" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} className={`mb-1 flex min-w-0 items-center gap-2 rounded-xl px-3 py-2 text-sm ${mine ? "bg-black/10" : "bg-fog-100 dark:bg-white/5"}`}><FiLink className="shrink-0" /><span className="min-w-0 truncate font-medium">{hostname}</span></a>}
+    {preview && hostname && <a data-reply-swipe="true" href={first} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} className={`mb-1 flex min-w-0 items-center gap-2 rounded-xl px-3 py-2 text-sm ${mine ? "bg-black/10" : "bg-fog-100 dark:bg-white/5"}`}><FiLink className="shrink-0" /><span className="min-w-0 truncate font-medium">{hostname}</span></a>}
     <span className={`whitespace-pre-wrap break-words ${insetText ? "pl-2" : ""}`}>{parts}</span>
   </>;
 }

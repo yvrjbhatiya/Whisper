@@ -200,6 +200,8 @@ export function Toaster() {
       pauseOnFocusLoss={false}
       closeOnClick={false}
       draggable
+      draggableDirection="x"
+      draggablePercent={35}
       icon={false}
       closeButton={false}
       transition={transition}

@@ -302,14 +302,14 @@ exports.updateRoomProfile = async (req, res) => {
   if (!room) return;
   if (!isRoomAdmin(room, req.user._id)) return res.status(403).json({ error: "Only group admins can edit group details." });
   const { displayName, description, icon } = req.body || {};
-  if (typeof displayName !== "string" || !displayName.trim() || displayName.trim().length > 30) return res.status(400).json({ error: "Enter a group name up to 30 characters." });
-  if (typeof description !== "string" || description.trim().length > 280) return res.status(400).json({ error: "About must be 280 characters or less." });
-  if (!ROOM_ICONS.includes(icon)) return res.status(400).json({ error: "Choose a valid group icon." });
+  if (displayName !== undefined && (typeof displayName !== "string" || !displayName.trim() || displayName.trim().length > 30)) return res.status(400).json({ error: "Enter a group name up to 30 characters." });
+  if (description !== undefined && (typeof description !== "string" || description.trim().length > 280)) return res.status(400).json({ error: "About must be 280 characters or less." });
+  if (icon !== undefined && !ROOM_ICONS.includes(icon)) return res.status(400).json({ error: "Choose a valid group icon." });
+  if (displayName === undefined && description === undefined && icon === undefined) return res.status(400).json({ error: "Choose a group detail to update." });
   const changed = [];
-  if ((room.displayName || room.roomName) !== displayName.trim()) changed.push("name");
-  if ((room.description || "") !== description.trim()) changed.push("about");
-  if ((room.icon || "users") !== icon) changed.push("icon");
-  room.displayName = displayName.trim(); room.description = description.trim(); room.icon = icon;
+  if (displayName !== undefined && (room.displayName || room.roomName) !== displayName.trim()) { changed.push("name"); room.displayName = displayName.trim(); }
+  if (description !== undefined && (room.description || "") !== description.trim()) { changed.push("about"); room.description = description.trim(); }
+  if (icon !== undefined && (room.icon || "users") !== icon) { changed.push("icon"); room.icon = icon; }
   await room.save(); notifyRoomChange(req, room);
   if (changed.length) await logRoomActivity(req, room, `${displayUser(req.user)} changed the group ${changed.join(", ")}`);
   res.json({ success: true, room: { name: room.roomName, displayName: room.displayName, description: room.description, icon: room.icon } });

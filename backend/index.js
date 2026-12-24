@@ -201,22 +201,24 @@ io.on("connection", (socket) => {
     if (!text) return reject("Enter a message first.");
     if (text.length > 2000) return reject("Messages can be at most 2000 characters.");
     const clientMessageId = typeof data?.message?.clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(data.message.clientMessageId) ? data.message.clientMessageId : undefined;
-    const room = await Room.findOne({ roomName: data.message.room });
+    const [room, existing] = await Promise.all([
+      Room.findOne({ roomName: data.message.room }),
+      clientMessageId ? Message.findOne({ userId: socket.data.user._id, clientMessageId }) : null,
+    ]);
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that chat.");
     if (!canSendToRoom(room, userId)) return reject("You cannot send messages in this group.");
     if (requestPending(room)) return reject("The message request must be accepted first.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
-      const peer = peerId && await User.findById(peerId).select("blockedUsers isDeleted");
-      const sender = await User.findById(userId).select("blockedUsers");
+      const [peer, sender] = await Promise.all([
+        peerId ? User.findById(peerId).select("blockedUsers isDeleted") : null,
+        User.findById(userId).select("blockedUsers"),
+      ]);
       if (!peer || peer.isDeleted) return reject("This account has been deleted.");
       if ((sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("You blocked this user. Unblock them to send messages.");
       if ((peer?.blockedUsers || []).some((id) => String(id) === userId)) return reject("This user blocked you. You can't send messages.");
     }
-    if (clientMessageId) {
-      const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
-      if (existing) return matchesTextRetry(existing, room.roomName, text) ? reply({ ok: true, message: existing }) : reject("This message request conflicts with another message.");
-    }
+    if (existing) return matchesTextRetry(existing, room.roomName, text) ? reply({ ok: true, message: existing }) : reject("This message request conflicts with another message.");
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     let replyTo;
     if (data.message.replyToId) {

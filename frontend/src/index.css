@@ -232,6 +232,20 @@ input, textarea, [contenteditable="true"] {
   }
 }
 
+.reply-swipe-bubble {
+  transition: transform 220ms cubic-bezier(.2, .8, .25, 1), background-color 200ms, border-color 200ms;
+}
+.reply-swipe-bubble.reply-swipe-dragging { transition: none; }
+.reply-swipe-indicator {
+  opacity: 0;
+  transform: translateY(-50%) scale(.65);
+  transition: opacity 180ms ease, transform 180ms ease, background-color 150ms ease, color 150ms ease;
+}
+.reply-swipe-indicator.reply-swipe-ready {
+  background-color: rgb(var(--iris-600));
+  color: white;
+}
+
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -260,6 +274,7 @@ input, textarea, [contenteditable="true"] {
 
 /* Card */
 .Toastify__toast.whisper-toast {
+  touch-action: pan-y;
   --wt: 115 120 132;
   --fg-l: 75 83 99;
   --fg-d: 210 213 220;

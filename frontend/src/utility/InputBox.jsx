@@ -27,7 +27,7 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onFileConfirmed, mentionMembers = [] }) {
+function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onFileConfirmed, mentionMembers = [], inputRef }) {
   const [message, setMessage] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
   const [pickerTheme, setPickerTheme] = useState("light");
@@ -578,7 +578,7 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
                 <button type="button" disabled={Boolean(fileTransfer || editing)} onMouseDown={keepFocus} onClick={() => fileRef.current?.click()} aria-label="Attach photo or file" title="Attach photo or file" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"><FiPaperclip size={20} /></button>
 
                 <textarea
-                  ref={textareaRef}
+                  ref={(node) => { textareaRef.current = node; if (inputRef) inputRef.current = node; }}
                   rows={1}
                   maxLength={MAX_LENGTH}
                   value={message}

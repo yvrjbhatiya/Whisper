@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { FiSave, FiCheck, FiEdit2, FiAlertCircle } from "react-icons/fi";
+import { FiSave, FiAlertCircle } from "react-icons/fi";
 import { notify } from "../lib/notify";
 import { apiFetch } from "../lib/api";
-import { AVATARS, getAvatar } from "../lib/avatars";
+import { useAvatarSelection } from "../lib/useAvatarSelection";
 import Avatar from "./Avatar";
+import AvatarPicker from "./AvatarPicker";
 
 const BIO_MAX = 180;
 const NAME_MAX = 40;
@@ -47,11 +48,10 @@ function ProfilePage({ user, token, onSave, onBack }) {
     displayName: user.displayName || user.username,
     username: user.username,
     bio: user.bio || "",
-    avatar: user.avatar || "",
   };
   const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
-  const [showAvatarChoices, setShowAvatarChoices] = useState(false);
+  const avatarPicker = useAvatarSelection(user, token, onSave);
   const [serverError, setServerError] = useState({}); // field -> message from the server (e.g. username taken)
 
   const set = (key) => (value) => {
@@ -66,7 +66,6 @@ function ProfilePage({ user, token, onSave, onBack }) {
   const valid =
     form.displayName.trim().length > 0 &&
     /^[a-zA-Z0-9_]{3,24}$/.test(form.username.trim());
-  const picked = getAvatar(form.avatar);
 
   // Show what's wrong right next to the field, not only after pressing Save.
   const nameError =
@@ -81,11 +80,10 @@ function ProfilePage({ user, token, onSave, onBack }) {
 
   const save = async (event) => {
     event.preventDefault();
-    if (busy || !changed || !valid) return;
+    if (busy || avatarPicker.saving || !changed || !valid) return;
     setBusy(true);
 
-    // Optimistic update: show the new avatar/name everywhere immediately instead of
-    // waiting for a slow server round-trip (e.g. a free-tier server waking up).
+    // Show profile edits while the server confirms them.
     const previousUser = user;
     const optimisticUser = {
       ...user,
@@ -93,7 +91,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
       username: form.username.trim().toLowerCase(),
       email: user.email || "",
       bio: form.bio.trim(),
-      avatar: form.avatar,
+      avatar: user.avatar,
     };
     onSave(optimisticUser);
 
@@ -105,14 +103,9 @@ function ProfilePage({ user, token, onSave, onBack }) {
           displayName: form.displayName.trim(),
           username: form.username.trim(),
           bio: form.bio.trim(),
-          avatar: form.avatar,
         },
       });
-      // An outdated backend ignores the new fields and replies without them.
-      if (
-        (data.user.avatar || "") !== form.avatar.trim() ||
-        (data.user.bio || "") !== form.bio.trim()
-      ) {
+      if ((data.user.bio || "") !== form.bio.trim()) {
         throw new Error(
           "The server didn't save your changes – it's still running the old backend. Redeploy the updated backend, then try again.",
         );
@@ -138,7 +131,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
       >
         <section className="rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
           <div className="identity-row">
-            <div className="identity-avatar"><Avatar avatar={form.avatar} size="100%" /></div>
+            <button type="button" disabled={busy || avatarPicker.saving} aria-label="Choose avatar" onClick={() => avatarPicker.setOpen(true)} className="identity-avatar rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-iris-500 disabled:opacity-60"><Avatar avatar={avatarPicker.avatar} size="100%" /></button>
             <div className="min-w-0 flex-1">
               <h2 className="break-words font-display text-xl font-bold leading-tight tracking-tight">
                 {form.displayName.trim() || "Your name"}
@@ -147,65 +140,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
                 @{form.username.trim() || "username"}
               </p>
             </div>
-            <button
-              type="button"
-              disabled={busy}
-              aria-label="Choose avatar"
-              aria-expanded={showAvatarChoices}
-              onClick={() => setShowAvatarChoices((v) => !v)}
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 disabled:opacity-50 dark:bg-white/5 dark:text-iris-300"
-            >
-              <FiEdit2 size={18} />
-            </button>
           </div>
-          {showAvatarChoices && (
-            <div className="mt-4 border-t border-fog-200 pt-4 dark:border-white/10">
-              <p className="text-sm font-semibold">Choose your avatar</p>
-              <p className="mt-1 text-xs text-ink-500 dark:text-neutral-400">
-                {picked?.label || "No avatar selected"}
-              </p>
-            </div>
-          )}
-          {showAvatarChoices && (
-            <div
-              className="mt-4 grid grid-cols-3 gap-2 min-[320px]:grid-cols-4 sm:grid-cols-6"
-              role="radiogroup"
-              aria-label="Avatar"
-            >
-              {AVATARS.map((item) => {
-                const selected = form.avatar === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    aria-label={item.label}
-                    title={item.label}
-                    disabled={busy}
-                    onClick={() => set("avatar")(item.id)}
-                    className={`relative mx-auto flex rounded-full p-1 transition active:scale-95 ${
-                      selected
-                        ? "bg-iris-500"
-                        : "bg-transparent hover:bg-fog-200 dark:hover:bg-white/10"
-                    }`}
-                  >
-                    <Avatar
-                      name={item.label}
-                      avatar={item.id}
-                      size={48}
-                      className="ring-2 ring-white dark:ring-coal"
-                    />
-                    {selected && (
-                      <span className="absolute -bottom-0.5 -right-0.5 grid h-5 w-5 place-items-center rounded-full bg-iris-600 text-white ring-2 ring-white dark:ring-coal">
-                        <FiCheck size={12} strokeWidth={4} />
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </section>
 
         {/* Details */}
@@ -271,7 +206,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
 
         <div className="flex items-center gap-2 pb-4">
           <button
-            disabled={busy || !changed || !valid}
+            disabled={busy || avatarPicker.saving || !changed || !valid}
             className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-iris-500 active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <FiSave /> {busy ? "Saving…" : "Save changes"}
@@ -290,6 +225,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
           )}
         </div>
       </form>
+      {avatarPicker.open && <AvatarPicker value={avatarPicker.avatar} onClose={() => avatarPicker.setOpen(false)} onSelect={avatarPicker.selectAvatar} />}
     </div>
   );
 }

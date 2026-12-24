@@ -170,6 +170,7 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar }) {
     <div ref={rootRef} className="flex w-[min(270px,65vw)] max-w-full items-center gap-2 py-1">
       <button
         type="button"
+        data-reply-swipe="true"
         onClick={toggle}
         aria-label={playing ? "Pause voice message" : "Play voice message"}
         className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition active:scale-90 ${

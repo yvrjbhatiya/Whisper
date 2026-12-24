@@ -20,6 +20,8 @@ import {
 } from "react-icons/fi";
 import logo from "../images/logo.svg";
 import Avatar from "./Avatar";
+import AvatarPicker from "./AvatarPicker";
+import { useAvatarSelection } from "../lib/useAvatarSelection";
 import AccountPage from "./AccountPage";
 import StoragePage from "./StoragePage";
 import { apiFetch } from "../lib/api";
@@ -71,6 +73,7 @@ export default function SettingsPage({
   section,
   setSection,
 }) {
+  const avatarPicker = useAvatarSelection(user, token, onSave);
   const [busy, setBusy] = useState(false);
   const [blockedProfiles, setBlockedProfiles] = useState([]);
   const [blockedError, setBlockedError] = useState("");
@@ -85,7 +88,7 @@ export default function SettingsPage({
   const appVersion =
     Capacitor.getPlatform() === "android"
       ? version?.versionName
-      : import.meta.env.VITE_APP_VERSION || "2.0.4";
+      : import.meta.env.VITE_APP_VERSION || "2.0.5";
 
   useEffect(() => {
     if (section !== "privacy" || !blockedIds) return undefined;
@@ -288,9 +291,9 @@ export default function SettingsPage({
             {/* Modern identity card */}
             <div className="rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
               <div className="identity-row">
-                <div className="identity-avatar">
-                  <Avatar avatar={user.avatar} size="100%" />
-                </div>
+                <button type="button" aria-label="Choose avatar" disabled={avatarPicker.saving} onClick={() => avatarPicker.setOpen(true)} className="identity-avatar rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-iris-500 disabled:opacity-60">
+                  <Avatar avatar={avatarPicker.avatar} size="100%" />
+                </button>
                 <div className="min-w-0 flex-1 space-y-1">
                   <h2 className="break-words font-display text-xl font-bold leading-tight tracking-tight sm:text-2xl">
                     {user.displayName || user.username}
@@ -600,6 +603,7 @@ export default function SettingsPage({
           </div>
         )}
       </div>
+      {avatarPicker.open && <AvatarPicker value={avatarPicker.avatar} onClose={() => avatarPicker.setOpen(false)} onSelect={avatarPicker.selectAvatar} />}
     </div>
   );
 }
