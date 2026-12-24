@@ -233,7 +233,7 @@ input, textarea, [contenteditable="true"] {
 }
 
 .reply-swipe-bubble {
-  transition: transform 280ms cubic-bezier(.22, 1.2, .36, 1), background-color 200ms, border-color 200ms;
+  transition: transform 240ms cubic-bezier(.2, .8, .2, 1), background-color 200ms, border-color 200ms;
 }
 .reply-swipe-bubble.reply-swipe-dragging { transition: none; }
 .reply-swipe-indicator {
@@ -241,10 +241,7 @@ input, textarea, [contenteditable="true"] {
   transform: translateY(-50%) scale(.65);
   transition: opacity 180ms ease, transform 180ms ease, background-color 150ms ease, color 150ms ease;
 }
-.reply-swipe-indicator.reply-swipe-ready {
-  background-color: rgb(var(--iris-600));
-  color: white;
-}
+.reply-swipe-indicator.reply-swipe-dragging { transition: none; }
 
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {

@@ -29,6 +29,7 @@ const replyHaptic = () => {
   }
 };
 const MAX_RECENT_REACTIONS = 30;
+const REPLY_SWIPE_THRESHOLD = 64;
 
 const hasOther = (list, senderId) =>
   (list || []).some((id) => String(id) !== String(senderId));
@@ -286,17 +287,17 @@ function Messages({
       clearTimeout(pressRef.current.timer);
       swipe.distance = Math.max(0, dx);
       swipe.node.classList.add("reply-swipe-dragging");
-      const offset = 56 * (1 - Math.exp(-swipe.distance / 55));
+      const offset = Math.min(swipe.distance, 56) + Math.min(30, Math.max(0, swipe.distance - 56) * 0.3);
       swipe.node.style.transform = `translateX(${offset}px)`;
-      if (swipe.distance >= 70 && !swipe.hapticPlayed) {
+      if (swipe.distance >= REPLY_SWIPE_THRESHOLD && !swipe.hapticPlayed) {
         swipe.hapticPlayed = true;
         replyHaptic();
       }
       const indicator = swipe.node.parentElement?.querySelector("[data-swipe-indicator]");
       if (indicator) {
-        indicator.style.opacity = String(Math.min(1, swipe.distance / 50));
-        indicator.style.transform = `translateY(-50%) scale(${Math.min(1, 0.65 + swipe.distance / 180)})`;
-        indicator.classList.toggle("reply-swipe-ready", swipe.distance >= 70);
+        indicator.classList.add("reply-swipe-dragging");
+        indicator.style.opacity = String(Math.min(1, Math.max(0, (swipe.distance - 8) / 38)));
+        indicator.style.transform = `translate(${offset * 0.35}px, -50%) scale(${Math.min(1, 0.75 + swipe.distance / 240)})`;
       }
     }
   };
@@ -308,15 +309,15 @@ function Messages({
     swipe.node.style.transform = "";
     const indicator = swipe.node.parentElement?.querySelector("[data-swipe-indicator]");
     if (indicator) {
+      indicator.classList.remove("reply-swipe-dragging");
       indicator.style.opacity = "";
       indicator.style.transform = "";
-      indicator.classList.remove("reply-swipe-ready");
     }
     if (swipe.horizontal) {
       clearTimeout(pressRef.current.timer);
       suppressSwipeClickRef.current = true;
       setTimeout(() => { suppressSwipeClickRef.current = false; }, 400);
-      if (!cancelled && swipe.distance >= 70) onReply?.(swipe.message);
+      if (!cancelled && swipe.distance >= REPLY_SWIPE_THRESHOLD) onReply?.(swipe.message);
     }
   };
 
@@ -565,7 +566,7 @@ function Messages({
                           : "max-w-[calc(100%-40px)] sm:max-w-[75%]"
                       } ${mine ? "items-end" : "items-start"}`}
                     >
-                      {!msg.deleted && !msg.pendingState && <span data-swipe-indicator aria-hidden="true" className="reply-swipe-indicator pointer-events-none absolute left-2 top-1/2 grid h-8 w-8 place-items-center rounded-full bg-fog-200 text-ink-700 dark:bg-white/15 dark:text-white"><FiCornerUpLeft size={17} /></span>}
+                      {!msg.deleted && !msg.pendingState && <span data-swipe-indicator aria-hidden="true" className="reply-swipe-indicator pointer-events-none absolute left-0 top-1/2 grid h-8 w-8 place-items-center rounded-full bg-fog-200 text-ink-700 dark:bg-coal-raised dark:text-white"><FiCornerUpLeft size={18} /></span>}
                       {/* Deleted message */}
                       {msg.deleted ? (
                         <div
