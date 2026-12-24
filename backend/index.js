@@ -9,6 +9,7 @@ const userRoutes = require("./routes/userRoutes");
 const roomRoutes = require("./routes/roomRoutes");
 const messageRoutes = require("./routes/messageRoutes");
 const appUpdateRoutes = require("./routes/appUpdateRoutes");
+const healthRoutes = require("./routes/healthRoutes");
 const errorMiddleware = require("./middlewares/errorMiddleware");
 const Message = require("./models/Message");
 const Room = require("./models/Room");
@@ -30,6 +31,7 @@ const { chatRoom, userRoom } = require("./config/socketRooms");
 
 const app = express();
 app.use(cors());
+app.use("/health", healthRoutes);
 app.use(express.json());
 // A cleanup waits for already-running API work and prevents new work from
 // racing it. The delete endpoint acquires the exclusive side itself.
