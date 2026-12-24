@@ -30,32 +30,28 @@ import { requestPushPermission } from "../lib/pushNotifications";
 const helpTopics = [
   [
     "How do I send a direct message?",
-    "Tap +, find a username, and send a request. Chat after they accept.",
+    "Tap +, find a username, and send a request. You can chat once they accept."
   ],
   [
-    "How do I create or join a room?",
-    "Choose Private room to create one, or Join with ID to enter its ID and password.",
+    "How do I create or join a group?",
+    "Choose Private group to create one. To join, choose Join with ID and enter the group ID and password."
   ],
   [
-    "How do I send a voice message or file?",
-    "Hold the microphone to record. Tap the paperclip to send a file up to 3 MB.",
+    "Where is the group ID?",
+    "Tap the group name. Use the eye to show or hide the ID. You can copy it even while hidden."
   ],
   [
-    "How do I reply, react, or search?",
-    "Tap a message to reply. Hold it to react. Use search to find chats or messages.",
+    "What is the file size limit?",
+    "You can send files up to 3 MB using the paperclip."
   ],
   [
-    "How do I clear chat history?",
-    "Open the chat profile and select Clear chat. Only your history is cleared.",
+    "Does clearing a chat delete it for everyone?",
+    "No. Open the chat profile and select Clear chat. Only your history is cleared."
   ],
   [
-    "How do I reset my password?",
-    "Tap Forgot password on the sign-in screen and follow the email link.",
-  ],
-  [
-    "How do I block someone?",
-    "Tap Block user on their profile. Shared room messages remain visible.",
-  ],
+    "What happens when I block someone?",
+    "Tap Block user on their profile. Their messages in shared groups remain visible."
+  ]
 ];
 
 export default function SettingsPage({
@@ -115,7 +111,7 @@ export default function SettingsPage({
       .catch(() => setVersion(null));
   }, [section]);
 
-  const save = async (body, success) => {
+  const save = async (body) => {
     setBusy(true);
     try {
       const data = await apiFetch("/api/users/me", {
@@ -124,7 +120,6 @@ export default function SettingsPage({
         body,
       });
       onSave(data.user);
-      if (success) notify.success(success);
       return true;
     } catch (error) {
       notify.fail(error, "Couldn't save your changes.");
@@ -141,7 +136,6 @@ export default function SettingsPage({
         { method: "POST", token },
       );
       onSave(data.user);
-      notify.success("User unblocked.");
     } catch (error) {
       notify.fail(error, "Couldn't unblock this user.");
     } finally {
@@ -189,7 +183,7 @@ export default function SettingsPage({
     finally { setBusy(false); }
   };
   const card =
-    "rounded-2xl border border-fog-200 bg-white p-4 dark:border-white/10 dark:bg-coal-raised sm:p-5";
+    "rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised";
   const muted = "text-sm leading-relaxed text-ink-500 dark:text-neutral-400";
   const button =
     "inline-flex items-center justify-center gap-2 rounded-xl border border-fog-300 px-4 py-2.5 text-sm font-semibold transition hover:bg-fog-100 disabled:opacity-50 dark:border-white/15 dark:hover:bg-white/5";
@@ -199,14 +193,40 @@ export default function SettingsPage({
       <p className={muted}>{description}</p>
     </div>
   );
+  const menuCard =
+    "overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2";
+  const settingsGroups = [
+    {
+      title: "Account & privacy",
+      items: [
+        [FiKey, "Account", "Email and account management", "account"],
+        [FiShield, "Privacy", "Security and blocked users", "privacy"],
+      ],
+    },
+    {
+      title: "Preferences",
+      items: [
+        [FiBell, "Notifications", "Manage message alerts", "notifications"],
+        [FiSun, "Appearance", "Customize your theme", "appearance"],
+        [FiHardDrive, "Storage", "Manage shared files", "storage"],
+      ],
+    },
+    {
+      title: "Support & information",
+      items: [
+        [FiHelpCircle, "Help center", "Frequently asked questions", "help"],
+        [FiInfo, "App info", "Version and updates", "info"],
+      ],
+    },
+  ];
   const row = (Icon, label, description, action, danger = false) => (
     <button
       type="button"
       onClick={action}
-      className={`group flex min-h-[72px] w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition active:scale-[0.99] sm:px-4 ${danger ? "text-red-600 hover:bg-red-500/5 dark:text-red-400" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
+      className={`group flex min-h-[72px] w-full min-w-0 items-center gap-3 rounded-xl px-3 py-3 text-left transition active:scale-[0.99] sm:px-4 ${danger ? "text-red-600 hover:bg-red-500/5 dark:text-red-400" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
     >
       <span
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${danger ? "bg-red-500/10 text-red-500" : "bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300"}`}
+        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${danger ? "bg-red-500/10 text-red-500" : "bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300"}`}
       >
         <Icon size={19} />
       </span>
@@ -221,21 +241,17 @@ export default function SettingsPage({
   );
 
   return (
-    <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 px-4 pt-4 pb-[calc(var(--safe-bottom)+1rem)] text-ink-900 dark:bg-coal dark:text-white sm:px-6 sm:pt-6">
-      <div className="mx-auto w-full max-w-xl space-y-4 sm:space-y-6">
+    <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 page-content text-ink-900 dark:bg-coal dark:text-white">
+      <div className="mx-auto w-full max-w-xl page-stack">
         {!section ? (
           <>
             {/* Modern identity card */}
-            <div className="rounded-2xl border border-fog-200 bg-white p-4 dark:border-white/10 dark:bg-coal-raised sm:p-5">
-              <div className="flex items-center gap-3 sm:gap-4">
-                <div
-                  className="h-[68px] w-[68px] shrink-0 overflow-hidden rounded-2xl bg-fog-100 dark:bg-white/5 sm:h-[76px] sm:w-[76px]"
-                >
-                  <div className="flex h-full w-full items-center justify-center [&_img]:!rounded-none [&_img]:!h-full [&_img]:!w-full [&_img]:object-cover [&>*]:!rounded-none [&>*]:!h-full [&>*]:!w-full">
-                    <Avatar avatar={user.avatar} size={76} />
-                  </div>
+            <div className="rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
+              <div className="identity-row">
+                <div className="identity-avatar">
+                  <Avatar avatar={user.avatar} size="100%" />
                 </div>
-                <div className="min-w-0 flex-1 space-y-.5">
+                <div className="min-w-0 flex-1 space-y-1">
                   <h2 className="break-words font-display text-xl font-bold leading-tight tracking-tight sm:text-2xl">
                     {user.displayName || user.username}
                   </h2>
@@ -248,7 +264,7 @@ export default function SettingsPage({
                   onClick={onProfile}
                   aria-label="Edit profile"
                   title="Edit profile"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 active:scale-95 dark:bg-white/5 dark:text-iris-300 dark:hover:bg-white/10"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 active:scale-95 dark:bg-white/5 dark:text-iris-300 dark:hover:bg-white/10"
                 >
                   <FiEdit3 size={17} />
                 </button>
@@ -262,40 +278,32 @@ export default function SettingsPage({
                 )}
               </div>
             </div>
-            <div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
-              {row(FiKey, "Account", "Email and account management", () =>
-                setSection("account"),
-              )}
-              {row(FiBell, "Notifications", "Manage message alerts", () =>
-                setSection("notifications"),
-              )}
-              {row(FiShield, "Privacy", "Security and blocked users", () =>
-                setSection("privacy"),
-              )}
-              {row(FiHardDrive, "Storage", "Manage shared files", () => setSection("storage"))}
-              {row(FiSun, "Appearance", "Customize your theme", () =>
-                setSection("appearance"),
-              )}
-              {row(
-                FiHelpCircle,
-                "Help center",
-                "Frequently asked questions",
-                () => setSection("help"),
-              )}
-              {row(FiInfo, "App info", "Version and updates", () =>
-                setSection("info"),
-              )}
-              {row(
-                FiLogOut,
-                "Logout",
-                "Sign out of your account",
-                onLogout,
-                true,
-              )}
+            {/* Grouped settings menu */}
+            <div className="page-stack">
+              {settingsGroups.map(({ title, items }) => (
+                <section key={title} className="min-w-0 space-y-2">
+                  <h3 className="px-1 text-sm font-medium text-ink-500 dark:text-neutral-400">
+                    {title}
+                  </h3>
+                  <div className={menuCard}>
+                    {items.map(([Icon, label, description, destination], index) => (
+                      <div key={destination}>
+                        {index > 0 && (
+                          <div className="mx-3 border-t border-fog-200 dark:border-white/10" />
+                        )}
+                        {row(Icon, label, description, () => setSection(destination))}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ))}
+              <div className={menuCard}>
+                {row(FiLogOut, "Logout", "Sign out of your account", onLogout, true)}
+              </div>
             </div>
           </>
         ) : (
-          <div className="space-y-4 sm:space-y-6">
+          <div className="page-stack">
             {section === "storage" && <StoragePage user={user} token={token} rooms={rooms} />}
             {section === "account" && (
               <AccountPage
@@ -325,7 +333,7 @@ export default function SettingsPage({
                       "Direct messages",
                       "Alerts for private conversations",
                     ],
-                    ["rooms", "Rooms", "Alerts for room messages"],
+                    ["rooms", "Groups", "Alerts for group messages"],
                   ].map(([key, label, description]) => (
                     <label
                       key={key}
@@ -475,7 +483,7 @@ export default function SettingsPage({
               <>
                 <p className={muted}>
                   {
-                    "Chats, voice messages and private rooms."
+                    "Chats, voice messages and private groups."
                   }
                 </p>
                 <div

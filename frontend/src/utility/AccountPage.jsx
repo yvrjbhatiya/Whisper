@@ -20,13 +20,13 @@ import { apiFetch } from "../lib/api";
 import { clearCachedAttachments } from "../lib/attachmentCache";
 
 const inputClass =
-  "mt-2 w-full rounded-xl border border-fog-300 bg-fog-50 px-3 py-2 text-base text-ink-900 outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/10 dark:border-white/15 dark:bg-coal dark:text-white";
+  "mt-1.5 block min-h-11 w-full min-w-0 rounded-xl border border-fog-300 bg-fog-50 px-3 py-2.5 text-base text-ink-900 outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/10 dark:border-white/15 dark:bg-coal dark:text-white";
 
 const secondaryButton =
-  "inline-flex items-center justify-center gap-2 rounded-xl border border-fog-300 px-4 py-2.5 text-sm font-semibold transition hover:bg-fog-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/15 dark:hover:bg-white/5";
+  "inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl border border-fog-300 px-4 py-2.5 text-center text-sm font-semibold transition hover:bg-fog-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/15 dark:hover:bg-white/5";
 
 const primaryButton =
-  "inline-flex items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-iris-700 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-2.5 text-center text-sm font-semibold text-white transition hover:bg-iris-700 disabled:cursor-not-allowed disabled:opacity-50";
 
 export default function AccountPage({
   user,
@@ -234,26 +234,29 @@ export default function AccountPage({
     }
   };
 
-  const rowClass = "group flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-fog-100 disabled:opacity-50 dark:hover:bg-white/5";
+  const rowClass = "group flex min-h-[72px] w-full min-w-0 items-center gap-3 rounded-xl p-3 text-left transition hover:bg-fog-100 disabled:opacity-50 dark:hover:bg-white/5";
+  const cardClass = "min-w-0 overflow-hidden rounded-2xl border border-fog-200 bg-white p-1 dark:border-white/10 dark:bg-coal-raised";
+  const panelClass = "mx-3 mb-3 min-w-0 space-y-4 border-t border-fog-200 pt-4 dark:border-white/10";
+  const descriptionClass = "px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400";
 
   return (
-    <div className="w-full min-w-0 space-y-4">
+    <div className="w-full min-w-0 space-y-5">
       <section className="space-y-2">
-        <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">Manage your email.</p>
-      <div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
+        <p className={descriptionClass}>Manage your email.</p>
+      <div className={cardClass}>
         <button type="button" disabled={busy || deleting} onClick={() => { cancelDelete(); toggleEmailChange(); }} aria-expanded={open} className={rowClass}>
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300">
             <FiMail size={18} />
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold">Email address</span>
-            <span className="mt-0.5 block break-all text-xs text-ink-500 dark:text-neutral-400">{user.email || "No email available"}</span>
+            <span className="mt-0.5 block break-words [overflow-wrap:anywhere] text-xs text-ink-500 dark:text-neutral-400">{user.email || "No email available"}</span>
           </span>
           <FiChevronRight size={17} className={`shrink-0 text-ink-400 transition-transform ${open ? "rotate-90" : ""}`} />
         </button>
           {/* Change Email Form */}
           {open && (
-            <div className="space-y-3 px-3 pb-3">
+            <div className={panelClass}>
 
               <div className="space-y-1">
                 <h3 className="text-sm font-semibold">
@@ -265,7 +268,7 @@ export default function AccountPage({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-3">
+              <div className="grid min-w-0 grid-cols-1 gap-4">
 
                 <label className="block text-sm font-medium">
                   New email
@@ -301,7 +304,7 @@ export default function AccountPage({
 
               </div>
 
-              <div className="flex flex-col gap-2">
+              <div className="grid min-w-0 grid-cols-1 gap-3">
 
                 <button
                   type="button"
@@ -335,7 +338,7 @@ export default function AccountPage({
           {message && (
             <div
               role="status"
-              className="flex items-start gap-2 rounded-xl bg-fog-100 p-3 text-xs leading-relaxed text-ink-600 dark:bg-white/5 dark:text-neutral-300"
+              className="mx-3 mb-3 flex min-w-0 items-start gap-2 rounded-xl bg-fog-100 p-3 text-xs leading-relaxed text-ink-600 dark:bg-white/5 dark:text-neutral-300"
             >
               <FiCheckCircle
                 size={16}
@@ -352,14 +355,14 @@ export default function AccountPage({
           {error && (
             <div
               role="alert"
-              className="flex items-start gap-2 rounded-xl bg-red-500/5 p-3 text-xs leading-relaxed text-red-600 dark:text-red-400"
+              className="mx-3 mb-3 flex min-w-0 items-start gap-2 rounded-xl bg-red-500/5 p-3 text-xs leading-relaxed text-red-600 dark:text-red-400"
             >
               <FiAlertTriangle
                 size={16}
                 className="mt-0.5 shrink-0"
               />
 
-              <span>{error}</span>
+              <span className="min-w-0 break-words">{error}</span>
             </div>
           )}
 
@@ -368,8 +371,8 @@ export default function AccountPage({
       </section>
 
       <section className="space-y-2">
-        <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">Account settings</p>
-        <div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
+        <p className={descriptionClass}>Manage your account and data.</p>
+        <div className={cardClass}>
         <button type="button" disabled={busy || deleting} onClick={() => { if (open) toggleEmailChange(); if (confirmDelete) cancelDelete(); else setConfirmDelete(true); }} aria-expanded={confirmDelete} className={rowClass}>
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-500/10 text-red-600 dark:text-red-400">
             <FiTrash2 size={18} />
@@ -382,10 +385,10 @@ export default function AccountPage({
         </button>
           {/* Delete Confirmation */}
           {confirmDelete && (
-            <div className="space-y-3 px-3 pb-3">
+            <div className={panelClass}>
 
               {/* Warning */}
-              <div className="flex items-start gap-3 rounded-xl border border-red-500/20 bg-red-500/5 p-3.5">
+              <div className="flex min-w-0 items-start gap-3 rounded-xl border border-red-500/20 bg-red-500/5 p-3">
 
                 <FiAlertTriangle
                   size={20}
@@ -432,13 +435,13 @@ export default function AccountPage({
               )}
 
               {/* Confirmation Buttons */}
-              <div className="flex flex-col gap-2">
+              <div className="grid min-w-0 grid-cols-1 gap-3">
 
                 <button
                   type="button"
                   disabled={deleting}
                   onClick={deleteAccount}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-center text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <FiTrash2 size={15} />
 

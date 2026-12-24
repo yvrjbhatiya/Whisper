@@ -346,42 +346,28 @@ export default function ContactPage({
     <div
       className="
         scroll-thin min-h-0 min-w-0 flex-1
-        overflow-y-auto bg-fog-50 px-3 pt-4
-        pb-[calc(var(--safe-bottom,0px)+1rem)]
+        overflow-y-auto bg-fog-50 page-content
         text-ink-900 dark:bg-coal dark:text-white
-        sm:px-6 sm:pt-6
       "
     >
-      <main className="mx-auto w-full max-w-xl space-y-4 sm:space-y-5">
+      <main className="mx-auto w-full max-w-xl page-stack">
 
         {/* =========================
             PROFILE CARD
         ========================== */}
 
-        <section className={`${card} p-4 sm:p-5`}>
+        <section className={`${card} card-pad`}>
 
-          <div className="flex min-w-0 items-center gap-4">
+          <div className="identity-row">
 
             {/* Avatar */}
-            <div
-              className="
-                flex h-16 w-16 shrink-0 items-center
-                justify-center overflow-hidden rounded-2xl
-                bg-fog-100 dark:bg-white/5
-                sm:h-[76px] sm:w-[76px]
-                [&_img]:!rounded-2xl
-                [&>div]:!rounded-2xl
-              "
-            >
-              <Avatar
-                avatar={profile?.avatar}
-                size={76}
-              />
+            <div className="identity-avatar">
+              <Avatar avatar={profile?.avatar} size="100%" />
             </div>
 
             {/* Identity */}
             <div className="min-w-0 flex-1 space-y-1">
-              <h2 className="break-words font-display text-xl font-bold tracking-tight sm:text-2xl">
+              <h2 className="break-words font-display text-xl font-bold leading-tight tracking-tight sm:text-2xl">
                 {profile?.displayName ||
                   profile?.username ||
                   "Profile"}
@@ -441,8 +427,7 @@ export default function ContactPage({
                 onClick={() => setSection(key)}
                 className={`
                   flex min-w-0 flex-1 items-center
-                  justify-center gap-1.5 rounded-lg
-                  px-2 py-2 text-xs font-semibold
+                  min-h-10 justify-center gap-1 rounded-lg px-1 py-2 text-xs font-semibold sm:gap-1.5 sm:px-2
                   transition sm:text-sm
                   ${
                     section === key
@@ -464,7 +449,7 @@ export default function ContactPage({
                       }
                     `}
                   >
-                    {count}
+                    {count > 99 ? "99+" : count}
                   </span>
                 )}
               </button>

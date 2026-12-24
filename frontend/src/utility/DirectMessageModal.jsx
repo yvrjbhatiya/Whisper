@@ -37,8 +37,10 @@ export default function DirectMessageModal({ token, initialUsername = "", initia
       try { await onStart(result.user.username, result.user.id); }
       finally { setBusy(false); }
     }} className="space-y-4">
-      <label className="block text-sm font-semibold" htmlFor="new-chat-username">Username</label>
-      <input id="new-chat-username" autoFocus disabled={busy} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={username} onChange={(event) => { sequence.current++; setUsername(event.target.value); setResult(null); setError(""); }} maxLength={25} placeholder="e.g. aman" className={fieldClass} />
+      <div className="space-y-2">
+        <label className="block text-sm font-semibold" htmlFor="new-chat-username">Username</label>
+        <input id="new-chat-username" autoFocus disabled={busy} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={username} onChange={(event) => { sequence.current++; setUsername(event.target.value); setResult(null); setError(""); }} maxLength={25} placeholder="e.g. aman" className={fieldClass} />
+      </div>
       {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
       {busy && <p role="status" className="text-sm text-ink-500 dark:text-neutral-400">Please wait…</p>}
       {result && <div className="flex items-center gap-3 rounded-xl border border-fog-200 bg-fog-50 p-3 dark:border-white/10 dark:bg-white/5">

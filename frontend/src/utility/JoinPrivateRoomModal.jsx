@@ -32,8 +32,7 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
   return (
     <Modal
       icon={FiLogIn}
-      title="Join private room"
-      subtitle="Find a room using its ID."
+      title="Join private group"
       onClose={busy ? () => {} : onClose}
     >
       <form onSubmit={handleSubmit} className="w-full space-y-5">
@@ -43,7 +42,7 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
             htmlFor="inviteId"
             className="block text-sm font-semibold text-ink-700 dark:text-neutral-200"
           >
-            Room ID
+            Group ID
           </label>
 
           <input
@@ -58,13 +57,13 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
               )
             }
             maxLength={8}
-            placeholder="e.g. A1B2C3D4"
-            aria-label="Room ID"
-            className={`${fieldClass} h-12 w-full tracking-widest uppercase`}
+            placeholder="Enter group ID"
+            aria-label="Group ID"
+            className={`${fieldClass} h-12 w-full`}
           />
 
           <p className="text-xs text-ink-400 dark:text-neutral-500">
-            8-character room ID.
+            8-character group ID.
           </p>
         </div>
 
@@ -76,7 +75,7 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
             htmlFor="roomPassword"
             className="block text-sm font-semibold text-ink-700 dark:text-neutral-200"
           >
-            Room password
+            Group password
           </label>
 
           <input
@@ -85,8 +84,8 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter room password"
-            aria-label="Room password"
+            placeholder="Enter group password"
+            aria-label="Group password"
             className={`${fieldClass} h-12 w-full`}
           />
         </div>
@@ -108,7 +107,7 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
             type="submit"
             className={`${primaryBtn} min-h-11 flex-[2] px-4 text-sm disabled:cursor-not-allowed disabled:opacity-50`}
           >
-            {busy ? "Please wait…" : room ? "Join room" : "Find room"}
+            {busy ? "Please wait…" : room ? "Join group" : "Find group"}
           </button>
         </div>
       </form>

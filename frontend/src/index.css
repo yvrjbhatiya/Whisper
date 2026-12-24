@@ -9,6 +9,12 @@
 
 .dark {
   color-scheme: dark;
+  --iris-300: 89 183 255;
+  --iris-400: 48 165 255;
+  --iris-500: 10 132 255;
+  --iris-600: 0 108 218;
+  --iris-700: 0 96 202;
+  background-color: #000;
 }
 
 html,
@@ -110,6 +116,64 @@ input, textarea, [contenteditable="true"] {
   /* Capacitor 8 injects --safe-area-inset-* on Android (old WebViews report env() as 0) */
   --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
   --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --page-gutter: 1rem;
+  --card-pad: 1rem;
+  --avatar-size: 4.25rem;
+}
+
+@media (max-width: 359px) {
+  :root {
+    --page-gutter: .75rem;
+    --card-pad: .75rem;
+    --avatar-size: 3.5rem;
+  }
+}
+
+@media (min-width: 640px) {
+  :root {
+    --page-gutter: 1.5rem;
+    --card-pad: 1.25rem;
+    --avatar-size: 4.75rem;
+  }
+}
+
+@layer components {
+  .page-gutter { padding-inline: var(--page-gutter); }
+  .sidebar-gutter { padding-inline: min(1rem, var(--page-gutter)); }
+  .page-content, .dialog-inset {
+    padding: var(--page-gutter);
+    padding-bottom: calc(var(--safe-bottom) + var(--page-gutter));
+  }
+  .dialog-inset { padding-top: calc(var(--safe-top) + var(--page-gutter)); }
+  .page-stack > :not([hidden]) ~ :not([hidden]) {
+    margin-top: clamp(1rem, var(--card-pad), 1.25rem);
+  }
+  .card-pad { padding: var(--card-pad); }
+  .identity-row {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: clamp(.75rem, 2vw, 1rem);
+  }
+  .identity-avatar {
+    display: flex;
+    flex: none;
+    width: var(--avatar-size);
+    height: var(--avatar-size);
+  }
+}
+
+/* Keep both ID actions in reach even when the card has very little space. */
+@container (max-width: 16rem) {
+  .group-id-content {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .group-id-content > span:last-child {
+    border: 0;
+    padding-left: 0;
+  }
 }
 
 /* Full-screen pages: normal padding + status-bar clearance */
@@ -137,11 +201,8 @@ input, textarea, [contenteditable="true"] {
     );
 }
 
-/* A restrained blue glow complements the night surfaces. */
 .dark .aurora {
-  background:
-    radial-gradient(60% 50% at 15% 8%, rgba(100, 135, 205, 0.10), transparent 70%),
-    radial-gradient(50% 45% at 90% 18%, rgba(130, 165, 210, 0.04), transparent 70%);
+  background: none;
 }
 
 /* Loading dots */
@@ -230,7 +291,7 @@ input, textarea, [contenteditable="true"] {
 }
 
 .dark .Toastify__toast.whisper-toast {
-  --wt-bg: 23 43 58;
+  --wt-bg: 28 28 30;
   --wt-text: 250 250 252;
   --wt-sub: 205 207 214;
   --wt-line: 255 255 255;

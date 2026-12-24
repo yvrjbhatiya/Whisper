@@ -27,6 +27,9 @@ const { retryPendingDeletions } = require("./services/accountDeletion");
 const { updateReactions } = require("./services/messageReactions");
 const { canSendPush } = require("./services/notificationPolicy");
 const { deleteForEveryone } = require("./services/messageDeletion");
+const { reportSocketFailure } = require("./services/socketFailure");
+const { removeUnreferencedMedia } = require("./services/mediaCleanup");
+const { matchesTextRetry } = require("./services/messageRetry");
 const { chatRoom, userRoom } = require("./config/socketRooms");
 
 const app = express();
@@ -166,19 +169,24 @@ io.on("connection", (socket) => {
     editMessage: "Couldn't edit that message. Please try again.",
     deleteMessage: "Couldn't delete that message. Please try again.",
     sendAttachment: "Couldn't send that file. Please try again.",
-    joinRoom: "Couldn't open that room. Please try again.",
+    sendVoice: "Couldn't send that voice message. Please try again.",
+    joinRoom: "Couldn't open that chat. Please try again.",
   };
   const handle = (event, handler) =>
     socket.on(event, async (...args) => {
       const leave = await activityGate.enter();
+      let acknowledged = false;
+      const last = args.length - 1;
+      if (typeof args[last] === "function") {
+        const acknowledge = args[last];
+        args[last] = (...reply) => { if (!acknowledged) { acknowledged = true; acknowledge(...reply); } };
+      }
       try {
-        if (!(await User.exists({ _id: socket.data.user._id, isDeleted: { $ne: true } }))) return;
+        if (!(await User.exists({ _id: socket.data.user._id, isDeleted: { $ne: true } }))) { reportSocketFailure(event, args, fallbackErrors, fail); return; }
         await handler(...args);
       } catch (error) {
         console.error(`Socket "${event}" failed:`, error);
-        const callback = args[args.length - 1];
-        if (event === "sendAttachment" && typeof callback === "function") callback({ ok: false, error: fallbackErrors[event] });
-        else if (fallbackErrors[event]) fail(fallbackErrors[event]);
+        if (!acknowledged) reportSocketFailure(event, args, fallbackErrors, fail);
       } finally { leave(); }
     });
   socket.join(userRoom(userId));
@@ -194,8 +202,8 @@ io.on("connection", (socket) => {
     if (text.length > 2000) return reject("Messages can be at most 2000 characters.");
     const clientMessageId = typeof data?.message?.clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(data.message.clientMessageId) ? data.message.clientMessageId : undefined;
     const room = await Room.findOne({ roomName: data.message.room });
-    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that room.");
-    if (!canSendToRoom(room, userId)) return reject("An admin has restricted your ability to send messages in this room.");
+    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that chat.");
+    if (!canSendToRoom(room, userId)) return reject("You cannot send messages in this group.");
     if (requestPending(room)) return reject("The message request must be accepted first.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
@@ -207,7 +215,7 @@ io.on("connection", (socket) => {
     }
     if (clientMessageId) {
       const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
-      if (existing) return reply({ ok: true, message: existing });
+      if (existing) return matchesTextRetry(existing, room.roomName, text) ? reply({ ok: true, message: existing }) : reject("This message request conflicts with another message.");
     }
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     let replyTo;
@@ -232,7 +240,7 @@ io.on("connection", (socket) => {
     catch (error) {
       if (error.code === 11000 && clientMessageId) {
         const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
-        if (existing) return reply({ ok: true, message: existing });
+        if (existing) return matchesTextRetry(existing, room.roomName, text) ? reply({ ok: true, message: existing }) : reject("This message request conflicts with another message.");
       }
       throw error;
     }
@@ -292,25 +300,27 @@ io.on("connection", (socket) => {
     fail("Couldn't update your reaction. Please try again.");
   });
 
-  handle("sendVoice", async (data) => {
+  handle("sendVoice", async (data, acknowledge) => {
+    const reply = typeof acknowledge === "function" ? acknowledge : () => {};
+    const reject = (message) => { reply({ ok: false, error: message }); if (typeof acknowledge !== "function") fail(message); };
     const MAX_SECONDS = 125;
     const MAX_BYTES = 3 * 1024 * 1024;
     const audio = data?.audio;
     const mimeType = String(data?.mimeType || "audio/webm").split(";")[0].slice(0, 50);
     const duration = Math.round(Number(data?.duration) || 0);
-    if (!Buffer.isBuffer(audio) || !audio.length) return fail("That voice message was empty.");
-    if (audio.length > MAX_BYTES || duration > MAX_SECONDS) return fail("Voice messages can be at most 2 minutes long.");
-    if (!mimeType.startsWith("audio/") && !mimeType.startsWith("video/")) return fail("That voice message isn't valid.");
+    if (!Buffer.isBuffer(audio) || !audio.length) return reject("That voice message was empty.");
+    if (audio.length > MAX_BYTES || duration > MAX_SECONDS) return reject("Voice messages can be at most 2 minutes long.");
+    if (!mimeType.startsWith("audio/") && !mimeType.startsWith("video/")) return reject("That voice message isn't valid.");
     const room = await Room.findOne({ roomName: data.room });
-    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return fail("You don't have access to that room.");
-    if (!canSendToRoom(room, userId)) return fail("An admin has restricted your ability to send messages in this room.");
-    if (requestPending(room)) return fail("The message request must be accepted first.");
+    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that chat.");
+    if (!canSendToRoom(room, userId)) return reject("You cannot send messages in this group.");
+    if (requestPending(room)) return reject("The message request must be accepted first.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
       const [peer, sender] = await Promise.all([User.findById(peerId).select("blockedUsers isDeleted"), User.findById(userId).select("blockedUsers")]);
-      if (!peer || peer.isDeleted) return fail("This account has been deleted.");
-      if ((sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return fail("You blocked this user. Unblock them to send messages.");
-      if ((peer.blockedUsers || []).some((id) => String(id) === userId)) return fail("This user blocked you. You can't send messages.");
+      if (!peer || peer.isDeleted) return reject("This account has been deleted.");
+      if ((sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("You blocked this user. Unblock them to send messages.");
+      if ((peer.blockedUsers || []).some((id) => String(id) === userId)) return reject("This user blocked you. You can't send messages.");
     }
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const voice = await Voice.create({ room: data.room, userId: socket.data.user._id, data: audio, mimeType, size: audio.length });
@@ -324,7 +334,9 @@ io.on("connection", (socket) => {
       deliveredTo: [],
       readBy: [socket.data.user._id],
     });
-    await newMessage.save();
+    try { await newMessage.save(); }
+    catch (error) { await removeUnreferencedMedia(Message, Voice, "voice.id", voice._id); throw error; }
+    reply({ ok: true });
     io.to(chatRoom(data.room)).emit("message", newMessage);
     recipients.forEach((id) => {
       io.to(userRoom(id)).emit("message", newMessage);
@@ -352,8 +364,8 @@ io.on("connection", (socket) => {
     const allowed = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"]);
     if (!Buffer.isBuffer(file) || !file.length || file.length > MAX_BYTES || !allowed.has(mimeType)) return reject("Send an image, PDF, or text file up to 3 MB.");
     const room = await Room.findOne({ roomName: data?.room });
-    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that room.");
-    if (!canSendToRoom(room, userId)) return reject("An admin has restricted your ability to send messages in this room.");
+    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that chat.");
+    if (!canSendToRoom(room, userId)) return reject("You cannot send messages in this group.");
     if (requestPending(room)) return reject("The message request must be accepted first.");
     if (room.isDirect) {
       const peerId = room.members.find((id) => String(id) !== userId);
@@ -373,7 +385,7 @@ io.on("connection", (socket) => {
     let newMessage;
     try { newMessage = await Message.create({ user: socket.data.user.username, userId: socket.data.user._id, clientMessageId, text: caption, attachment: { id: attachment._id, name, mimeType, size: file.length }, timestamp: new Date(), room: room.roomName, deliveredTo: [], readBy: [socket.data.user._id] }); }
     catch (error) {
-      await Attachment.deleteOne({ _id: attachment._id });
+      await removeUnreferencedMedia(Message, Attachment, "attachment.id", attachment._id);
       if (error.code === 11000 && clientMessageId) {
         const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
         if (existing?.room === room.roomName && existing.attachment?.id) return reply({ ok: true, message: existing });
@@ -422,7 +434,7 @@ io.on("connection", (socket) => {
     if (!message || message.deleted || message.system || (message.userId && String(message.userId) !== String(socket.data.user._id)) || (!message.userId && message.user !== socket.data.user.username)) return;
     const room = await Room.findOne({ roomName: message.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room)) return;
-    if (!canSendToRoom(room, userId)) return fail("An admin has restricted your ability to send messages in this room.");
+    if (!canSendToRoom(room, userId)) return fail("You cannot send messages in this group.");
     const blockMessage = await directBlockMessage(room);
     if (blockMessage) return fail(blockMessage);
     if (message.voice?.id) return fail("Voice messages can't be edited.");

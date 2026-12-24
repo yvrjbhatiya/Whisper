@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2, FiCornerUpLeft, FiPaperclip } from "react-icons/fi";
+import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2, FiCornerUpLeft, FiPaperclip, FiClipboard } from "react-icons/fi";
 import socket from "../socket";
 import { notify } from "../lib/notify";
 import { Capacitor, registerPlugin } from "@capacitor/core";
@@ -26,7 +26,7 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onFileConfirmed }) {
+function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onFileConfirmed }) {
   const [message, setMessage] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
   const [pickerTheme, setPickerTheme] = useState("light");
@@ -45,8 +45,8 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
   // Recording state lives in refs so pointer handlers never see stale values.
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
-  const chunksRef = useRef([]);
   const holdingRef = useRef(false); // finger is still down
+  const recordingGenerationRef = useRef(0);
   const startXRef = useRef(0);
   const startedAtRef = useRef(0);
   const cancelledRef = useRef(false);
@@ -86,8 +86,11 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
 
   // Leaving the room mid-recording throws the recording away.
   useEffect(() => {
+    const generationRef = recordingGenerationRef;
     setShowEmoji(false);
     return () => {
+      generationRef.current++;
+      holdingRef.current = false;
       if (recorderRef.current) discardRecording();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -126,6 +129,9 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
   };
 
   const startRecording = async (pointerId, target) => {
+    if (recorderRef.current) return;
+    const generation = ++recordingGenerationRef.current;
+    const recordingRoom = roomRef.current;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       return notify.error("Try a different browser to record voice messages.", {
         title: "Recording not supported",
@@ -150,15 +156,17 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
         const current = await MicrophonePermission.checkPermissions();
         if (current.microphone !== "granted") {
           const result = await MicrophonePermission.requestPermissions();
+          if (generation !== recordingGenerationRef.current || roomRef.current !== recordingRoom) return;
           holdingRef.current = false;
           if (result.microphone !== "granted") return notify.error("Allow microphone access. If blocked, enable it in app settings.", { title: "Microphone permission needed" });
           return notify.info("Microphone access is ready. Hold the microphone again to record.", { title: "Microphone allowed" });
         }
       } catch {
+        if (generation !== recordingGenerationRef.current || roomRef.current !== recordingRoom) return;
         holdingRef.current = false;
         return notify.error("Allow microphone access in Whisper's app settings.", { title: "Microphone unavailable" });
       }
-      if (!holdingRef.current) return;
+      if (!holdingRef.current || generation !== recordingGenerationRef.current || roomRef.current !== recordingRoom) return;
     }
 
     let stream;
@@ -167,6 +175,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
         audio: { echoCancellation: true, noiseSuppression: true },
       });
     } catch (error) {
+      if (generation !== recordingGenerationRef.current || roomRef.current !== recordingRoom) return;
       holdingRef.current = false;
       const noMic = error?.name === "NotFoundError" || error?.name === "OverconstrainedError";
       return notify.error(
@@ -182,7 +191,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
     }
 
     // Finger lifted while the permission prompt / mic was starting up.
-    if (!holdingRef.current) {
+    if (!holdingRef.current || generation !== recordingGenerationRef.current || roomRef.current !== recordingRoom) {
       stream.getTracks().forEach((track) => track.stop());
       return notify.info("Hold the mic button while you speak, then let go to send.", {
         title: "Hold to record",
@@ -208,15 +217,15 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
 
     streamRef.current = stream;
     recorderRef.current = recorder;
-    chunksRef.current = [];
+    const chunks = [];
 
-    recorder.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
+    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     recorder.onstop = async () => {
+      if (recorderRef.current !== recorder) return;
       const elapsed = Date.now() - startedAtRef.current;
       const type = recorder.mimeType || mimeType || "audio/webm";
-      const chunks = chunksRef.current;
-      const cancelled = cancelledRef.current;
-      const room = roomRef.current;
+      const cancelled = cancelledRef.current || generation !== recordingGenerationRef.current || roomRef.current !== recordingRoom;
+      const room = recordingRoom;
 
       recorderRef.current = null;
       releaseMic();
@@ -238,8 +247,13 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
         });
       }
 
-      const audio = await new Blob(chunks, { type }).arrayBuffer();
-      socket.emit("sendVoice", { room, audio, mimeType: type, duration: Math.round(elapsed / 1000) });
+      try {
+        const audio = await new Blob(chunks, { type }).arrayBuffer();
+        if (!socket.connected) return notify.error("Voice message not sent. Check your connection.", { title: "Can't send right now", icon: "offline", toastId: "not-connected" });
+        socket.timeout(30000).emit("sendVoice", { room, audio, mimeType: type, duration: Math.round(elapsed / 1000) }, (error, result) => {
+          if (error || !result?.ok) notify.error(result?.error || "Voice message not confirmed. Check the chat before trying again.", { title: "Voice message", toastId: "voice-send-error" });
+        });
+      } catch { notify.error("Couldn't read the recording. Please try again.", { title: "Recording unavailable" }); }
     };
 
     startedAtRef.current = Date.now();
@@ -347,11 +361,14 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
     setFileTransfer({ ...transfer, status: "sending" });
     try {
       const bytes = await transfer.file.arrayBuffer();
-      socket.timeout(30000).emit("sendAttachment", { room: transfer.room, file: bytes, name: transfer.file.name, mimeType: transfer.file.type, caption: transfer.caption || "", clientMessageId: transfer.id }, (error, result) => {
+      const payload = transfer.voice
+        ? { room: transfer.room, audio: bytes, mimeType: transfer.file.type, duration: transfer.voice.duration }
+        : { room: transfer.room, file: bytes, name: transfer.file.name, mimeType: transfer.file.type, caption: transfer.caption || "", clientMessageId: transfer.id };
+      socket.timeout(30000).emit(transfer.voice ? "sendVoice" : "sendAttachment", payload, (error, result) => {
         uploadInProgressRef.current = false;
         if (error || !result?.ok) {
           setFileTransfer({ ...transfer, status: "failed" });
-          notify.error(result?.error || "Upload not confirmed. Tap retry.", { title: "File not confirmed" });
+          notify.error(result?.error || (transfer.voice ? "Check the chat before trying again." : "Upload not confirmed. Tap retry."), { title: "File not confirmed" });
           return;
         }
         setFileTransfer(null);
@@ -364,15 +381,27 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
     }
   };
 
-  const sendFile = (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+  const prepareFile = (file, caption = "", voice = null) => {
+    if (!file || fileTransfer || editing || recording) return;
     const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"];
+    if (!file.size) return notify.error("Choose a file that isn't empty.", { title: "File is empty" });
     if (file.size > 3 * 1024 * 1024) return notify.error("This file exceeds the 3 MB limit. Choose a smaller file.", { title: "File too large" });
-    if (!allowed.includes(file.type)) return notify.error("Choose a JPEG, PNG, WebP, GIF, PDF, or text file.", { title: "File not supported" });
+    if (!voice && !allowed.includes(file.type)) return notify.error("Choose a JPEG, PNG, WebP, GIF, PDF, or text file.", { title: "File not supported" });
     const id = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    setFileTransfer({ file, room: currentRoom, id, caption: "", status: "ready" });
+    setFileTransfer({ file, room: currentRoom, id, caption, voice, status: "ready" });
+    setShowEmoji(false);
+  };
+
+  const sendFile = (event) => {
+    prepareFile(event.target.files?.[0]);
+    event.target.value = "";
+  };
+
+  const paste = (event) => {
+    const file = event.clipboardData.files?.[0];
+    if (!file) return; // Let the text field handle normal paste.
+    event.preventDefault();
+    prepareFile(file);
   };
 
   // Buttons must not steal focus from the textarea, or the keyboard flickers/closes.
@@ -381,11 +410,27 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
   const slideProgress = Math.min(1, Math.abs(slide) / CANCEL_DISTANCE);
 
   return (
-    <div className="shrink-0 select-none bg-[#f2f2f2] px-4 pt-2 pb-[calc(var(--safe-bottom)+0.75rem)] dark:bg-coal sm:px-6">
+    <div className="shrink-0 select-none bg-[#f2f2f2] page-gutter pt-2 pb-[calc(var(--safe-bottom)+0.75rem)] dark:bg-coal">
       <div className="mx-auto max-w-3xl">
+        {clipboard.status && <p role="status" className="mb-1 text-center text-xs text-ink-600 dark:text-neutral-300">{clipboard.status}</p>}
+        {clipboard.copiedFile && !fileTransfer && !editing && !recording && (
+          <div className="mb-2 flex min-w-0 items-center rounded-2xl bg-white px-2 dark:bg-coal-raised">
+            <button type="button" className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-2 text-sm text-iris-600 dark:text-iris-300"
+              onClick={() => {
+                const { file, caption, voice } = clipboard.copiedFile;
+                prepareFile(file, caption, voice);
+                clipboard.clearCopy();
+              }}>
+              <FiClipboard className="shrink-0" />
+              <span className="shrink-0 font-semibold">Paste file</span>
+              <span className="truncate text-xs text-ink-500 dark:text-neutral-400">{clipboard.copiedFile.file.name}</span>
+            </button>
+            <button type="button" aria-label="Dismiss copied file" className="grid h-10 w-10 shrink-0 place-items-center" onClick={clipboard.clearCopy}><FiX size={17} /></button>
+          </div>
+        )}
         {fileTransfer && fileTransfer.room === currentRoom && <div className="mb-2 space-y-2 rounded-xl border border-fog-200 bg-white p-3 text-sm dark:border-white/10 dark:bg-coal-raised">
           <div className="flex items-center gap-3"><span className="relative grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-fog-100 dark:bg-white/10">{uploadPreview && <img src={uploadPreview} alt="" className="absolute inset-0 h-full w-full object-cover" />}{fileTransfer.status === "sending" && <span className="relative h-8 w-8 animate-spin rounded-full border-2 border-iris-200 border-t-iris-600" />}{!uploadPreview && fileTransfer.status !== "sending" && <FiPaperclip size={20} />}</span><span className="min-w-0 flex-1 truncate">{fileTransfer.file.name}</span>{fileTransfer.status !== "sending" && <button type="button" aria-label="Remove selected file" onClick={() => setFileTransfer(null)} className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-fog-100 dark:hover:bg-white/10"><FiX size={18} /></button>}</div>
-          <div className="flex items-end gap-2"><textarea rows={1} maxLength={MAX_LENGTH} value={fileTransfer.caption} disabled={fileTransfer.status !== "ready"} onChange={(event) => setFileTransfer((previous) => previous ? { ...previous, caption: event.target.value } : previous)} placeholder="Add a caption (optional)" aria-label="File caption" className="min-h-11 min-w-0 flex-1 resize-y rounded-xl border border-fog-200 bg-fog-50 px-3 py-2.5 text-base text-ink-900 outline-none focus:border-iris-500 disabled:opacity-70 dark:border-white/10 dark:bg-coal dark:text-white" />{fileTransfer.status === "sending" ? <span role="status" className="px-2 py-3 text-xs text-ink-600 dark:text-neutral-300">Sending…</span> : <button type="button" onClick={() => uploadFile(fileTransfer)} className="min-h-11 shrink-0 rounded-xl bg-iris-600 px-4 font-semibold text-white hover:bg-iris-500">{fileTransfer.status === "failed" ? "Retry" : "Send"}</button>}</div>
+          <div className="flex items-end justify-end gap-2">{!fileTransfer.voice && <textarea rows={1} maxLength={MAX_LENGTH} value={fileTransfer.caption} disabled={fileTransfer.status !== "ready"} onChange={(event) => setFileTransfer((previous) => previous ? { ...previous, caption: event.target.value } : previous)} placeholder="Add a caption (optional)" aria-label="File caption" className="min-h-11 min-w-0 flex-1 resize-y rounded-xl border border-fog-200 bg-fog-50 px-3 py-2.5 text-base text-ink-900 outline-none focus:border-iris-500 disabled:opacity-70 dark:border-white/10 dark:bg-coal dark:text-white" />}{fileTransfer.status === "sending" ? <span role="status" className="px-2 py-3 text-xs text-ink-600 dark:text-neutral-300">Sending…</span> : <button type="button" onClick={() => uploadFile(fileTransfer)} className="min-h-11 shrink-0 rounded-xl bg-iris-600 px-4 font-semibold text-white hover:bg-iris-500">{fileTransfer.status === "failed" ? "Retry" : "Send"}</button>}</div>
         </div>}
         {editing && !recording && (
           <div className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
@@ -414,7 +459,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
           {/* Left: the pill */}
           <div
             ref={composerRef}
-            className={`relative flex min-w-0 flex-1 items-end rounded-[26px] border bg-white p-1 shadow-sm transition-colors dark:bg-white/[0.07] ${
+            className={`relative flex min-w-0 flex-1 items-end rounded-[26px] border bg-white p-1 shadow-sm transition-colors dark:bg-coal-input ${
               editing
                 ? "border-iris-500"
                 : recording
@@ -423,7 +468,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
             }`}
           >
             {showEmoji && !recording && (
-              <div className="absolute bottom-full left-0 z-20 mb-2 w-[min(350px,calc(100vw-1.25rem))] overflow-hidden rounded-2xl shadow-2xl ring-1 ring-black/5 dark:ring-white/10">
+              <div className="absolute bottom-full left-0 z-20 mb-2 w-[min(350px,calc(100vw-var(--page-gutter)-var(--page-gutter)))] overflow-hidden rounded-2xl shadow-2xl ring-1 ring-black/5 dark:ring-white/10">
                 <Suspense
                   fallback={<div style={{ height: pickerHeight }} className="bg-white dark:bg-coal-raised" />}
                 >
@@ -481,7 +526,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
                   <FiSmile size={21} />
                 </button>
                 <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain" onChange={sendFile} className="hidden" />
-                <button type="button" disabled={Boolean(fileTransfer)} onMouseDown={keepFocus} onClick={() => fileRef.current?.click()} aria-label="Attach photo or file" title="Attach photo or file" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"><FiPaperclip size={20} /></button>
+                <button type="button" disabled={Boolean(fileTransfer || editing)} onMouseDown={keepFocus} onClick={() => fileRef.current?.click()} aria-label="Attach photo or file" title="Attach photo or file" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"><FiPaperclip size={20} /></button>
 
                 <textarea
                   ref={textareaRef}
@@ -491,6 +536,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
                   enterKeyHint="send"
                   autoComplete="off"
                   onChange={(e) => setMessage(e.target.value)}
+                  onPaste={paste}
                   onFocus={() => setShowEmoji(false)}
                   onKeyDown={(e) => {
                     if (e.key === "Escape" && editing) resetEditing();

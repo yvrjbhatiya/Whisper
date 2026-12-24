@@ -22,7 +22,7 @@ exports.forwardMessage = async (req, res) => {
       const allowed = (room) => room && room.members.some((id) => String(id) === uid) && !(room.bannedMembers || []).some((id) => String(id) === uid) && (!room.isDirect || !room.requestStatus || room.requestStatus === "accepted");
       const cleared = (req.user.clearedRooms || []).find((entry) => entry.room === original.room)?.clearedAt;
       if (!allowed(source) || !allowed(target) || (cleared && new Date(original.timestamp) <= new Date(cleared))) { const e = new Error("This chat or message is unavailable."); e.status = 403; throw e; }
-      if (!canSendToRoom(target, uid)) { const e = new Error("An admin has restricted your ability to send messages in this room."); e.status = 403; throw e; }
+      if (!canSendToRoom(target, uid)) { const e = new Error("You cannot send messages in this group."); e.status = 403; throw e; }
       if (target.isDirect) {
         const peerId = target.members.find((id) => String(id) !== uid);
         const peer = await User.findById(peerId).session(session);
@@ -97,7 +97,7 @@ exports.getMessages = async (req, res, next) => {
   const room = req.params.room;
   try {
     const roomInfo = await Room.findOne({ roomName: room });
-    if (!roomInfo || !roomInfo.members.some((id) => String(id) === String(req.user._id)) || (roomInfo.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (roomInfo.isDirect && roomInfo.requestStatus && roomInfo.requestStatus !== "accepted")) return res.status(403).json({ error: "Room unavailable." });
+    if (!roomInfo || !roomInfo.members.some((id) => String(id) === String(req.user._id)) || (roomInfo.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (roomInfo.isDirect && roomInfo.requestStatus && roomInfo.requestStatus !== "accepted")) return res.status(403).json({ error: "Chat unavailable." });
     // `lean` skips Mongoose document hydration; chats only need plain JSON and
     // this noticeably shortens room-open time on mobile.
     const clearedAt = (req.user.clearedRooms || []).find((entry) => entry.room === room)?.clearedAt;
@@ -127,7 +127,7 @@ exports.getVoice = async (req, res) => {
     if (!voice) return res.status(404).json({ error: "Voice message not found." });
     const room = await Room.findOne({ roomName: voice.room });
     if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (room.isDirect && room.requestStatus && room.requestStatus !== "accepted")) {
-      return res.status(403).json({ error: "Room unavailable." });
+      return res.status(403).json({ error: "Chat unavailable." });
     }
     if (!(await visibleMediaMessage(req.user, voice.room, "voice.id", voice._id))) return res.status(404).json({ error: "Voice message not found." });
     res.set({ "Content-Type": voice.mimeType, "Cache-Control": "private, max-age=86400" });
@@ -143,7 +143,7 @@ exports.getAttachment = async (req, res) => {
     const attachment = await Attachment.findById(req.params.id);
     if (!attachment) return res.status(404).json({ error: "File not found." });
     const room = await Room.findOne({ roomName: attachment.room });
-    if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (room.isDirect && room.requestStatus && room.requestStatus !== "accepted")) return res.status(403).json({ error: "Room unavailable." });
+    if (!room || !room.members.some((id) => String(id) === String(req.user._id)) || (room.bannedMembers || []).some((id) => String(id) === String(req.user._id)) || (room.isDirect && room.requestStatus && room.requestStatus !== "accepted")) return res.status(403).json({ error: "Chat unavailable." });
     if (!(await visibleMediaMessage(req.user, attachment.room, "attachment.id", attachment._id))) return res.status(404).json({ error: "File not found." });
     const safeName = attachment.name.replace(/[\\"\r\n]/g, "_");
     res.set({ "Content-Type": attachment.mimeType, "Content-Length": attachment.size, "Content-Disposition": `inline; filename="${safeName}"`, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" });

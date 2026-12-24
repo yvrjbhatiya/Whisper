@@ -118,7 +118,6 @@ function ProfilePage({ user, token, onSave, onBack }) {
         );
       }
       onSave(data.user); // replace the optimistic copy with what the server confirmed
-      notify.success("Your changes are saved.", { title: "Profile updated" });
       onBack();
     } catch (error) {
       onSave(previousUser); // roll back so the UI matches what's really saved
@@ -132,23 +131,16 @@ function ProfilePage({ user, token, onSave, onBack }) {
   };
 
   return (
-    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-fog-50 min-w-0 px-3 pt-4 pb-[calc(var(--safe-bottom,0px)+1rem)] text-ink-900 dark:bg-coal dark:text-white sm:px-6 sm:pt-6">
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-fog-50 min-w-0 page-content text-ink-900 dark:bg-coal dark:text-white">
       <form
         onSubmit={save}
-        className="mx-auto w-full max-w-xl space-y-4 sm:space-y-5"
+        className="mx-auto w-full max-w-xl page-stack"
       >
-        <section className="rounded-2xl border border-fog-200 bg-white p-4 dark:border-white/10 dark:bg-coal-raised sm:p-5">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="grid h-[68px] w-[68px] shrink-0 place-items-center overflow-hidden rounded-2xl [&_img]:!rounded-2xl [&>div]:!rounded-2xl">
-              <Avatar
-                name={form.username}
-                avatar={form.avatar}
-                size={68}
-                className="!rounded-2xl"
-              />
-            </div>
+        <section className="rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
+          <div className="identity-row">
+            <div className="identity-avatar"><Avatar avatar={form.avatar} size="100%" /></div>
             <div className="min-w-0 flex-1">
-              <h2 className="break-words font-display text-xl font-bold tracking-tight">
+              <h2 className="break-words font-display text-xl font-bold leading-tight tracking-tight">
                 {form.displayName.trim() || "Your name"}
               </h2>
               <p className="mt-1 break-all text-sm text-iris-600 dark:text-iris-300">
@@ -176,7 +168,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
           )}
           {showAvatarChoices && (
             <div
-              className="mt-4 grid grid-cols-4 gap-2 sm:grid-cols-6"
+              className="mt-4 grid grid-cols-3 gap-2 min-[320px]:grid-cols-4 sm:grid-cols-6"
               role="radiogroup"
               aria-label="Avatar"
             >
@@ -192,7 +184,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
                     title={item.label}
                     disabled={busy}
                     onClick={() => set("avatar")(item.id)}
-                    className={`relative mx-auto rounded-full p-1 transition active:scale-95 ${
+                    className={`relative mx-auto flex rounded-full p-1 transition active:scale-95 ${
                       selected
                         ? "bg-iris-500"
                         : "bg-transparent hover:bg-fog-200 dark:hover:bg-white/10"
@@ -218,7 +210,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
 
         {/* Details */}
         
-        <section className="space-y-4 rounded-2xl border border-fog-200 bg-white p-4 dark:border-white/10 dark:bg-coal-raised sm:p-5">
+        <section className="space-y-4 rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
           <Field
             label="Name"
             hint="Shown next to your messages."

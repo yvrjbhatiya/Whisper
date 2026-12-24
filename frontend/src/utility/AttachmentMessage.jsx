@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { FiDownload, FiFileText, FiShare2, FiTrash2, FiX } from "react-icons/fi";
+import { FiCopy, FiDownload, FiFileText, FiShare2, FiTrash2, FiX } from "react-icons/fi";
 import { API_URL } from "../lib/config";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { notify } from "../lib/notify";
@@ -10,7 +10,7 @@ import { useConfirm } from "../lib/confirmation";
 
 const SaveImage = registerPlugin("SaveImage");
 
-function AttachmentMessage({ attachment, token, accountId, mine, onForward, onDelete, onRequestDelete, compact = false }) {
+function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCopy, onDelete, onRequestDelete, compact = false }) {
   const confirm = useConfirm();
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
@@ -91,11 +91,18 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onDe
   if (image) return <>
     <button type="button" aria-label="Open image preview" className={compact ? "block w-full" : ""} onClick={(event) => { event.stopPropagation(); setPreview(true); }}><img src={url} alt={attachment.name} className={compact ? "h-24 w-full rounded-lg object-cover sm:h-28" : "max-h-64 max-w-full rounded-lg object-contain"} /></button>
     {preview && createPortal(<div role="dialog" aria-modal="true" aria-label="Image preview" className="fixed inset-0 z-[90] flex flex-col bg-black/95 text-white" onClick={(event) => event.stopPropagation()}>
-      <header className="flex items-center gap-2 px-4 pt-[calc(var(--safe-top)+0.75rem)] pb-3"><button type="button" aria-label="Close image" onClick={() => setPreview(false)} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiX size={21} /></button><span className="min-w-0 flex-1 truncate text-sm font-semibold">{attachment.name}</span><button type="button" onClick={saveImage} aria-label="Save image" title="Save image" className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiDownload size={20} /></button><button type="button" aria-label="Forward image" title="Forward image" onClick={() => { setPreview(false); onForward?.(); }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiShare2 size={20} /></button><button type="button" aria-label="Delete image" title="Delete image" onClick={async () => { if (onRequestDelete) { setPreview(false); onRequestDelete(); } else if (await confirm({ title: "Remove image?", description: "Remove this image for you? Others keep their copy.", confirmLabel: "Remove image" })) { setPreview(false); onDelete?.(); } }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiTrash2 size={20} /></button></header>
+      <header className="flex items-center gap-2 px-4 pt-[calc(var(--safe-top)+0.75rem)] pb-3"><button type="button" aria-label="Close image" onClick={() => setPreview(false)} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiX size={21} /></button><span className="min-w-0 flex-1 truncate text-sm font-semibold">{attachment.name}</span>{onCopy && <button type="button" onClick={() => { onCopy(); setPreview(false); }} aria-label="Copy image" title="Copy image" className="grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-white/10"><FiCopy size={20} /></button>}<button type="button" onClick={saveImage} aria-label="Save image" title="Save image" className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiDownload size={20} /></button><button type="button" aria-label="Forward image" title="Forward image" onClick={() => { setPreview(false); onForward?.(); }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiShare2 size={20} /></button><button type="button" aria-label="Delete image" title="Delete image" onClick={async () => { if (onRequestDelete) { setPreview(false); onRequestDelete(); } else if (await confirm({ title: "Remove image?", description: "Remove this image for you? Others keep their copy.", confirmLabel: "Remove image" })) { setPreview(false); onDelete?.(); } }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiTrash2 size={20} /></button></header>
       <div className="flex min-h-0 flex-1 items-center justify-center px-4 pb-[calc(var(--safe-bottom)+1rem)]"><img src={url} alt={attachment.name} className="max-h-full max-w-full object-contain" /></div>
     </div>, document.body)}
   </>;
-  return <a href={url} download={attachment.name} onClick={(event) => event.stopPropagation()} className={`flex min-w-[180px] items-center gap-3 rounded-lg p-2 ${mine ? "bg-white/15" : "bg-fog-100 dark:bg-white/10"}`}><FiFileText size={24} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{attachment.name}</span><FiDownload size={17} /></a>;
+  return (
+    <div className={`flex min-w-0 max-w-full items-center gap-2 rounded-lg px-2 sm:min-w-[180px] ${mine ? "bg-white/15" : "bg-fog-100 dark:bg-white/10"}`}>
+      <FiFileText size={22} className="shrink-0" />
+      <span className="min-w-0 flex-1 truncate text-sm font-semibold">{attachment.name}</span>
+      {onCopy && <button type="button" title="Copy file" aria-label="Copy file" onClick={(event) => { event.stopPropagation(); onCopy(); }} className="grid h-10 w-9 shrink-0 place-items-center"><FiCopy size={16} /></button>}
+      <a href={url} download={attachment.name} title="Download file" aria-label={`Download ${attachment.name}`} onClick={(event) => event.stopPropagation()} className="grid h-10 w-9 shrink-0 place-items-center"><FiDownload size={17} /></a>
+    </div>
+  );
 }
 
 export default AttachmentMessage;

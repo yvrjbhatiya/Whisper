@@ -13,10 +13,16 @@ export default {
         ink: { 950: "#0a0c17", 900: "#0e1120", 800: "#0e1018", 700: "#2a3157", 600: "#38406b", 500: "#59628a", 400: "#68729a" },
         // Light surfaces / dark-mode text
         fog: { 50: "#f5f7fd", 100: "#ebeefb", 200: "#d6dcf0", 300: "#b6c0e0", 400: "#a3aed3", 500: "#8c98c2" },
-        // Deep blue night surfaces, with Whisper's iris accent kept separate.
-        coal: { DEFAULT: "#0e1621", raised: "#172b3a" },
-        // Main brand blue – vivid, passes contrast on both white and dark backgrounds
-        iris: { 50: "#eef0ff", 100: "#dfe3ff", 200: "#c3caff", 300: "#9eabff", 400: "#7a8cff", 500: "#3e4dc2", 600: "#3e49a6", 700: "#3d4484", 800: "#2431a0" },
+        coal: { DEFAULT: "#000000", header: "#141416", raised: "#1c1c1e", input: "#2c2c2e" },
+        iris: {
+          50: "#eef0ff", 100: "#dfe3ff", 200: "#c3caff",
+          300: "rgb(var(--iris-300, 158 171 255) / <alpha-value>)",
+          400: "rgb(var(--iris-400, 122 140 255) / <alpha-value>)",
+          500: "rgb(var(--iris-500, 62 77 194) / <alpha-value>)",
+          600: "rgb(var(--iris-600, 62 73 166) / <alpha-value>)",
+          700: "rgb(var(--iris-700, 61 68 132) / <alpha-value>)",
+          800: "#2431a0",
+        },
         // Accent for badges / private rooms (was referenced but never defined)
         ember: { 400: "#ff8a4c", 500: "#e4580f", 600: "#c2410c" },
       },

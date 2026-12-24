@@ -133,7 +133,7 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine }) {
   };
 
   return (
-    <div ref={rootRef} className="flex w-[min(220px,60vw)] items-center gap-2.5 py-0.5">
+    <div ref={rootRef} className="flex w-[min(220px,60vw)] max-w-full items-center gap-2.5 py-0.5">
       <button
         type="button"
         onClick={toggle}

@@ -4,7 +4,7 @@ import Chat from "./components/Chat";
 import LoginForm from "./components/LoginForm";
 import LoadingScreen from "./components/LoadingScreen";
 import ConfirmationProvider from "./utility/ConfirmationProvider";
-import { notify, Toaster } from "./lib/notify";
+import { notify, Toaster, isRetryable } from "./lib/notify";
 import useViewportHeight from "./lib/useViewportHeight";
 import { apiFetch } from "./lib/api";
 import { firebaseAuth } from "./lib/firebaseAuth";
@@ -79,7 +79,7 @@ function App() {
         let data = await apiFetch("/api/users/me", { token });
         if (firebaseUser.emailVerified && firebaseUser.email && data?.user?.email?.toLowerCase() !== firebaseUser.email.toLowerCase()) {
           try { data = await apiFetch("/api/users/me/sync-email", { method: "POST", token }); }
-          catch (error) { notify.fail(error, "Couldn't sync your email. Try again in Account."); }
+          catch (error) { if (!isRetryable(error) && error.status !== 401) notify.fail(error, "Couldn't sync your email. Try again in Account."); }
         }
         if (!cancelled && epoch === authEpoch.current && firebaseAuth.currentUser === firebaseUser && data?.user) {
           const next = { token, user: data.user };
@@ -127,7 +127,7 @@ function App() {
 
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", isDarkTheme ? "#172b3a" : "#f7f8fc");
+      ?.setAttribute("content", isDarkTheme ? "#141416" : "#f7f8fc");
 
     if (Capacitor.getPlatform() === "android") {
       SystemBars.setStyle({ style: isDarkTheme ? SystemBarsStyle.Dark : SystemBarsStyle.Light })
@@ -239,8 +239,8 @@ function App() {
     <ConfirmationProvider>
       {screen}
       {androidUpdate && (
-        <div className="fixed inset-0 z-[70] grid place-items-center bg-ink-950/45 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="update-title">
-          <section className="w-full max-w-sm overflow-hidden rounded-3xl border border-white/15 bg-white shadow-2xl dark:bg-coal-raised">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-ink-950/45 dialog-inset backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="update-title">
+          <section className="max-h-full w-full max-w-sm overflow-y-auto rounded-3xl border border-white/15 bg-white shadow-2xl dark:bg-coal-raised">
             <div className="h-2 bg-gradient-to-r from-iris-500 via-sky-400 to-emerald-400" />
             <div className="p-6">
               <div className="flex items-start justify-between gap-4">

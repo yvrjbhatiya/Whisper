@@ -3,6 +3,8 @@ import {
   FiArrowDown,
   FiTrash2,
   FiEdit2,
+  FiCopy,
+  FiType,
   FiCheck,
   FiX,
   FiCornerUpLeft,
@@ -14,6 +16,7 @@ import Avatar from "./Avatar";
 import VoiceMessage from "./VoiceMessage";
 import AttachmentMessage from "./AttachmentMessage";
 import { colorFor, formatTime, dayLabel } from "../lib/config";
+import { groupActivityText } from "../lib/groupActivity";
 
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 const DEFAULT_REACTIONS = ["👍", "❤️", "😂", "😮"];
@@ -56,12 +59,15 @@ function Messages({
   isDirect = false,
   currentRoom,
   loading,
+  loadError,
+  onRetryLoad,
   onStartEdit,
   onDeleteMessage,
   onReply,
   onReact,
   onRetryMessage,
   onForwardMessage,
+  onCopy,
   onHideMessage,
   profiles = {},
   onEnsureProfiles,
@@ -298,7 +304,7 @@ function Messages({
       <div
         ref={boxRef}
         onScroll={onScroll}
-        className="scroll-thin min-h-0 w-full flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5"
+        className="scroll-thin min-h-0 w-full flex-1 overflow-y-auto page-gutter py-4 sm:py-5"
       >
         <div className="mx-auto w-full max-w-3xl">
           {/* Loading skeleton */}
@@ -320,20 +326,13 @@ function Messages({
             </div>
           )}
 
+          {!loading && loadError && <div role="status" className="mx-auto mb-3 flex max-w-md flex-wrap items-center justify-center gap-2 rounded-xl bg-fog-100 px-3 py-2 text-center text-xs text-ink-600 dark:bg-white/5 dark:text-neutral-300"><span>{loadError}</span><button type="button" onClick={onRetryLoad} className="font-semibold text-iris-600 dark:text-iris-300">Retry</button></div>}
+
           {/* Empty state */}
-          {!loading && visibleMessages.length === 0 && (
-            <div className="flex min-h-[55vh] w-full flex-col items-center justify-center px-4 text-center animate-fade">
-              <h3 className="text-sm font-semibold text-ink-900 dark:text-white">
-                {search ? "No matching messages" : `Welcome to #${currentRoom}`}
-              </h3>
-
-              <p className="mt-2 max-w-xs text-sm leading-relaxed text-ink-600/75 dark:text-neutral-300/80">
-                {search
-                  ? "Try a different word or clear your search."
-                  : "This is your space. Start a conversation and make it yours."}
-              </p>
-
-            </div>
+          {!loading && !loadError && visibleMessages.length === 0 && (
+            <p role="status" className="absolute inset-0 grid place-items-center px-4 text-center text-sm text-ink-600 dark:text-neutral-400">
+              {search ? "No matching messages" : "No messages yet"}
+            </p>
           )}
 
           {/* Message list */}
@@ -354,7 +353,7 @@ function Messages({
               if (msg.system) return (
                 <div key={msg._id || `${msg.timestamp}-${i}`} className="w-full">
                   {showDay && <div className="my-4 flex w-full items-center gap-3 sm:gap-4"><span className="h-px flex-1 bg-fog-200 dark:bg-white/10" /><span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[11px] font-semibold tracking-wide text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">{currentDay}</span><span className="h-px flex-1 bg-fog-200 dark:bg-white/10" /></div>}
-                  <div className="my-2 flex justify-center px-5"><p className="max-w-full rounded-xl bg-fog-200/70 px-3 py-1.5 text-center text-xs leading-relaxed text-ink-600 dark:bg-white/10 dark:text-neutral-300">{msg.text}</p></div>
+                  <div className="my-2 flex justify-center px-5"><p className="max-w-full rounded-xl bg-fog-200/70 px-3 py-1.5 text-center text-xs leading-relaxed text-ink-600 dark:bg-white/10 dark:text-neutral-300">{groupActivityText(msg, userId)}</p></div>
                 </div>
               );
 
@@ -378,13 +377,13 @@ function Messages({
               const groupedWithPrev =
                 !showDay &&
                 sameSender(prev, msg) &&
-                msg.timestamp - prev.timestamp < 5 * 60 * 1000;
+                new Date(msg.timestamp).getTime() - new Date(prev.timestamp).getTime() < 5 * 60 * 1000;
 
               const groupedWithNext =
                 next &&
                 dayLabel(next.timestamp) === currentDay &&
                 sameSender(msg, next) &&
-                next.timestamp - msg.timestamp < 5 * 60 * 1000;
+                new Date(next.timestamp).getTime() - new Date(msg.timestamp).getTime() < 5 * 60 * 1000;
 
               const bubbleShape = mine
                 ? groupedWithNext
@@ -427,14 +426,14 @@ function Messages({
 
                   {/* Message row */}
                   <div
-                    className={`group flex w-full items-end gap-1.5 sm:gap-2 ${
+                    className={`group flex w-full items-start gap-1.5 sm:gap-2 ${
                       mine ? "justify-end" : "justify-start"
                     } ${groupedWithPrev ? "mt-0.5" : "mt-2"}`}
                   >
                     {/* Incoming avatar */}
                     {!mine && !isDirect && (
                       <div className="w-8 shrink-0">
-                        {!groupedWithNext && (
+                        {!groupedWithPrev && (
                           <button
                             type="button"
                             onClick={openProfile}
@@ -454,7 +453,7 @@ function Messages({
 
                     {/* Message content */}
                     <div
-                      className={`relative flex min-w-0 flex-col ${!msg.deleted && activeReactions.length ? "mb-6 min-w-[120px]" : ""} ${
+                      className={`relative flex min-w-0 flex-col ${!msg.deleted && activeReactions.length ? "mb-7 min-w-[120px]" : ""} ${
                         !mine && isDirect
                           ? "max-w-[calc(100%-16px)] sm:max-w-[75%]"
                           : "max-w-[calc(100%-40px)] sm:max-w-[75%]"
@@ -465,7 +464,7 @@ function Messages({
                         <div
                           className={`flex max-w-full flex-col border border-dashed px-3.5 py-2 text-sm ${bubbleShape} ${
                             mine
-                              ? "border-white/40 bg-[#3e49a6] text-white/90"
+                              ? "border-white/40 bg-iris-600 text-white/90"
                               : "border-fog-300 bg-fog-100/80 text-ink-600/75 dark:border-white/15 dark:bg-white/[0.06] dark:text-neutral-300/80"
                           }`}
                         >
@@ -578,8 +577,8 @@ function Messages({
                           title="Tap for actions; hold or right-click to react"
                           className={`animate-pop relative flex max-w-full flex-col px-3.5 py-2 text-left text-[15px] leading-[1.45] transition-colors duration-200 ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
                             mine
-                              ? "bg-[#3e49a6] text-white"
-                              : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-100"
+                              ? "bg-iris-600 text-white"
+                              : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-100"
                           } ${"cursor-pointer active:scale-[0.99]"}`}
                         >
                           {msg.forwarded && (
@@ -632,6 +631,7 @@ function Messages({
                                 accountId={userId}
                                 mine={mine}
                                 onForward={() => onForwardMessage?.(msg)}
+                                onCopy={() => onCopy(msg)}
                                 onRequestDelete={() => setDeleteTarget(msg)}
                               />
                               {msg.text && <span className="mt-1 max-w-full whitespace-pre-wrap break-words">{msg.text}</span>}
@@ -733,7 +733,7 @@ function Messages({
                               mode: "reactionDetails",
                             });
                           }}
-                          className="absolute -bottom-5 left-1 z-10 inline-flex min-h-7 max-w-[min(100%,280px)] items-center gap-0.5 overflow-hidden rounded-full border border-fog-200 bg-white px-2 py-0.5 text-sm leading-none shadow-sm dark:border-white/10 dark:bg-coal-raised"
+                          className="absolute -bottom-6 left-1 z-10 inline-flex min-h-7 max-w-[min(100%,280px)] items-center gap-0.5 overflow-hidden rounded-full border border-fog-200 bg-white px-2 py-0.5 text-sm leading-none shadow-sm dark:border-white/10 dark:bg-coal-raised"
                         >
                           {activeReactions.slice(0, 3).map((reaction) => (
                             <span key={reaction.emoji}>{reaction.emoji}</span>
@@ -790,6 +790,10 @@ function Messages({
           const mine = target.userId
             ? String(target.userId) === String(userId)
             : target.user === user;
+          const hasFile = Boolean(target.attachment?.id || target.voice?.id);
+          const canEdit = mine && !hasFile;
+          const hasCaption = hasFile && Boolean(target.text);
+          const copyLabel = hasFile ? "Copy file" : "Copy message";
           const menuWidth =
             mode === "reactions"
               ? Math.min(
@@ -799,9 +803,7 @@ function Messages({
                 )
               : mode === "removeReaction"
                 ? 160
-                : mine
-                  ? 170
-                  : 130;
+                : canEdit || hasCaption ? 208 : 167;
           const right = Math.max(
             8,
             Math.min(
@@ -975,7 +977,7 @@ function Messages({
                 </div>
               ) : (
                 <div
-                  className="absolute flex animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
+                  className="absolute flex max-w-[calc(100vw-1rem)] animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
                   style={{
                     top,
                     ...(mode === "reactions" ? { left: Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.left)) } : { right }),
@@ -1047,6 +1049,28 @@ function Messages({
                       >
                         <FiCornerUpLeft size={16} />
                       </button>
+                      <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15" />
+                      <button
+                        type="button"
+                        aria-label={copyLabel}
+                        title={copyLabel}
+                        onClick={() => { onCopy(target); setSelected(null); }}
+                        className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-fog-100 dark:hover:bg-white/10"
+                      >
+                        <FiCopy size={16} />
+                      </button>
+                      {hasCaption && <>
+                        <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15" />
+                        <button
+                          type="button"
+                          aria-label="Copy caption"
+                          title="Copy caption"
+                          onClick={() => { onCopy(target, true); setSelected(null); }}
+                          className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-fog-100 dark:hover:bg-white/10"
+                        >
+                          <FiType size={16} />
+                        </button>
+                      </>}
                       <span
                         aria-hidden="true"
                         className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15"
@@ -1069,7 +1093,7 @@ function Messages({
                             aria-hidden="true"
                             className="mx-0.5 h-5 w-px bg-fog-200 dark:bg-white/15"
                           />
-                          {!target.voice?.id && !target.attachment?.id && (
+                          {canEdit && (
                             <>
                               <button
                                 type="button"
@@ -1109,8 +1133,8 @@ function Messages({
             </div>
           );
         })()}
-      {deleteTarget && <div role="dialog" aria-modal="true" aria-labelledby="delete-message-title" className="fixed inset-0 z-[100] flex items-end justify-center bg-black/55 px-4 pb-[calc(var(--safe-bottom)+1rem)] pt-6 sm:items-center sm:pb-6" onPointerDown={(event) => { if (event.target === event.currentTarget) setDeleteTarget(null); }}>
-        <section className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl dark:bg-coal-raised"><h2 id="delete-message-title" className="text-lg font-bold">Delete message?</h2><p className="mt-2 text-sm text-ink-600 dark:text-neutral-300">Choose who this message is deleted for.</p><div className="mt-4 space-y-2">
+      {deleteTarget && <div role="dialog" aria-modal="true" aria-labelledby="delete-message-title" className="fixed inset-0 z-[100] flex items-end justify-center bg-black/55 dialog-inset sm:items-center" onPointerDown={(event) => { if (event.target === event.currentTarget) setDeleteTarget(null); }}>
+        <section className="max-h-full w-full max-w-sm overflow-y-auto rounded-3xl bg-white p-4 shadow-2xl sm:p-6 dark:bg-coal-raised"><h2 id="delete-message-title" className="text-lg font-bold">Delete message?</h2><p className="mt-2 text-sm text-ink-600 dark:text-neutral-300">Choose who this message is deleted for.</p><div className="mt-4 space-y-2">
           <button type="button" onClick={() => { onHideMessage?.(deleteTarget); setDeleteTarget(null); }} className="w-full rounded-xl border border-fog-200 px-4 py-3 text-left text-sm font-semibold hover:bg-fog-100 dark:border-white/10 dark:hover:bg-white/10">Delete for me</button>
           {deleteTarget.userId && String(deleteTarget.userId) === String(userId) && <button type="button" onClick={() => { onDeleteMessage(deleteTarget._id); setDeleteTarget(null); }} className="w-full rounded-xl bg-red-600 px-4 py-3 text-left text-sm font-semibold text-white hover:bg-red-700">Delete for everyone</button>}
           <button type="button" onClick={() => setDeleteTarget(null)} className="w-full rounded-xl px-4 py-3 text-left text-sm font-semibold text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10">Cancel</button>

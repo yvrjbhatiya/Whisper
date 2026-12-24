@@ -100,6 +100,23 @@ test("group activity uses usernames instead of display names", async () => {
   req.user.displayName = "Owner Name";
   await controller.setAdmin(req, response());
   assert.equal(activity[0].text, "owner_user made target_user an admin");
+  assert.equal(activity[0].systemAction, "admin_granted");
+  assert.deepEqual(activity[0].systemTargets, ["member"]);
+});
+
+test("room member details respect bio and avatar privacy", async () => {
+  const room = makeRoom();
+  room.populate = async () => { room.members = [
+    { _id: "owner", username: "owner", bio: "Owner bio", privacySettings: {} },
+    { _id: "member", username: "member", avatar: "fox", bio: "Private bio", privacySettings: { avatar: "nobody", bio: "nobody" } },
+  ]; };
+  Room.findOne = async () => room;
+  const res = response();
+  await controller.getRoomDetails(request("owner"), res);
+  const member = res.body.room.members.find((item) => item.id === "member");
+  assert.equal(member.bio, "");
+  assert.equal(member.avatar, "");
+  assert.equal(res.body.room.members[0].bio, "Owner bio");
 });
 
 test("Android push identifies the conversation and never includes message content", () => {

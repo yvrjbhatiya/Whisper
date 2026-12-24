@@ -6,6 +6,7 @@ const messageSchema = new mongoose.Schema({
     clientMessageId: { type: String, maxlength: 80 },
     text: { type: String, default: "" },
     system: { type: Boolean, default: false },
+    systemAction: { type: String, enum: ["admin_granted", "admin_revoked"] },
     systemTargets: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     // Set for voice messages; the audio itself lives in the Voice collection.
     voice: {

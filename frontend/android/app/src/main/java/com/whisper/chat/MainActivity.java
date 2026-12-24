@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(MicrophonePermissionPlugin.class);
         registerPlugin(SaveImagePlugin.class);
+        registerPlugin(MessageClipboardPlugin.class);
         super.onCreate(savedInstanceState);
 
         // OnBackPressedDispatcher handles both the button and gesture Back on

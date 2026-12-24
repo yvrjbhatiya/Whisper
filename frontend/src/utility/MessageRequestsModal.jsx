@@ -64,7 +64,7 @@ export default function MessageRequestsModal({
           className="
             flex h-11 w-11 shrink-0
             items-center justify-center
-            overflow-hidden rounded-xl
+            overflow-hidden rounded-full
             bg-fog-100 dark:bg-white/5
             sm:h-12 sm:w-12
           "
@@ -73,12 +73,12 @@ export default function MessageRequestsModal({
             name={request.peer.username}
             avatar={request.peer.avatar}
             size={48}
-            className="!h-full !w-full !rounded-xl"
+            className="!h-full !w-full"
           />
         </div>
 
         {/* User Information */}
-        <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="min-w-0 flex-[1_0_7rem] space-y-0.5">
           <p
             className="
               truncate text-sm font-semibold
@@ -115,7 +115,7 @@ export default function MessageRequestsModal({
         </div>
 
         {/* Request Actions */}
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           {isIncoming ? (
             <>
               {/* Decline */}

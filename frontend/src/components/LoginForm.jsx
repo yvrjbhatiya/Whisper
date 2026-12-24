@@ -128,7 +128,7 @@ function LoginForm({ onLogin }) {
 
   return (
     <main className="h-app overflow-y-auto bg-fog-50 text-ink-900 dark:bg-coal dark:text-neutral-100">
-      <div className="relative flex min-h-full flex-col items-center justify-center px-4 pb-[calc(var(--safe-bottom,0px)+2rem)] pt-[calc(var(--safe-top,0px)+2rem)] sm:px-6">
+      <div className="relative flex min-h-full flex-col items-center justify-center dialog-inset">
         <div className="w-full max-w-sm animate-pop sm:max-w-[420px]">
           <div className="mb-6 flex items-center justify-center gap-3 sm:mb-8">
             <img src={logo} alt="" width={56} height={56} className="h-12 w-12 rounded-2xl object-contain sm:h-14 sm:w-14" />

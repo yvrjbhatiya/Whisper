@@ -12,11 +12,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LuPin } from "react-icons/lu";
 import Avatar from "./Avatar";
 import RoomIcon from "./RoomIcon";
+import { chatTitle } from "../lib/chatTitle";
 import { apiFetch } from "../lib/api";
 
 const FILTERS = [
   { id: "direct", label: "Direct", icon: FiMessageCircle },
-  { id: "private", label: "Private", icon: FiLock },
+  { id: "private", label: "Groups", icon: FiLock },
 ];
 
 const inFilter = (room, id) =>
@@ -90,7 +91,7 @@ function Sidebar({
 
   const quickActions = [
     { label: "New message", Icon: FiEdit, tint: "bg-iris-500/10 text-iris-600 dark:text-iris-300", onClick: run(startDirectMessage) },
-    { label: "Private room", Icon: FiLock, tint: "bg-ember-500/10 text-ember-500", onClick: run(createPrivateRoom) },
+    { label: "Private group", Icon: FiLock, tint: "bg-ember-500/10 text-ember-500", onClick: run(createPrivateRoom) },
     { label: "Join with ID", Icon: FiLogIn, tint: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300", onClick: run(joinPrivateRoom) },
     { label: requestCount ? `Requests (${requestCount})` : "Requests", Icon: FiMail, tint: "bg-sky-500/10 text-sky-600 dark:text-sky-300", onClick: run(openMessageRequests) },
   ];
@@ -108,7 +109,7 @@ function Sidebar({
 
   const filteredRooms = useMemo(() => {
     return rooms.filter((room) => {
-      const text = `${room.displayName || ""} ${room.name || ""} ${room.peerUsername || ""} ${room.inviteId || ""}`.toLowerCase();
+      const text = `${chatTitle(room)} ${room.peerUsername || ""} ${room.inviteId || ""}`.toLowerCase();
       if (hasQuery) return text.includes(trimmedQuery);
       return inFilter(room, activeFilter);
     }).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
@@ -134,7 +135,7 @@ function Sidebar({
           className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
             active
               ? "bg-iris-600 text-white"
-              : "bg-fog-100 text-ink-700 hover:bg-fog-200 dark:bg-coal-raised dark:text-neutral-100 dark:hover:bg-white/10"
+              : "bg-ink-900/[0.025] text-ink-700 hover:bg-ink-900/[0.05] dark:bg-transparent dark:text-neutral-100 dark:hover:bg-white/[0.07]"
           }`}
         >
           {room.isDirect ? (
@@ -153,7 +154,7 @@ function Sidebar({
             {/* Avatar and name stay on one line. */}
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-                {room.displayName || room.name}
+                {chatTitle(room)}
               </span>
               {(room.pinned || room.muted) && <span className={`inline-flex shrink-0 items-center gap-1 ${active ? "text-white/80" : "text-ink-500 dark:text-neutral-400"}`}>
                 {room.pinned && <LuPin size={13} aria-label="Pinned chat" title="Pinned chat" />}
@@ -163,19 +164,10 @@ function Sidebar({
             </span>
 
             {room.kicked && <span className="block text-xs opacity-75">You were removed</span>}
-            {room.isPrivate && room.inviteId && (
-              <span
-                className={`mt-0.5 block truncate text-[10px] tracking-wider ${
-                  active ? "text-white/70" : "text-ink-600/75 dark:text-neutral-300/80"
-                }`}
-              >
-                ID: {room.inviteId}
-              </span>
-            )}
           </span>
 
           {room.unreadCount > 0 && !active && (
-            <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-ember-500 px-1 text-[10px] font-bold text-white">
+            <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-ember-500 dark:bg-iris-500 px-1 text-[10px] font-bold text-white">
               {room.unreadCount > 99 ? "99+" : room.unreadCount}
             </span>
           )}
@@ -186,14 +178,14 @@ function Sidebar({
 
   return (
     <aside className="flex h-full w-full flex-col overflow-hidden bg-white safe-t dark:bg-coal">
-      <header className="flex min-h-[60px] items-center justify-between border-b border-transparent pl-[18px] pr-3 sm:pl-6">
+      <header className="flex min-h-[60px] items-center justify-between border-b border-transparent sidebar-gutter">
         <h1 className="font-display text-2xl font-extrabold tracking-tight dark:text-white">Whisper</h1>
 
         {mobile && (
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close rooms"
+            aria-label="Close groups"
             className="grid h-10 w-10 place-items-center rounded-full transition hover:bg-fog-100 dark:hover:bg-white/10"
           >
             <FiX size={20} />
@@ -202,7 +194,7 @@ function Sidebar({
       </header>
 
       {/* Search */}
-      <div className="mt-2 px-4 pb-1">
+      <div className="mt-3 sidebar-gutter">
         <div className="relative">
           <FiSearch size={17} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-600/75" />
 
@@ -212,7 +204,7 @@ function Sidebar({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search conversations..."
             aria-label="Search conversations"
-            className="w-full rounded-xl border border-fog-200 bg-fog-100 py-2.5 pl-10 pr-9 text-sm outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/20 dark:border-white/15 dark:bg-coal-raised dark:text-white"
+            className="w-full rounded-xl border border-fog-200 bg-fog-100 py-2.5 pl-10 pr-9 text-sm outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/20 dark:border-white/15 dark:bg-coal-input dark:text-white"
           />
 
           {query && (
@@ -229,26 +221,26 @@ function Sidebar({
       </div>
 
       {/* Quick actions: create / join are always visible */}
-      <section className="px-4 pb-1 pt-2" aria-label="Start something new">
+      <section className="sidebar-gutter pt-3" aria-label="Start something new">
         <div className="grid grid-cols-2 gap-2">
           {quickActions.map(({ label, Icon, tint, onClick }) => (
             <button
               key={label}
               type="button"
               onClick={onClick}
-              className="group flex items-center gap-2.5 rounded-xl border border-fog-200 bg-white px-2.5 py-2.5 text-left transition-all duration-200  hover:border-iris-500/40 hover:shadow-md active:scale-95 dark:border-white/15 dark:bg-coal-raised dark:hover:border-iris-400/40"
+              className="group flex min-h-14 min-w-0 items-center gap-2 rounded-xl border border-fog-200 bg-white p-2 text-left transition-all duration-200  hover:border-iris-500/40 hover:shadow-md active:scale-95 dark:border-white/15 dark:bg-coal-raised dark:hover:border-iris-400/40"
             >
               <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-transform group-hover:scale-110 ${tint}`}>
                 <Icon size={16} />
               </span>
-              <span className="min-w-0 truncate text-[13px] font-semibold text-ink-800 dark:text-neutral-100">{label}</span>
+              <span className="min-w-0 break-words text-[13px] font-semibold leading-tight text-ink-800 dark:text-neutral-100">{label}</span>
             </button>
           ))}
         </div>
       </section>
 
       {/* Category tabs, with unread badges */}
-      <div className="px-4 pt-3">
+      <div className="sidebar-gutter pt-3">
         <div className="flex gap-1 rounded-xl bg-fog-100 p-1 dark:bg-coal-raised" role="tablist">
           {FILTERS.map(({ id, label, icon: Icon }) => {
             const active = activeFilter === id;
@@ -270,7 +262,7 @@ function Sidebar({
                 <Icon size={14} />
                 <span>{label}</span>
                 {unread > 0 && !active && (
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-ember-500" aria-label={`${unread} unread`} />
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-ember-500 dark:bg-iris-500" aria-label={`${unread} unread`} />
                 )}
               </button>
             );
@@ -279,15 +271,15 @@ function Sidebar({
       </div>
 
       {/* Room list */}
-      <nav className="scroll-thin mt-3 flex-1 overflow-y-auto px-4 pb-[calc(var(--safe-bottom)+1rem)]" aria-label="Conversations">
+      <nav className="scroll-thin mt-3 min-h-0 flex-1 overflow-y-auto sidebar-gutter pb-[calc(var(--safe-bottom)+1rem)]" aria-label="Conversations">
         {hasQuery && people.length > 0 && <div className="mb-4"><p className="mb-2 text-xs font-semibold text-ink-600 dark:text-neutral-300">People</p><ul className="space-y-2">{people.map((person) => <li key={person.id}><button type="button" onClick={() => { searchDirectMessage?.(person.username); onClose?.(); }} className="flex w-full items-center gap-3 rounded-xl bg-fog-100 p-2.5 text-left dark:bg-coal-raised"><Avatar avatar={person.avatar} size={32} /><span className="min-w-0"><span className="block truncate text-sm font-semibold">{person.displayName}</span><span className="block truncate text-xs text-ink-600 dark:text-neutral-300">@{person.username}</span></span></button></li>)}</ul></div>}
         {hasQuery && searchError && <p role="alert" className="mb-3 text-xs text-red-500">Couldn't complete search. Please try again.</p>}
-        {hasQuery && messageResults.length > 0 && <div className="mb-4"><p className="mb-2 text-xs font-semibold text-ink-600 dark:text-neutral-300">Messages</p><ul className="space-y-2">{messageResults.map((message) => <li key={message._id}><button type="button" onClick={() => { const room = rooms.find((item) => item.name === message.room); if (room) { joinRoom(room); onClose?.(); } }} className="block w-full rounded-xl bg-fog-100 p-3 text-left dark:bg-coal-raised"><span className="block truncate text-xs font-semibold text-iris-600 dark:text-iris-300">{rooms.find((item) => item.name === message.room)?.displayName || message.room} · {message.user}</span><span className="block truncate text-sm">{message.text}</span></button></li>)}</ul></div>}
+        {hasQuery && messageResults.length > 0 && <div className="mb-4"><p className="mb-2 text-xs font-semibold text-ink-600 dark:text-neutral-300">Messages</p><ul className="space-y-2">{messageResults.map((message) => <li key={message._id}><button type="button" onClick={() => { const room = rooms.find((item) => item.name === message.room); if (room) { joinRoom(room); onClose?.(); } }} className="block w-full rounded-xl bg-fog-100 p-3 text-left dark:bg-coal-raised"><span className="block truncate text-xs font-semibold text-iris-600 dark:text-iris-300">{chatTitle(rooms.find((item) => item.name === message.room))} · {message.user}</span><span className="block truncate text-sm">{message.text}</span></button></li>)}</ul></div>}
         {filteredRooms.length > 0 ? (
-          <ul className="space-y-2">{filteredRooms.map(renderRow)}</ul>
+          <ul className="space-y-2 dark:space-y-0 dark:divide-y dark:divide-white/10">{filteredRooms.map(renderRow)}</ul>
         ) : (
           <div className="flex flex-col items-center justify-center px-1 py-3 text-center">
-            <p className="text-sm font-semibold">{hasQuery ? "No matching conversations" : activeFilter === "private" ? "No private rooms yet" : "No direct chats yet"}</p>
+            <p className="text-sm font-semibold">{hasQuery ? "No matching conversations" : activeFilter === "private" ? "No private groups yet" : "No direct chats yet"}</p>
 
             {hasQuery && <p className="mt-1 text-xs text-ink-600/75 dark:text-neutral-300/80">Try another search term.</p>}
           </div>
