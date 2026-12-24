@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { FiFileText, FiImage, FiMic } from "react-icons/fi";
 import { cachedAttachment, loadCachedAttachment } from "../lib/attachmentCache";
 
-export default function ReplyPreview({ reply, original, accountId, mine, inset }) {
+export default function ReplyPreview({ reply, original, accountId, mine }) {
   const [thumbnail, setThumbnail] = useState("");
   const [cachedImage, setCachedImage] = useState(null);
   const deleted = reply.text === "Message deleted" || original?.deleted;
@@ -26,7 +26,7 @@ export default function ReplyPreview({ reply, original, accountId, mine, inset }
   const voice = !deleted && original?.voice?.id;
   const Icon = image ? FiImage : file ? FiFileText : voice ? FiMic : null;
   const text = deleted ? "Message deleted" : image ? original.text || "Photo" : file ? original.text || original.attachment.name || "File" : voice ? "Voice message" : reply.text || "Message";
-  return <div className={`mb-1.5 flex min-w-0 overflow-hidden rounded-lg border-l-[3px] ${inset ? "mt-1 max-w-full" : "-mx-2.5 w-[calc(100%+1.25rem)] max-w-none"} ${mine ? "border-iris-300 bg-black/15" : "border-iris-500 bg-fog-100 dark:bg-black/25"}`}>
+  return <div className={`mb-1 flex w-full min-w-0 max-w-full overflow-hidden rounded-xl border-l-[3px] ${mine ? "border-iris-300 bg-black/15" : "border-iris-500 bg-fog-100 dark:bg-black/25"}`}>
     <div className="min-w-0 flex-1 px-2.5 py-1.5 text-xs">
       {!deleted && reply.user && <span className={`block truncate font-bold ${mine ? "text-white" : "text-iris-600 dark:text-iris-300"}`}>{reply.user}</span>}
       <span className="mt-0.5 flex min-w-0 items-center gap-1 opacity-80">{Icon && <Icon className="shrink-0" size={13} />}<span className="truncate">{text}</span></span>

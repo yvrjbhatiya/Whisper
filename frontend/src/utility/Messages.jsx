@@ -345,6 +345,7 @@ function Messages({
                 ? String(msg.userId) === String(userId)
                 : msg.user === user;
               const quickForward = !msg.deleted && !msg.pendingState && onForwardMessage && (msg.attachment?.id || /https?:\/\//i.test(msg.text || ""));
+              const cardMessage = Boolean(msg.attachment?.id || msg.replyTo?.id || /https?:\/\//i.test(msg.text || ""));
 
               const prev = visibleMessages[i - 1];
               const next = visibleMessages[i + 1];
@@ -581,14 +582,14 @@ function Messages({
                             });
                           }}
                           title="Tap for actions; hold or right-click to react"
-                          className={`animate-pop relative flex max-w-full flex-col text-left text-[15px] leading-[1.45] transition-colors duration-200 ${msg.attachment?.id ? `overflow-hidden p-1 ${msg.attachment.mimeType?.startsWith("image/") ? "" : "w-[278px]"}` : /https?:\/\//i.test(msg.text || "") ? "px-2 py-2" : "px-3.5 py-2"} ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
+                          className={`animate-pop relative flex max-w-full flex-col text-left text-[15px] leading-[1.45] transition-colors duration-200 ${cardMessage ? `overflow-hidden p-1 ${msg.attachment?.id && !msg.attachment.mimeType?.startsWith("image/") ? "w-[278px]" : ""}` : "px-3.5 py-2"} ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
                             mine
                               ? "bg-iris-600 text-white"
                               : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-100"
                           } ${"cursor-pointer active:scale-[0.99]"}`}
                         >
                           {msg.forwarded && (
-                            <span className={`mb-1 text-xs italic opacity-75 ${msg.attachment?.id ? "px-3 pt-2" : ""}`}>
+                            <span className={`mb-1 text-xs italic opacity-75 ${cardMessage ? "px-2 pt-1" : ""}`}>
                               Forwarded
                             </span>
                           )}
@@ -600,7 +601,7 @@ function Messages({
                                   openProfile();
                                 }
                               }}
-                              className={`mb-0.5 truncate text-xs font-bold tracking-wide ${msg.attachment?.id ? "px-3 pt-2" : ""} ${
+                              className={`mb-0.5 truncate text-xs font-bold tracking-wide ${cardMessage ? "px-2 pt-1" : ""} ${
                                 canOpenProfile
                                   ? "cursor-pointer hover:underline"
                                   : ""
@@ -617,7 +618,7 @@ function Messages({
                           )}
 
                           {msg.replyTo?.id && (
-                            <ReplyPreview reply={msg.replyTo} original={messages.find((item) => String(item._id) === String(msg.replyTo.id))} accountId={userId} mine={mine} inset={Boolean(msg.attachment?.id)} />
+                            <ReplyPreview reply={msg.replyTo} original={messages.find((item) => String(item._id) === String(msg.replyTo.id))} accountId={userId} mine={mine} />
                           )}
 
                           {msg.attachment?.id ? (
@@ -641,16 +642,16 @@ function Messages({
                             </>
                           ) : msg.voice?.id ? (
                             <>
-                              <VoiceMessage
+                              <div className={cardMessage ? "px-2" : ""}><VoiceMessage
                                 id={msg.voice.id}
                                 duration={msg.voice.duration}
                                 token={token}
                                 accountId={userId}
                                 mine={mine}
                                 avatar={profile?.avatar}
-                              />
+                              /></div>
                               <span
-                                className={`mt-0.5 inline-flex items-center gap-1 self-end whitespace-nowrap text-[11px] leading-none ${
+                                className={`mt-0.5 inline-flex items-center gap-1 self-end whitespace-nowrap text-[11px] leading-none ${cardMessage ? "px-2 pb-1" : ""} ${
                                   mine
                                     ? "text-white/85"
                                     : "text-ink-600/75 dark:text-neutral-300/80"
@@ -661,8 +662,8 @@ function Messages({
                               </span>
                             </>
                           ) : (
-                            <span className="whitespace-pre-wrap break-words">
-                              <MessageText text={msg.text} mine={mine} preview mentionMembers={mentionMembers} onMention={onOpenProfile} />
+                            <span className="block min-w-0 whitespace-pre-wrap break-words">
+                              <MessageText text={msg.text} mine={mine} preview mentionMembers={mentionMembers} onMention={onOpenProfile} insetText={cardMessage} />
 
                               <span
                                 className={`ml-2 inline-flex translate-y-[2px] items-center gap-1 whitespace-nowrap text-[11px] leading-none ${

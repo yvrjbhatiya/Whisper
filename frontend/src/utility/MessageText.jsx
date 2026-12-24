@@ -2,7 +2,7 @@ import { FiLink } from "react-icons/fi";
 
 const pattern = /https?:\/\/[^\s<>]+/gi;
 
-export default function MessageText({ text, mine = false, preview = false, mentionMembers = [], onMention }) {
+export default function MessageText({ text, mine = false, preview = false, mentionMembers = [], onMention, insetText = false }) {
   const matches = [...String(text || "").matchAll(pattern)];
   const clean = (value) => value.replace(/[.,!?;:)\]}]+$/, "");
   const first = matches[0] && clean(matches[0][0]);
@@ -36,7 +36,7 @@ export default function MessageText({ text, mine = false, preview = false, menti
   });
   addText(String(text || "").slice(position), position);
   return <>
-    {preview && hostname && <a href={first} target="_blank" rel="noopener noreferrer" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} className={`mb-1.5 flex min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-sm ${mine ? "bg-black/10" : "bg-fog-100 dark:bg-white/5"}`}><FiLink className="shrink-0" /><span className="min-w-0 truncate font-medium">{hostname}</span></a>}
-    <span className="whitespace-pre-wrap break-words">{parts}</span>
+    {preview && hostname && <a href={first} target="_blank" rel="noopener noreferrer" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} className={`mb-1 flex min-w-0 items-center gap-2 rounded-xl px-3 py-2 text-sm ${mine ? "bg-black/10" : "bg-fog-100 dark:bg-white/5"}`}><FiLink className="shrink-0" /><span className="min-w-0 truncate font-medium">{hostname}</span></a>}
+    <span className={`whitespace-pre-wrap break-words ${insetText ? "pl-2" : ""}`}>{parts}</span>
   </>;
 }

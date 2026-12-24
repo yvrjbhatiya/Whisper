@@ -85,7 +85,7 @@ export default function SettingsPage({
   const appVersion =
     Capacitor.getPlatform() === "android"
       ? version?.versionName
-      : import.meta.env.VITE_APP_VERSION || "2.0.3";
+      : import.meta.env.VITE_APP_VERSION || "2.0.4";
 
   useEffect(() => {
     if (section !== "privacy" || !blockedIds) return undefined;
@@ -531,9 +531,6 @@ export default function SettingsPage({
                         ? `v${String(appVersion).replace(/^v/i, "")}`
                         : "Unavailable",
                     ],
-                    ...(version?.versionCode
-                      ? [["Build", version.versionCode]]
-                      : []),
                   ].map(([label, value]) => (
                     <div
                       key={label}
