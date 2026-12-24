@@ -15,6 +15,8 @@ import { GoShareAndroid } from "react-icons/go";
 import Avatar from "./Avatar";
 import VoiceMessage from "./VoiceMessage";
 import AttachmentMessage from "./AttachmentMessage";
+import MessageText from "./MessageText";
+import ReplyPreview from "./ReplyPreview";
 import { colorFor, formatTime, dayLabel } from "../lib/config";
 import { groupActivityText } from "../lib/groupActivity";
 
@@ -70,6 +72,7 @@ function Messages({
   onCopy,
   onHideMessage,
   profiles = {},
+  mentionMembers = [],
   onEnsureProfiles,
   onOpenProfile,
   token,
@@ -341,6 +344,7 @@ function Messages({
               const mine = msg.userId
                 ? String(msg.userId) === String(userId)
                 : msg.user === user;
+              const quickForward = !msg.deleted && !msg.pendingState && onForwardMessage && (msg.attachment?.id || /https?:\/\//i.test(msg.text || ""));
 
               const prev = visibleMessages[i - 1];
               const next = visibleMessages[i + 1];
@@ -454,7 +458,9 @@ function Messages({
                     {/* Message content */}
                     <div
                       className={`relative flex min-w-0 flex-col ${!msg.deleted && activeReactions.length ? "mb-7 min-w-[120px]" : ""} ${
-                        !mine && isDirect
+                        quickForward
+                          ? "max-w-[calc(100%-44px)] sm:max-w-[70%]"
+                          : !mine && isDirect
                           ? "max-w-[calc(100%-16px)] sm:max-w-[75%]"
                           : "max-w-[calc(100%-40px)] sm:max-w-[75%]"
                       } ${mine ? "items-end" : "items-start"}`}
@@ -575,14 +581,14 @@ function Messages({
                             });
                           }}
                           title="Tap for actions; hold or right-click to react"
-                          className={`animate-pop relative flex max-w-full flex-col px-3.5 py-2 text-left text-[15px] leading-[1.45] transition-colors duration-200 ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
+                          className={`animate-pop relative flex max-w-full flex-col text-left text-[15px] leading-[1.45] transition-colors duration-200 ${msg.attachment?.id ? `overflow-hidden p-1 ${msg.attachment.mimeType?.startsWith("image/") ? "" : "w-[278px]"}` : /https?:\/\//i.test(msg.text || "") ? "px-2 py-2" : "px-3.5 py-2"} ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
                             mine
                               ? "bg-iris-600 text-white"
                               : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-100"
                           } ${"cursor-pointer active:scale-[0.99]"}`}
                         >
                           {msg.forwarded && (
-                            <span className="mb-1 text-xs italic opacity-75">
+                            <span className={`mb-1 text-xs italic opacity-75 ${msg.attachment?.id ? "px-3 pt-2" : ""}`}>
                               Forwarded
                             </span>
                           )}
@@ -594,7 +600,7 @@ function Messages({
                                   openProfile();
                                 }
                               }}
-                              className={`mb-0.5 truncate text-xs font-bold tracking-wide ${
+                              className={`mb-0.5 truncate text-xs font-bold tracking-wide ${msg.attachment?.id ? "px-3 pt-2" : ""} ${
                                 canOpenProfile
                                   ? "cursor-pointer hover:underline"
                                   : ""
@@ -611,16 +617,7 @@ function Messages({
                           )}
 
                           {msg.replyTo?.id && (
-                            <div
-                              className={`mb-1.5 border-l-2 pl-2 text-xs ${mine ? "border-white/60 text-white/80" : "border-iris-400 text-ink-600 dark:text-neutral-300"}`}
-                            >
-                              <span className="block font-semibold">
-                                {msg.replyTo.user}
-                              </span>
-                              <span className="block truncate">
-                                {msg.replyTo.text}
-                              </span>
-                            </div>
+                            <ReplyPreview reply={msg.replyTo} original={messages.find((item) => String(item._id) === String(msg.replyTo.id))} accountId={userId} mine={mine} inset={Boolean(msg.attachment?.id)} />
                           )}
 
                           {msg.attachment?.id ? (
@@ -634,9 +631,9 @@ function Messages({
                                 onCopy={() => onCopy(msg)}
                                 onRequestDelete={() => setDeleteTarget(msg)}
                               />
-                              {msg.text && <span className="mt-1 max-w-full whitespace-pre-wrap break-words">{msg.text}</span>}
+                              {msg.text && <span className="mt-1 max-w-full px-3"><MessageText text={msg.text} mine={mine} mentionMembers={mentionMembers} onMention={onOpenProfile} /></span>}
                               <span
-                                className={`mt-1 inline-flex items-center gap-1 self-end whitespace-nowrap text-[11px] leading-none ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}
+                                className={`mt-1 inline-flex items-center gap-1 self-end whitespace-nowrap px-3 pb-2 text-[11px] leading-none ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}
                               >
                                 {formatTime(msg.timestamp)}
                                 {mine && <Ticks msg={msg} />}
@@ -650,6 +647,7 @@ function Messages({
                                 token={token}
                                 accountId={userId}
                                 mine={mine}
+                                avatar={profile?.avatar}
                               />
                               <span
                                 className={`mt-0.5 inline-flex items-center gap-1 self-end whitespace-nowrap text-[11px] leading-none ${
@@ -664,7 +662,7 @@ function Messages({
                             </>
                           ) : (
                             <span className="whitespace-pre-wrap break-words">
-                              <span>{msg.text}</span>
+                              <MessageText text={msg.text} mine={mine} preview mentionMembers={mentionMembers} onMention={onOpenProfile} />
 
                               <span
                                 className={`ml-2 inline-flex translate-y-[2px] items-center gap-1 whitespace-nowrap text-[11px] leading-none ${
@@ -743,6 +741,11 @@ function Messages({
                               {reactionCount}
                             </span>
                           )}
+                        </button>
+                      )}
+                      {quickForward && (
+                        <button type="button" aria-label="Forward message" title="Forward" onClick={(event) => { event.stopPropagation(); onForwardMessage(msg); }} className={`absolute top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-fog-100 text-ink-600 shadow-sm dark:bg-coal-raised dark:text-neutral-200 ${mine ? "-left-10" : "-right-10"}`}>
+                          <GoShareAndroid size={19} />
                         </button>
                       )}
                     </div>

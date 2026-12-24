@@ -220,8 +220,8 @@ io.on("connection", (socket) => {
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     let replyTo;
     if (data.message.replyToId) {
-      const original = await Message.findOne({ _id: data.message.replyToId, room: room.roomName }).select("user text voice deleted");
-      if (original) replyTo = { id: original._id, user: original.user, text: original.deleted ? "Message deleted" : (original.text || (original.voice ? "Voice message" : "Message")) };
+      const original = await Message.findOne({ _id: data.message.replyToId, room: room.roomName }).select("user text voice attachment deleted");
+      if (original) replyTo = { id: original._id, user: original.deleted ? "" : original.user, text: (original.deleted ? "Message deleted" : (original.text || (original.attachment?.id ? (original.attachment.mimeType?.startsWith("image/") ? "Photo" : original.attachment.name || "File") : original.voice?.id ? "Voice message" : "Message"))).slice(0, 220) };
     }
     const newMessage = new Message({
       user: socket.data.user.username,

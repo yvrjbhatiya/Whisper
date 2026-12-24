@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FiPlay, FiPause, FiAlertCircle } from "react-icons/fi";
+import { FiPlay, FiPause, FiAlertCircle, FiMic } from "react-icons/fi";
+import Avatar from "./Avatar";
 import { API_URL } from "../lib/config";
 import { cacheAttachment, loadCachedAttachment } from "../lib/attachmentCache";
 import { notify } from "../lib/notify";
@@ -13,17 +14,19 @@ const clock = (seconds) => {
 // Only one voice message plays at a time.
 let activeAudio = null;
 
-function VoiceMessage({ id, duration = 0, token, accountId, mine }) {
+function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar }) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0); // 0..1
   const [current, setCurrent] = useState(0);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [waveform, setWaveform] = useState(null);
 
   const rootRef = useRef(null);
   const audioRef = useRef(null);
   const urlRef = useRef(null);
   const loadingRef = useRef(null); // in-flight download promise
+  const mountedRef = useRef(true);
 
   const total = audioRef.current?.duration && Number.isFinite(audioRef.current.duration)
     ? audioRef.current.duration
@@ -42,6 +45,27 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine }) {
       return blob;
     })
       .then((blob) => {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+          let context;
+          try {
+            context = new AudioContextClass();
+            blob.arrayBuffer().then((bytes) => context.decodeAudioData(bytes)).then((decoded) => {
+              const samples = decoded.getChannelData(0);
+              const bars = Array.from({ length: 36 }, (_, i) => {
+                const start = Math.floor(i * samples.length / 36);
+                const end = Math.floor((i + 1) * samples.length / 36);
+                let peak = 0;
+                const stride = Math.max(1, Math.floor((end - start) / 300));
+                for (let j = start; j < end; j += stride) peak = Math.max(peak, Math.abs(samples[j]));
+                return peak;
+              });
+              const peak = Math.max(...bars, 0.01);
+              if (mountedRef.current) setWaveform(bars.map((value) => Math.max(4, Math.round(4 + 22 * value / peak))));
+            }).catch(() => {}).finally(() => context.close().catch(() => {}));
+          } catch { context?.close().catch(() => {}); }
+        }
+        if (!mountedRef.current) return null;
         const url = URL.createObjectURL(blob);
         urlRef.current = url;
         const audio = new Audio(url);
@@ -94,10 +118,14 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine }) {
   }, [load]);
 
   useEffect(
-    () => () => {
+    () => {
+      mountedRef.current = true;
+      return () => {
+      mountedRef.current = false;
       audioRef.current?.pause();
       if (activeAudio === audioRef.current) activeAudio = null;
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      };
     },
     [],
   );
@@ -118,22 +146,28 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine }) {
       setLoading(false);
     }
 
+    if (!audio) return;
     if (!audio.paused) return audio.pause();
     if (activeAudio && activeAudio !== audio) activeAudio.pause();
     activeAudio = audio;
     audio.play().catch(() => setFailed(true));
   };
 
-  const seek = (e) => {
+  const seek = async (e) => {
     e.stopPropagation();
-    const audio = audioRef.current;
-    if (!audio || !Number.isFinite(audio.duration)) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    audio.currentTime = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) * audio.duration;
+    const value = Number(e.target.value) / 100;
+    try {
+      const audio = audioRef.current || await load();
+      const length = Number.isFinite(audio?.duration) && audio.duration > 0 ? audio.duration : duration;
+      if (!audio || !length) return;
+      audio.currentTime = value * length;
+      setCurrent(audio.currentTime);
+      setProgress(value);
+    } catch { setFailed(true); }
   };
 
   return (
-    <div ref={rootRef} className="flex w-[min(220px,60vw)] max-w-full items-center gap-2.5 py-0.5">
+    <div ref={rootRef} className="flex w-[min(270px,65vw)] max-w-full items-center gap-2 py-1">
       <button
         type="button"
         onClick={toggle}
@@ -154,29 +188,19 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine }) {
       </button>
 
       <div className="min-w-0 flex-1">
-        <div
-          onClick={seek}
-          role="slider"
-          aria-label="Seek"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(progress * 100)}
-          className="relative flex h-5 cursor-pointer items-center"
-        >
-          <div className={`h-1 w-full rounded-full ${mine ? "bg-white/30" : "bg-fog-300 dark:bg-white/20"}`}>
-            <div
-              className={`h-full rounded-full ${mine ? "bg-white" : "bg-iris-600 dark:bg-iris-300"}`}
-              style={{ width: `${progress * 100}%` }}
-            />
+        <div className="relative flex h-8 items-center">
+          <div aria-hidden="true" className="flex h-7 w-full items-center justify-between gap-px overflow-hidden">
+            {(waveform || Array(36).fill(5)).map((height, index) => <span key={index} className={`min-w-0 flex-1 rounded-full ${index / 36 < progress ? (mine ? "bg-white" : "bg-iris-600 dark:bg-iris-300") : (mine ? "bg-white/40" : "bg-ink-400/60 dark:bg-white/35")}`} style={{ height }} />)}
           </div>
-          <span
-            className={`absolute h-3 w-3 -translate-x-1/2 rounded-full shadow ${mine ? "bg-white" : "bg-iris-600 dark:bg-iris-300"}`}
-            style={{ left: `${progress * 100}%` }}
-          />
+          <input type="range" min="0" max="100" value={Math.round(progress * 100)} onChange={seek} onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} aria-label="Seek voice message" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
         </div>
         <span className={`text-[11px] leading-none tabular-nums ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}>
           {failed ? "Can't play" : clock(playing || current ? current : total)}
         </span>
+      </div>
+      <div className="relative shrink-0">
+        <Avatar avatar={avatar} size={42} />
+        <span className="absolute -bottom-0.5 -left-1 grid h-5 w-5 place-items-center rounded-full bg-white text-iris-600 dark:bg-coal-raised dark:text-iris-300"><FiMic size={12} /></span>
       </div>
     </div>
   );

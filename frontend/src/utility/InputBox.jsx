@@ -3,6 +3,7 @@ import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2, FiCornerUpLeft
 import socket from "../socket";
 import { notify } from "../lib/notify";
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import Avatar from "./Avatar";
 
 const MicrophonePermission = registerPlugin("MicrophonePermission");
 
@@ -26,7 +27,7 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onFileConfirmed }) {
+function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onFileConfirmed, mentionMembers = [] }) {
   const [message, setMessage] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
   const [pickerTheme, setPickerTheme] = useState("light");
@@ -36,6 +37,20 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
   const [slide, setSlide] = useState(0); // negative px while sliding left
   const [fileTransfer, setFileTransfer] = useState(null);
   const [uploadPreview, setUploadPreview] = useState("");
+  const [mention, setMention] = useState(null);
+  const updateMention = (value, cursor) => {
+    const match = value.slice(0, cursor).match(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/);
+    setMention(match && mentionMembers.length ? { query: match[1], start: cursor - match[1].length - 1, end: cursor } : null);
+  };
+  const selectMention = (member) => {
+    if (!mention) return;
+    const insert = `@${member.username} `;
+    setMessage((value) => value.slice(0, mention.start) + insert + value.slice(mention.end));
+    const cursor = mention.start + insert.length;
+    setMention(null);
+    requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(cursor, cursor); });
+  };
+  const mentionMatches = mention ? mentionMembers.filter((member) => `${member.username} ${member.displayName || ""}`.toLowerCase().includes(mention.query.toLowerCase())).slice(0, 6) : [];
 
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
@@ -379,6 +394,7 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
     const clientMessageId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     onSendMessage?.({ text, room: currentRoom, replyToId, clientMessageId }, replying);
     setMessage("");
+    setMention(null);
     onCancelReply?.();
     setShowEmoji(false);
     textareaRef.current?.focus();
@@ -442,6 +458,9 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
   return (
     <div className="shrink-0 select-none bg-[#f2f2f2] page-gutter pt-2 pb-[calc(var(--safe-bottom)+0.75rem)] dark:bg-coal">
       <div className="mx-auto max-w-3xl">
+        {mention && mentionMatches.length > 0 && <div role="listbox" aria-label="Group members" className="scroll-thin mb-2 max-h-52 overflow-y-auto rounded-2xl border border-fog-200 bg-white p-1 shadow-lg dark:border-white/10 dark:bg-coal-raised">
+          {mentionMatches.map((member) => <button type="button" role="option" aria-selected="false" key={member.id || member._id} onMouseDown={(event) => event.preventDefault()} onClick={() => selectMention(member)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-fog-100 dark:hover:bg-white/10"><Avatar avatar={member.avatar} size={32} /><span className="min-w-0"><span className="block truncate text-sm font-semibold">{member.displayName || member.username}</span><span className="block truncate text-xs text-ink-500 dark:text-neutral-400">@{member.username}</span></span></button>)}
+        </div>}
         {clipboard.status && <p role="status" className="mb-1 text-center text-xs text-ink-600 dark:text-neutral-300">{clipboard.status}</p>}
         {clipboard.copiedFile && !fileTransfer && !editing && !recording && (
           <div className="mb-2 flex min-w-0 items-center rounded-2xl bg-white px-2 dark:bg-coal-raised">
@@ -480,7 +499,7 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
         {replying && !editing && !recording && (
           <div className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
             <FiCornerUpLeft size={14} className="shrink-0" />
-            <span className="flex-1 truncate text-sm font-medium">Replying to: {replying.text || (replying.voice ? "Voice message" : "Message")}</span>
+            <span className="flex-1 truncate text-sm font-medium">Replying to: {replying.text || (replying.attachment?.id ? (replying.attachment.mimeType?.startsWith("image/") ? "Photo" : replying.attachment.name || "File") : replying.voice?.id ? "Voice message" : "Message")}</span>
             <button type="button" onMouseDown={keepFocus} onClick={onCancelReply} aria-label="Cancel reply" className="grid h-7 w-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10"><FiX size={16} /></button>
           </div>
         )}
@@ -565,11 +584,13 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
                   value={message}
                   enterKeyHint="send"
                   autoComplete="off"
-                  onChange={(e) => { setMessage(e.target.value); signalTyping(); }}
+                  onChange={(e) => { setMessage(e.target.value); updateMention(e.target.value, e.target.selectionStart); signalTyping(); }}
+                  onSelect={(e) => updateMention(e.currentTarget.value, e.currentTarget.selectionStart)}
                   onPaste={paste}
                   onFocus={() => { setShowEmoji(false); signalTyping(); }}
                   onBlur={stopTyping}
                   onKeyDown={(e) => {
+                    if (e.key === "Escape" && mention) { e.preventDefault(); setMention(null); return; }
                     if (e.key === "Escape" && editing) resetEditing();
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();

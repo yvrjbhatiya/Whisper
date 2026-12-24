@@ -1473,7 +1473,7 @@ function Chat({
   };
 
   const sendImmediateMessage = (payload, reply) => {
-    const message = { ...payload, _id: `pending-${payload.clientMessageId}`, user: username, userId: user.id, timestamp: new Date().toISOString(), readBy: [user.id], deliveredTo: [], ...(reply && { replyTo: { id: reply._id, user: reply.user, text: reply.text || (reply.voice ? "Voice message" : "Message") } }) };
+    const message = { ...payload, _id: `pending-${payload.clientMessageId}`, user: username, userId: user.id, timestamp: new Date().toISOString(), readBy: [user.id], deliveredTo: [], ...(reply && { replyTo: { id: reply._id, user: reply.user, text: reply.text || (reply.attachment?.id ? (reply.attachment.mimeType?.startsWith("image/") ? "Photo" : reply.attachment.name || "File") : reply.voice?.id ? "Voice message" : "Message") } }) };
     transmitMessage(message);
   };
 
@@ -1494,6 +1494,10 @@ function Chat({
   const activeRoom = rooms.find((room) => room.name === currentRoom);
   const activeRoomIsDirect = activeRoom ? isDirectRoom(activeRoom) : String(currentRoom).startsWith("dm-");
   const activeRoomName = activeRoom?.name;
+  const activeMemberIds = !activeRoomIsDirect ? (activeRoom?.memberIds || []).map(String).join(",") : "";
+  useEffect(() => {
+    if (activeMemberIds) ensureProfiles(activeMemberIds.split(","));
+  }, [activeMemberIds, ensureProfiles]);
 
   useEffect(() => {
     if (currentRoom && activeRoomName && !activeRoomIsDirect) getRoomDetails(currentRoom).catch(() => {});
@@ -1921,6 +1925,7 @@ function Chat({
                 onHideMessage={hideMessage}
                 isDirect={activeRoomIsDirect}
                 profiles={allProfiles}
+                mentionMembers={activeRoomIsDirect ? [] : (activeRoom?.memberIds || []).map((id) => allProfiles[String(id)]).filter((member) => member?.username)}
                 onEnsureProfiles={ensureProfiles}
                 onOpenProfile={async (id, profile) => {
                   if (activeRoomIsDirect) { setViewProfileId(id); return; }
@@ -1944,6 +1949,7 @@ function Chat({
               {activeRoom?.blockedByYou || activeRoom?.blockedByPeer || activeRoom?.canSend === false ? <div role="status" className="border-t border-fog-200 bg-white page-content text-center text-sm text-ink-500 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-400">{activeRoom?.blockedByYou ? "You blocked this user. Unblock them to send messages." : activeRoom?.blockedByPeer ? "This user blocked you. You can't send messages." : "You cannot send messages in this group."}</div> : <InputBox
                 key={currentRoom}
                 currentRoom={currentRoom}
+                mentionMembers={activeRoomIsDirect ? [] : (activeRoom?.memberIds || []).map((id) => allProfiles[String(id)]).filter((member) => member?.username && String(member.id || member._id) !== String(user?.id))}
                 clipboard={clipboard}
                 onLeave={leaveRoom}
                 editing={editingMessage}
