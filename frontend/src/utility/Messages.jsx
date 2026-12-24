@@ -363,7 +363,7 @@ function Messages({
 
               const canOpenProfile = Boolean(msg.userId && onOpenProfile);
               const openProfile = () =>
-                canOpenProfile && onOpenProfile(msg.userId);
+                canOpenProfile && onOpenProfile(msg.userId, { ...profile, id: msg.userId, username: profile?.username || msg.user, displayName: profile?.displayName || msg.user });
 
               const sameSender = (a, b) =>
                 Boolean(
@@ -634,6 +634,7 @@ function Messages({
                                 onForward={() => onForwardMessage?.(msg)}
                                 onRequestDelete={() => setDeleteTarget(msg)}
                               />
+                              {msg.text && <span className="mt-1 max-w-full whitespace-pre-wrap break-words">{msg.text}</span>}
                               <span
                                 className={`mt-1 inline-flex items-center gap-1 self-end whitespace-nowrap text-[11px] leading-none ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}
                               >
@@ -732,7 +733,7 @@ function Messages({
                               mode: "reactionDetails",
                             });
                           }}
-                          className="absolute -bottom-5 right-1 z-10 inline-flex min-h-7 max-w-[min(100%,280px)] items-center gap-0.5 overflow-hidden rounded-full border border-fog-200 bg-white px-2 py-0.5 text-sm leading-none shadow-sm dark:border-white/10 dark:bg-coal-raised"
+                          className="absolute -bottom-5 left-1 z-10 inline-flex min-h-7 max-w-[min(100%,280px)] items-center gap-0.5 overflow-hidden rounded-full border border-fog-200 bg-white px-2 py-0.5 text-sm leading-none shadow-sm dark:border-white/10 dark:bg-coal-raised"
                         >
                           {activeReactions.slice(0, 3).map((reaction) => (
                             <span key={reaction.emoji}>{reaction.emoji}</span>
@@ -977,7 +978,7 @@ function Messages({
                   className="absolute flex animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
                   style={{
                     top,
-                    right,
+                    ...(mode === "reactions" ? { left: Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.left)) } : { right }),
                     ...(mode === "reactions" ? { width: menuWidth } : {}),
                   }}
                 >

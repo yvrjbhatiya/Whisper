@@ -91,6 +91,17 @@ test("group changes record activity only when the change succeeds", async () => 
   assert.equal(activity.length, 1);
 });
 
+test("group activity uses usernames instead of display names", async () => {
+  activity.length = 0;
+  const room = makeRoom(); Room.findOne = async () => room;
+  User.findById = () => ({ select: async () => ({ username: "target_user", displayName: "Target Name" }) });
+  const req = request("owner", { isAdmin: true }, "member");
+  req.user.username = "owner_user";
+  req.user.displayName = "Owner Name";
+  await controller.setAdmin(req, response());
+  assert.equal(activity[0].text, "owner_user made target_user an admin");
+});
+
 test("Android push identifies the conversation and never includes message content", () => {
   const sender = { displayName: "Alice", username: "alice" };
   assert.deepEqual(pushNotification({ isDirect: true }, sender, "android"), { title: "Alice", body: "New message" });

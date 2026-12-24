@@ -346,6 +346,9 @@ io.on("connection", (socket) => {
     const file = data?.file;
     const name = String(data?.name || "file").replace(/[\\/\r\n]/g, "_").slice(0, 120);
     const mimeType = String(data?.mimeType || "").toLowerCase().split(";")[0].slice(0, 100);
+    if (data?.caption != null && typeof data.caption !== "string") return reject("Enter a valid caption.");
+    const caption = (data?.caption || "").trim();
+    if (caption.length > 2000) return reject("Captions can be at most 2000 characters.");
     const allowed = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"]);
     if (!Buffer.isBuffer(file) || !file.length || file.length > MAX_BYTES || !allowed.has(mimeType)) return reject("Send an image, PDF, or text file up to 3 MB.");
     const room = await Room.findOne({ roomName: data?.room });
@@ -368,7 +371,7 @@ io.on("connection", (socket) => {
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const attachment = await Attachment.create({ room: room.roomName, userId: socket.data.user._id, data: file, name, mimeType, size: file.length });
     let newMessage;
-    try { newMessage = await Message.create({ user: socket.data.user.username, userId: socket.data.user._id, clientMessageId, text: "", attachment: { id: attachment._id, name, mimeType, size: file.length }, timestamp: new Date(), room: room.roomName, deliveredTo: [], readBy: [socket.data.user._id] }); }
+    try { newMessage = await Message.create({ user: socket.data.user.username, userId: socket.data.user._id, clientMessageId, text: caption, attachment: { id: attachment._id, name, mimeType, size: file.length }, timestamp: new Date(), room: room.roomName, deliveredTo: [], readBy: [socket.data.user._id] }); }
     catch (error) {
       await Attachment.deleteOne({ _id: attachment._id });
       if (error.code === 11000 && clientMessageId) {
@@ -381,9 +384,9 @@ io.on("connection", (socket) => {
     io.to(chatRoom(room.roomName)).emit("message", newMessage);
     recipients.forEach((id) => {
       io.to(userRoom(id)).emit("message", newMessage);
-      io.to(userRoom(id)).emit("directNotification", { id: String(newMessage._id), room: newMessage.room, title: newMessage.user, text: mimeType.startsWith("image/") ? "📷 Photo" : `📎 ${name}`, timestamp: newMessage.timestamp });
+      io.to(userRoom(id)).emit("directNotification", { id: String(newMessage._id), room: newMessage.room, title: newMessage.user, text: caption || (mimeType.startsWith("image/") ? "📷 Photo" : `📎 ${name}`), timestamp: newMessage.timestamp });
     });
-    notifyPrivateMembers(room, newMessage, mimeType.startsWith("image/") ? "📷 Photo" : `📎 ${name}`, userId);
+    notifyPrivateMembers(room, newMessage, caption || (mimeType.startsWith("image/") ? "📷 Photo" : `📎 ${name}`), userId);
     sendPush(room, userId);
   });
 

@@ -217,7 +217,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
               return (
                 <li key={member.id} className="py-1.5">
                   <div className="flex min-w-0 items-center gap-2">
-                    <button type="button" onClick={() => onOpenProfile?.(member.id)} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2 text-left hover:bg-fog-50 dark:hover:bg-white/5">
+                    <button type="button" onClick={() => onOpenProfile?.(member.id, member, room)} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-2 text-left hover:bg-fog-50 dark:hover:bg-white/5">
                       <span className="shrink-0"><Avatar name={member.displayName} avatar={member.avatar} size={38} /></span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-semibold">{member.displayName || member.username}</span>

@@ -40,6 +40,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
   const fileRef = useRef(null);
+  const uploadInProgressRef = useRef(false);
 
   // Recording state lives in refs so pointer handlers never see stale values.
   const recorderRef = useRef(null);
@@ -340,11 +341,14 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
   };
 
   const uploadFile = async (transfer) => {
+    if (uploadInProgressRef.current) return;
     if (!socket.connected) return notify.error("Wait for the connection to come back, then try again.", { title: "Can't send right now", icon: "offline" });
+    uploadInProgressRef.current = true;
     setFileTransfer({ ...transfer, status: "sending" });
     try {
       const bytes = await transfer.file.arrayBuffer();
-      socket.timeout(30000).emit("sendAttachment", { room: transfer.room, file: bytes, name: transfer.file.name, mimeType: transfer.file.type, clientMessageId: transfer.id }, (error, result) => {
+      socket.timeout(30000).emit("sendAttachment", { room: transfer.room, file: bytes, name: transfer.file.name, mimeType: transfer.file.type, caption: transfer.caption || "", clientMessageId: transfer.id }, (error, result) => {
+        uploadInProgressRef.current = false;
         if (error || !result?.ok) {
           setFileTransfer({ ...transfer, status: "failed" });
           notify.error(result?.error || "Upload not confirmed. Tap retry.", { title: "File not confirmed" });
@@ -354,6 +358,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
         onFileConfirmed?.(result.message);
       });
     } catch {
+      uploadInProgressRef.current = false;
       setFileTransfer({ ...transfer, status: "failed" });
       notify.error("Couldn't read the selected file. Please try again.", { title: "File unavailable" });
     }
@@ -367,7 +372,7 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
     if (file.size > 3 * 1024 * 1024) return notify.error("This file exceeds the 3 MB limit. Choose a smaller file.", { title: "File too large" });
     if (!allowed.includes(file.type)) return notify.error("Choose a JPEG, PNG, WebP, GIF, PDF, or text file.", { title: "File not supported" });
     const id = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    uploadFile({ file, room: currentRoom, id });
+    setFileTransfer({ file, room: currentRoom, id, caption: "", status: "ready" });
   };
 
   // Buttons must not steal focus from the textarea, or the keyboard flickers/closes.
@@ -378,7 +383,10 @@ function InputBox({ currentRoom, onLeave, editing, onCancelEdit, onSubmitEdit, r
   return (
     <div className="shrink-0 select-none bg-[#f2f2f2] px-4 pt-2 pb-[calc(var(--safe-bottom)+0.75rem)] dark:bg-coal sm:px-6">
       <div className="mx-auto max-w-3xl">
-        {fileTransfer && fileTransfer.room === currentRoom && <div role="status" className="mb-2 flex items-center gap-3 rounded-xl border border-fog-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-coal-raised"><span className="relative grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-fog-100 dark:bg-white/10">{uploadPreview && <img src={uploadPreview} alt="" className="absolute inset-0 h-full w-full object-cover" />}<span className={`relative grid h-8 w-8 place-items-center rounded-full ${uploadPreview ? "bg-black/50 text-white" : ""} ${fileTransfer.status === "sending" ? "animate-spin border-2 border-iris-200 border-t-iris-600" : "border border-red-400 text-red-500"}`}>{fileTransfer.status === "failed" ? "!" : ""}</span></span><span className="min-w-0 flex-1 truncate">{fileTransfer.file.name}</span>{fileTransfer.status === "failed" ? <><button type="button" onClick={() => uploadFile(fileTransfer)} className="font-semibold text-iris-600 dark:text-iris-300">Retry</button><button type="button" aria-label="Dismiss file" onClick={() => setFileTransfer(null)} className="p-1"><FiX /></button></> : <span className="text-xs text-ink-600 dark:text-neutral-300">Sending…</span>}</div>}
+        {fileTransfer && fileTransfer.room === currentRoom && <div className="mb-2 space-y-2 rounded-xl border border-fog-200 bg-white p-3 text-sm dark:border-white/10 dark:bg-coal-raised">
+          <div className="flex items-center gap-3"><span className="relative grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-fog-100 dark:bg-white/10">{uploadPreview && <img src={uploadPreview} alt="" className="absolute inset-0 h-full w-full object-cover" />}{fileTransfer.status === "sending" && <span className="relative h-8 w-8 animate-spin rounded-full border-2 border-iris-200 border-t-iris-600" />}{!uploadPreview && fileTransfer.status !== "sending" && <FiPaperclip size={20} />}</span><span className="min-w-0 flex-1 truncate">{fileTransfer.file.name}</span>{fileTransfer.status !== "sending" && <button type="button" aria-label="Remove selected file" onClick={() => setFileTransfer(null)} className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-fog-100 dark:hover:bg-white/10"><FiX size={18} /></button>}</div>
+          <div className="flex items-end gap-2"><textarea rows={1} maxLength={MAX_LENGTH} value={fileTransfer.caption} disabled={fileTransfer.status !== "ready"} onChange={(event) => setFileTransfer((previous) => previous ? { ...previous, caption: event.target.value } : previous)} placeholder="Add a caption (optional)" aria-label="File caption" className="min-h-11 min-w-0 flex-1 resize-y rounded-xl border border-fog-200 bg-fog-50 px-3 py-2.5 text-base text-ink-900 outline-none focus:border-iris-500 disabled:opacity-70 dark:border-white/10 dark:bg-coal dark:text-white" />{fileTransfer.status === "sending" ? <span role="status" className="px-2 py-3 text-xs text-ink-600 dark:text-neutral-300">Sending…</span> : <button type="button" onClick={() => uploadFile(fileTransfer)} className="min-h-11 shrink-0 rounded-xl bg-iris-600 px-4 font-semibold text-white hover:bg-iris-500">{fileTransfer.status === "failed" ? "Retry" : "Send"}</button>}</div>
+        </div>}
         {editing && !recording && (
           <div className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
             <FiEdit2 size={14} className="shrink-0" />

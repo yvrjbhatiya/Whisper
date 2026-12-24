@@ -34,6 +34,7 @@ import { currentSessionToken, isFirebaseToken, reportUnauthorized, sessionIsInva
 import ContactPage from "../utility/ContactPage";
 import ConfirmationDialog from "../utility/ConfirmationDialog";
 import RoomMemberPage from "../utility/RoomMemberPage";
+import Modal from "../utility/Modal";
 import Avatar from "../utility/Avatar";
 import RoomIcon from "../utility/RoomIcon";
 import DirectMessageModal from "../utility/DirectMessageModal";
@@ -119,7 +120,7 @@ function Chat({
     readCache("whisperProfiles", {}),
   );
   const [viewProfileId, setViewProfileId] = useState(null);
-  const [profileRoom, setProfileRoom] = useState("");
+  const [groupMember, setGroupMember] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
   const [replyingTo, setReplyingTo] = useState(null);
   const [forwardingMessage, setForwardingMessage] = useState(null);
@@ -538,6 +539,7 @@ function Chat({
     };
 
     const onAccountDeleted = ({ userId }) => {
+      setGroupMember((previous) => String(previous?.id) === String(userId) ? null : previous);
       setProfiles((previous) => { const next = { ...previous }; delete next[String(userId)]; return next; });
       const removedDirect = roomsRef.current.filter((room) => room.isDirect && String(room.peerId) === String(userId));
       const removedNames = new Set(removedDirect.map((room) => room.name));
@@ -1008,6 +1010,8 @@ function Chat({
         setShowRequests(false);
       } else if (showDirectMessage) {
         setShowDirectMessage(false);
+      } else if (groupMember) {
+        setGroupMember(null);
       } else if (viewProfileId) {
         setViewProfileId(null);
       } else if (showJoinPrivate) {
@@ -1048,6 +1052,7 @@ function Chat({
       deletingChatForMe,
       showDirectMessage,
       showRequests,
+      groupMember,
       viewProfileId,
       showJoinPrivate,
       showCreate,
@@ -1122,7 +1127,7 @@ function Chat({
       .then((data) => {
         setShowDirectMessage(false);
         loadRooms();
-        if (data.status === "accepted") { setViewProfileId(null); setProfileRoom(""); enterRoom(data.room.name); }
+        if (data.status === "accepted") { setViewProfileId(null); setGroupMember(null); enterRoom(data.room.name); }
         else {
           loadRequests();
           setRequestsInitialTab(data.status === "incoming" ? "received" : "sent");
@@ -1144,7 +1149,7 @@ function Chat({
       const data = await apiFetch(`/api/rooms/${encodeURIComponent(request.name)}/request/${action}`, { method: "POST", token });
       await loadRequests();
       loadRooms();
-      if (action === "accept") { setShowRequests(false); setViewProfileId(null); setProfileRoom(""); enterRoom(data.room); }
+      if (action === "accept") { setShowRequests(false); setViewProfileId(null); setGroupMember(null); enterRoom(data.room); }
       else notify.success(action === "decline" ? "Request declined." : "Request cancelled.");
     } catch (error) { notify.fail(error, "Couldn't update the message request."); loadRequests(); }
     finally { setRequestBusy(""); }
@@ -1556,7 +1561,7 @@ function Chat({
               activeRoomIsDirect && activeRoom?.peerId ? (
                 <button
                   type="button"
-                  onClick={() => { setProfileRoom(""); setViewProfileId(activeRoom.peerId); }}
+                  onClick={() => setViewProfileId(activeRoom.peerId)}
                   title="View profile"
                   className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
                 >
@@ -1767,14 +1772,7 @@ function Chat({
         {/* Main content: only this area changes/scrolls */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {currentRoom && chatSearchOpen && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage && <div className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white px-4 py-2 dark:border-white/10 dark:bg-coal-raised"><FiSearch size={17} className="text-ink-500 dark:text-neutral-300" /><input autoFocus value={chatSearch} onChange={(event) => setChatSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { setChatSearchOpen(false); setChatSearch(""); } }} placeholder="Search this chat" aria-label="Search this chat" className="min-w-0 flex-1 bg-transparent py-2 text-base text-ink-900 outline-none dark:text-white" /><button type="button" onClick={() => { setChatSearchOpen(false); setChatSearch(""); }} aria-label="Close chat search" className="rounded-lg p-2 text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"><FiX size={18} /></button></div>}
-          {viewProfileId && profileRoom ? (
-            <RoomMemberPage userId={viewProfileId} roomName={profileRoom} viewerId={user?.id} token={token} onBack={() => setViewProfileId(null)} onChanged={loadRooms} onDirectMessage={async (profile) => {
-              const data = await apiFetch(`/api/users/lookup?username=${encodeURIComponent(profile.username)}`, { token });
-              if (String(data.user?.id) !== String(profile.id)) throw new Error("This username changed. Please open the member profile again.");
-              if (data.status === "accepted") await startDirectMessage(data.user.username, data.user.id);
-              else { setDirectUsername(data.user.username); setDirectLookup(data); setShowDirectMessage(true); }
-            }} />
-          ) : viewProfileId ? (
+          {viewProfileId ? (
             <ContactPage userId={viewProfileId} token={token} viewer={user} cached={allProfiles[String(viewProfileId)]} room={rooms.find((room) => isDirectRoom(room) && String(room.peerId) === String(viewProfileId))} rooms={rooms} onViewerChange={onProfileChange} onMute={(room) => updateChatPreference(room, "muted", !room.muted)} onClearChat={clearChatForMe} onOpenGroup={joinRoom} onForward={(message) => { forwardIdsRef.current = new Map(); setForwardingMessage(message); }} onBack={() => setViewProfileId(null)} />
           ) : showProfile ? (
             <ProfilePage
@@ -1795,7 +1793,7 @@ function Chat({
               loadingMessages={loadingMessages}
               onDeleteRoom={deleteRoom}
               onLeaveRoom={(isOwner) => { setRoomConfirmationError(""); setRoomConfirmation({ type: "leave", room: rooms.find((item) => item.name === privateRoomPage) || { name: privateRoomPage }, isOwner }); }}
-              onOpenProfile={(id) => { setProfileRoom(privateRoomPage); setViewProfileId(id); }}
+              onOpenProfile={(id, profile, roomDetails) => setGroupMember({ id, room: privateRoomPage, profile: { ...allProfiles[String(id)], ...profile }, roomDetails })}
               onChanged={loadRooms}
               onMute={(room) => updateChatPreference(room, "muted", !room.muted)}
               onClearChat={clearChatForMe}
@@ -1821,7 +1819,7 @@ function Chat({
                 isDirect={activeRoomIsDirect}
                 profiles={allProfiles}
                 onEnsureProfiles={ensureProfiles}
-                onOpenProfile={(id) => { setProfileRoom(activeRoomIsDirect || String(currentRoom).startsWith("dm-") ? "" : currentRoom); setViewProfileId(id); }}
+                onOpenProfile={(id, profile) => { if (activeRoomIsDirect || String(currentRoom).startsWith("dm-")) setViewProfileId(id); else setGroupMember({ id, room: currentRoom, profile }); }}
                 token={token}
               />
 
@@ -1835,7 +1833,7 @@ function Chat({
                 onFileConfirmed={(message) => {
                   if (!message) return;
                   if (message.room === roomRef.current) setMessages((previous) => previous.some((item) => item._id === message._id) ? previous : [...previous, message]);
-                  setRoomPreviews((previous) => ({ ...previous, [message.room]: { text: "", attachment: { name: message.attachment?.name, image: message.attachment?.mimeType?.startsWith("image/") }, sender: message.user, senderId: message.userId, timestamp: message.timestamp } }));
+                  setRoomPreviews((previous) => ({ ...previous, [message.room]: { text: message.text || "", attachment: { name: message.attachment?.name, image: message.attachment?.mimeType?.startsWith("image/") }, sender: message.user, senderId: message.userId, timestamp: message.timestamp } }));
                 }}
                 replying={replyingTo}
                 onCancelReply={() => setReplyingTo(null)}
@@ -1877,7 +1875,7 @@ function Chat({
                     const direct = isDirectRoom(room);
                     const preview = roomPreviews[room.name];
                     const subtitle = room.kicked ? "You were removed from this room" : preview
-                      ? (preview.voice ? "🎤 Voice message" : preview.attachment ? (preview.attachment.image ? "📷 Photo" : `📎 ${preview.attachment.name}`) : preview.text || "Message")
+                      ? (preview.text || (preview.voice ? "🎤 Voice message" : preview.attachment ? (preview.attachment.image ? "📷 Photo" : `📎 ${preview.attachment.name}`) : "Message"))
                       : "";
 
                     return (
@@ -1940,6 +1938,12 @@ function Chat({
       </section>
 
       {/* Modals */}
+      {groupMember && <Modal hideHeader title="Member profile" onClose={() => setGroupMember(null)}><RoomMemberPage key={`${groupMember.room}:${groupMember.id}`} compact initialProfile={groupMember.profile} initialRoom={groupMember.roomDetails} userId={groupMember.id} roomName={groupMember.room} viewerId={user?.id} token={token} onBack={() => setGroupMember(null)} onChanged={loadRooms} onDirectMessage={async (profile) => {
+        const data = await apiFetch(`/api/users/lookup?username=${encodeURIComponent(profile.username)}`, { token });
+        if (String(data.user?.id) !== String(profile.id)) throw new Error("This username changed. Please open the member profile again.");
+        if (data.status === "accepted") await startDirectMessage(data.user.username, data.user.id);
+        else { setGroupMember(null); setDirectUsername(data.user.username); setDirectLookup(data); setShowDirectMessage(true); }
+      }} /></Modal>}
       {showCreate && (
         <CreatePrivateRoomModal
           createPrivateRoom={createPrivateRoom}

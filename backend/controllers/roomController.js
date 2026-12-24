@@ -24,7 +24,7 @@ const reopenHistory = async (user, roomName) => {
   await User.updateOne({ _id: user._id, "clearedRooms.room": roomName }, { $set: { "clearedRooms.$.hidden": false, "clearedRooms.$.keepVisible": true, "clearedRooms.$.left": false, ...(entry.left && { "clearedRooms.$.clearedAt": new Date() }) } });
 };
 const notifyRoomChange = (req, room) => req.app.get("io")?.to(room.members.map((id) => userRoom(id))).emit("roomPermissionsUpdated", { room: room.roomName });
-const displayUser = (user) => user?.displayName || user?.username || "A member";
+const displayUser = (user) => user?.username || "A member";
 const memberName = async (id) => {
   try { return displayUser(await User.findById(id).select("displayName username")); }
   catch { return "a member"; }
