@@ -4,13 +4,30 @@ import { apiFetch } from "./api";
 
 const isAndroid = () => Capacitor.getPlatform() === "android";
 const tokenKey = "whisperPushToken";
+const notificationPromptKey = "whisperNotificationPermissionAsked";
+let permissionRequest;
+let askedThisLaunch = false;
 
 export async function requestPushPermission() {
   if (!isAndroid()) return "unavailable";
-  let permission = await PushNotifications.checkPermissions();
-  if (permission.receive !== "granted") permission = await PushNotifications.requestPermissions();
-  if (permission.receive === "granted") await PushNotifications.register();
-  return permission.receive;
+  if (permissionRequest) return permissionRequest;
+  permissionRequest = (async () => {
+    let permission = await PushNotifications.checkPermissions();
+    let asked = askedThisLaunch;
+    try { asked ||= localStorage.getItem(notificationPromptKey) === "1"; } catch { /* Remember for this launch. */ }
+    if (permission.receive !== "granted" && !asked) {
+      askedThisLaunch = true;
+      try { localStorage.setItem(notificationPromptKey, "1"); } catch { /* Remember for this launch. */ }
+      try { permission = await PushNotifications.requestPermissions(); }
+      catch (error) {
+        askedThisLaunch = false;
+        try { localStorage.removeItem(notificationPromptKey); } catch { /* Storage is optional. */ }
+        throw error;
+      }
+    }
+    return permission.receive;
+  })();
+  try { return await permissionRequest; } finally { permissionRequest = null; }
 }
 
 export async function startPushNotifications(authToken, onOpenRoom) {
@@ -31,9 +48,8 @@ export async function startPushNotifications(authToken, onOpenRoom) {
   }));
   try {
     await PushNotifications.createChannel({ id: "messages", name: "Messages", importance: 4, visibility: 0 });
-    let permission = await PushNotifications.checkPermissions();
-    if (permission.receive === "prompt") permission = await PushNotifications.requestPermissions();
-    if (!stopped && permission.receive === "granted") await PushNotifications.register();
+    const permission = await requestPushPermission();
+    if (!stopped && permission === "granted") await PushNotifications.register();
   } catch (error) { console.error("Could not start notifications:", error); }
   return () => { stopped = true; listeners.forEach((listener) => listener.remove()); };
 }

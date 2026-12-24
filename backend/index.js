@@ -17,7 +17,8 @@ const Voice = require("./models/Voice");
 const Attachment = require("./models/Attachment");
 const DeviceToken = require("./models/DeviceToken");
 const User = require("./models/User");
-const { getSessionUser } = require("./controllers/userController");
+const { getSession } = require("./controllers/userController");
+const Session = require("./models/Session");
 const { canSendToRoom } = require("./services/roomPermissions");
 const { pushNotification } = require("./services/pushPayload");
 const { firebaseMessaging } = require("./config/firebaseAdmin");
@@ -88,7 +89,10 @@ const sendPush = async (room, senderId) => {
     const recipients = room.members.filter((id) => String(id) !== String(senderId));
     const users = await User.find({ _id: { $in: recipients } }).select("notificationSettings mutedRooms");
     const allowed = new Set(users.filter((user) => canSendPush(user, room)).map((user) => String(user._id)));
-    const tokens = await DeviceToken.find({ userId: { $in: [...allowed] } }).select("token platform");
+    const candidates = await DeviceToken.find({ userId: { $in: [...allowed] }, sessionId: { $exists: true, $ne: null } }).select("token platform sessionId userId");
+    const activeSessions = await Session.find({ _id: { $in: candidates.map((entry) => entry.sessionId) }, revokedAt: null }).select("userId").lean();
+    const activeOwners = new Map(activeSessions.map((session) => [String(session._id), String(session.userId)]));
+    const tokens = candidates.filter((entry) => activeOwners.get(String(entry.sessionId)) === String(entry.userId));
     if (!tokens.length) return;
     const sender = room.isDirect ? await User.findById(senderId).select("displayName username") : null;
     const expired = [];
@@ -149,9 +153,10 @@ app.use("/api/app-update", appUpdateRoutes);
 
 io.use(async (socket, next) => {
   try {
-    const user = await getSessionUser(socket.handshake.auth?.token);
-    if (!user) return next(new Error("Authentication required"));
-    socket.data.user = user;
+    const result = await getSession(socket.handshake.auth?.token, socket.handshake.headers["user-agent"]);
+    if (!result) return next(new Error("Authentication required"));
+    socket.data.user = result.user;
+    socket.data.sessionId = result.session._id;
     next();
   } catch (error) {
     console.error("Socket authentication lookup failed:", error.message);
@@ -162,6 +167,17 @@ io.use(async (socket, next) => {
 // Socket.io events
 io.on("connection", (socket) => {
   const userId = String(socket.data.user._id);
+  socket.join(`session:${socket.data.sessionId}`);
+  const checkSession = () => Session.exists({ _id: socket.data.sessionId, userId: socket.data.user._id, revokedAt: null });
+  checkSession().then((active) => { if (!active) { socket.emit("sessionRevoked"); socket.disconnect(true); } }).catch(() => socket.disconnect(true));
+  socket.use((packet, next) => {
+    checkSession().then((active) => {
+      if (active) return next();
+      socket.emit("sessionRevoked");
+      socket.disconnect(true);
+      next(new Error("Authentication required"));
+    }).catch((error) => next(error));
+  });
   const fail = (message) => socket.emit("appError", { message });
   // Registers a socket handler; if it throws, the user gets a visible error instead of silence.
   const fallbackErrors = {

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   FiArrowDown,
   FiTrash2,
@@ -19,6 +20,14 @@ import { groupActivityText } from "../lib/groupActivity";
 
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 const DEFAULT_REACTIONS = ["👍", "❤️", "😂", "😮"];
+const swipeHaptics = registerPlugin("SwipeHaptics");
+const replyHaptic = () => {
+  if (Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("SwipeHaptics")) {
+    swipeHaptics.reply().catch(() => {});
+  } else {
+    try { navigator.vibrate?.(12); } catch { /* Haptics are optional. */ }
+  }
+};
 const MAX_RECENT_REACTIONS = 30;
 
 const hasOther = (list, senderId) =>
@@ -277,7 +286,12 @@ function Messages({
       clearTimeout(pressRef.current.timer);
       swipe.distance = Math.max(0, dx);
       swipe.node.classList.add("reply-swipe-dragging");
-      swipe.node.style.transform = `translateX(${Math.min(swipe.distance * 0.65, 54)}px)`;
+      const offset = 56 * (1 - Math.exp(-swipe.distance / 55));
+      swipe.node.style.transform = `translateX(${offset}px)`;
+      if (swipe.distance >= 70 && !swipe.hapticPlayed) {
+        swipe.hapticPlayed = true;
+        replyHaptic();
+      }
       const indicator = swipe.node.parentElement?.querySelector("[data-swipe-indicator]");
       if (indicator) {
         indicator.style.opacity = String(Math.min(1, swipe.distance / 50));

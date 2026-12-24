@@ -17,6 +17,7 @@ import {
   FiEdit3,
   FiHardDrive,
   FiShare2,
+  FiMonitor,
 } from "react-icons/fi";
 import logo from "../images/logo.svg";
 import Avatar from "./Avatar";
@@ -24,6 +25,7 @@ import AvatarPicker from "./AvatarPicker";
 import { useAvatarSelection } from "../lib/useAvatarSelection";
 import AccountPage from "./AccountPage";
 import StoragePage from "./StoragePage";
+import DevicesPage from "./DevicesPage";
 import { apiFetch } from "../lib/api";
 import { API_URL } from "../lib/config";
 import { getAndroidVersion } from "../lib/appUpdater";
@@ -64,6 +66,7 @@ export default function SettingsPage({
   user,
   token,
   rooms,
+  storageCacheRef,
   onSave,
   onProfile,
   onLogout,
@@ -88,7 +91,7 @@ export default function SettingsPage({
   const appVersion =
     Capacitor.getPlatform() === "android"
       ? version?.versionName
-      : import.meta.env.VITE_APP_VERSION || "2.0.5";
+      : import.meta.env.VITE_APP_VERSION || "2.0.6";
 
   useEffect(() => {
     if (section !== "privacy" || !blockedIds) return undefined;
@@ -240,10 +243,11 @@ export default function SettingsPage({
     "overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2";
   const settingsGroups = [
     {
-      title: "Account & privacy",
+      title: "Security",
       items: [
         [FiKey, "Account", "Email and account management", "account"],
         [FiShield, "Privacy", "Security and blocked users", "privacy"],
+        [FiMonitor, "Devices", "Manage signed-in devices", "devices"],
       ],
     },
     {
@@ -255,7 +259,7 @@ export default function SettingsPage({
       ],
     },
     {
-      title: "Support & information",
+      title: "Support",
       items: [
         [FiHelpCircle, "Help center", "Frequently asked questions", "help"],
         [FiInfo, "App info", "Version and updates", "info"],
@@ -347,7 +351,8 @@ export default function SettingsPage({
           </>
         ) : (
           <div className="page-stack">
-            {section === "storage" && <StoragePage user={user} token={token} rooms={rooms} />}
+            {section === "storage" && <StoragePage user={user} token={token} rooms={rooms} storageCacheRef={storageCacheRef} />}
+            {section === "devices" && <DevicesPage token={token} onLogout={onLogout} />}
             {section === "account" && (
               <AccountPage
                 user={user}

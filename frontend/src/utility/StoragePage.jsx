@@ -36,10 +36,14 @@ function Breakdown({ sent, received }) {
   </div>;
 }
 
-export default function StoragePage({ user, token, rooms = [] }) {
+export default function StoragePage({ user, token, rooms = [], storageCacheRef }) {
   const confirm = useConfirm();
-  const [files, setFiles] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const getCached = () => {
+    const cache = storageCacheRef?.current;
+    return cache?.owner === String(user.id) && cache.files && Date.now() - cache.savedAt < 30000 ? cache.files : null;
+  };
+  const [files, setFiles] = useState(() => getCached() || []);
+  const [loading, setLoading] = useState(() => !getCached());
   const [error, setError] = useState("");
   const [roomName, setRoomName] = useState("");
   const [selected, setSelected] = useState(() => new Set());
@@ -47,14 +51,24 @@ export default function StoragePage({ user, token, rooms = [] }) {
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    const cache = storageCacheRef?.current;
+    const revision = cache?.revision;
+    setLoading(!getCached());
     setError("");
     apiFetch("/api/messages/storage", { token })
-      .then(data => { if (active) setFiles(data.files || []); })
+      .then(data => {
+        if (!active) return;
+        if (cache && revision !== cache.revision) { setRefresh(value => value + 1); return; }
+        const next = data.files || [];
+        setFiles(next);
+        if (cache) { cache.files = next; cache.owner = String(user.id); cache.savedAt = Date.now(); }
+      })
       .catch(err => { if (active) setError(err.message || "Couldn't load files."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [token, refresh]);
+    // A cache hit is shown immediately while the server refreshes it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, refresh, user.id, storageCacheRef]);
   const groups = useMemo(() => {
     const map = new Map();
     files.forEach(file => {
@@ -78,6 +92,7 @@ export default function StoragePage({ user, token, rooms = [] }) {
   const removeSelected = async () => {
     if (busy || !chosen.length) return;
     if (!(await confirm({ title: "Remove selected files?", description: `Remove ${chosen.length} ${chosen.length === 1 ? "file" : "files"} from your chats and Whisper downloads? Others and files saved outside Whisper are unaffected.`, confirmLabel: "Remove files" }))) return;
+    if (storageCacheRef?.current) { storageCacheRef.current.files = null; storageCacheRef.current.revision++; }
     setBusy(true);
     let localFailures = 0;
     try {

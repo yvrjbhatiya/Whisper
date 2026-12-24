@@ -14,6 +14,7 @@ import Avatar from "./Avatar";
 import RoomIcon from "./RoomIcon";
 import { chatTitle } from "../lib/chatTitle";
 import { apiFetch } from "../lib/api";
+import ChatSelectionBar from "./ChatSelectionBar";
 
 const FILTERS = [
   { id: "direct", label: "Direct", icon: FiMessageCircle },
@@ -37,6 +38,8 @@ function Sidebar({
   openMessageRequests,
   requestCount = 0,
   openChatActions,
+  selectedChat,
+  selectionActions,
   onClose,
   mobile,
 }) {
@@ -54,10 +57,9 @@ function Sidebar({
     longPress.current.fired = false;
     longPress.current.x = event.clientX;
     longPress.current.y = event.clientY;
-    const element = event.currentTarget;
     longPress.current.timer = setTimeout(() => {
       longPress.current.fired = true;
-      openChatActions?.(room, element.getBoundingClientRect());
+      openChatActions?.(room, mobile ? "drawer" : "sidebar");
     }, 550);
   };
   const endLongPress = () => clearTimeout(longPress.current.timer);
@@ -122,21 +124,24 @@ function Sidebar({
       <li key={room.name} className="group flex items-center gap-2">
         <button
           type="button"
+          data-chat-selection-row={mobile ? "drawer" : "sidebar"}
           onClick={() => {
-            if (!longPress.current.fired) joinRoom(room);
+            if (longPress.current.fired) { longPress.current.fired = false; return; }
+            if (selectedChat) { openChatActions?.(null, mobile ? "drawer" : "sidebar"); return; }
+            joinRoom(room);
           }}
           onPointerDown={(event) => beginLongPress(room, event)}
           onPointerMove={moveLongPress}
           onPointerUp={endLongPress}
           onPointerLeave={endLongPress}
           onPointerCancel={endLongPress}
-          onContextMenu={(event) => { event.preventDefault(); endLongPress(); if (!room.kicked) { longPress.current.fired = true; openChatActions?.(room, event.currentTarget.getBoundingClientRect()); } }}
+          onContextMenu={(event) => { event.preventDefault(); endLongPress(); if (!room.kicked) { longPress.current.fired = true; openChatActions?.(room, mobile ? "drawer" : "sidebar"); } }}
           aria-current={active ? "page" : undefined}
           className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
             active
               ? "bg-iris-600 text-white"
               : "bg-ink-900/[0.025] text-ink-700 hover:bg-ink-900/[0.05] dark:bg-white/[0.06] dark:text-neutral-100 dark:hover:bg-white/[0.1]"
-          }`}
+          } ${selectedChat?.name === room.name ? "ring-2 ring-iris-500" : ""}`}
         >
           {room.isDirect ? (
             <span className="flex shrink-0 items-center">
@@ -179,6 +184,7 @@ function Sidebar({
   return (
     <aside className="flex h-full w-full flex-col overflow-hidden bg-white safe-t dark:bg-coal">
       <header className="flex min-h-[60px] items-center justify-between border-b border-transparent sidebar-gutter">
+        {selectedChat ? <ChatSelectionBar room={selectedChat} {...selectionActions} /> : <>
         <h1 className="font-display text-2xl font-extrabold tracking-tight dark:text-white">Whisper</h1>
 
         {mobile && (
@@ -191,6 +197,7 @@ function Sidebar({
             <FiX size={20} />
           </button>
         )}
+        </>}
       </header>
 
       {/* Search */}

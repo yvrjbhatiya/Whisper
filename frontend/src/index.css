@@ -233,7 +233,7 @@ input, textarea, [contenteditable="true"] {
 }
 
 .reply-swipe-bubble {
-  transition: transform 220ms cubic-bezier(.2, .8, .25, 1), background-color 200ms, border-color 200ms;
+  transition: transform 280ms cubic-bezier(.22, 1.2, .36, 1), background-color 200ms, border-color 200ms;
 }
 .reply-swipe-bubble.reply-swipe-dragging { transition: none; }
 .reply-swipe-indicator {

@@ -21,14 +21,14 @@ import AvatarPicker from "./AvatarPicker";
 import Modal, { fieldClass, primaryBtn, ghostBtn } from "./Modal";
 import socket from "../socket";
 
-function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadingMessages, onChanged, onDeleteRoom, onLeaveRoom, onOpenProfile, onMute, onClearChat, onForward, onHideMessage }) {
+function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadingMessages, onChanged, onDeleteRoom, onLeaveRoom, onOpenProfile, onMute, onClearChat, onForward, onHideMessage, initialRoom }) {
   const [tab, setTab] = useState("members");
   const [query, setQuery] = useState("");
   useEffect(() => {
     setTab("members");
     setQuery("");
   }, [roomName]);
-  const [room, setRoom] = useState(null);
+  const [room, setRoom] = useState(() => initialRoom || (chatRoom ? { ...chatRoom, members: [], isAdmin: false, isOwner: false, detailsPending: true } : null));
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -134,6 +134,8 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
       </div>
     );
 
+  const memberCount = room.detailsPending ? room.memberCount : room.members.length;
+
   return (
     <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 page-content text-ink-900 dark:bg-coal dark:text-white">
       <main className="mx-auto w-full max-w-xl page-stack">
@@ -144,7 +146,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
               <h1 className="break-words font-display text-xl font-bold leading-tight tracking-tight sm:text-2xl">
                 {room.displayName || room.name}
               </h1>
-              <p className="text-sm font-medium text-iris-600 dark:text-iris-300">Private group · {room.members.length} {room.members.length === 1 ? "member" : "members"}</p>
+              <p className="text-sm font-medium text-iris-600 dark:text-iris-300">Private group{memberCount != null && ` · ${memberCount} ${memberCount === 1 ? "member" : "members"}`}</p>
             </div>
             {room.isAdmin && <button type="button" aria-label="Edit group details" title="Edit group details" onClick={() => { setProfileDraft({ displayName: room.displayName || room.name, description: room.description || "" }); setEditingProfile(true); }} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 dark:bg-white/5 dark:text-iris-300 dark:hover:bg-white/10"><FiEdit2 size={18} /></button>}
           </div>
@@ -164,7 +166,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
         <section className="rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
           <div className="flex items-center gap-2">
             <FiUsers className="text-iris-600 dark:text-iris-300" />
-            <h2 className="font-semibold">Members ({room.members.length})</h2>
+            <h2 className="font-semibold">Members{memberCount != null && ` (${memberCount})`}</h2>
           </div>
           {room.isPrivate && room.isAdmin && (
             <form onSubmit={addMember} className="mt-4 flex gap-2">
@@ -207,8 +209,8 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
               );
             })}
           </ul>
-          {!room.members.some((member) => `${member.displayName || ""} ${member.username || ""}`.toLowerCase().includes(query.trim().toLowerCase().replace(/^@/, ""))) && <p className="py-6 text-center text-sm text-ink-500 dark:text-neutral-400">No members found.</p>}
-          {!room.isAdmin && (
+          {room.detailsPending ? <p role="status" className="py-6 text-center text-sm text-ink-500 dark:text-neutral-400">{error ? "Members couldn't load." : "Loading members…"}</p> : !room.members.some((member) => `${member.displayName || ""} ${member.username || ""}`.toLowerCase().includes(query.trim().toLowerCase().replace(/^@/, ""))) && <p className="py-6 text-center text-sm text-ink-500 dark:text-neutral-400">No members found.</p>}
+          {!room.isAdmin && !room.detailsPending && (
             <p className="mt-4 text-xs text-ink-500 dark:text-neutral-400">
               Only admins can manage members.
             </p>
@@ -225,7 +227,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
           <button type="button" disabled={!chatRoom} onClick={() => onClearChat(chatRoom)} className="flex w-full items-center gap-3 border-t border-fog-200 px-2.5 py-2.5 text-left hover:bg-fog-100 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300"><FiTrash2 size={18} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Clear chat</span><span className="block text-xs text-ink-500 dark:text-neutral-400">Clear messages for you only.</span></span><FiChevronRight className="shrink-0 text-ink-400" /></button>
         </div></section>
         {room.isAdmin && <label className="flex items-center justify-between gap-3 rounded-2xl border border-fog-200 bg-white p-4 dark:border-white/10 dark:bg-coal-raised"><span className="min-w-0"><span className="block text-sm font-semibold">Only admins can send messages</span><span className="block text-xs text-ink-500 dark:text-neutral-400">Member restrictions still apply when off.</span></span><input type="checkbox" role="switch" checked={Boolean(room.adminsOnlyMessages)} disabled={busy} onChange={(event) => setMessaging(event.target.checked)} className="h-5 w-5 accent-iris-600" /></label>}
-        {((room.isAdmin || room.isOwner) || (!room.isOwner || room.members.length > 1)) && <section className="space-y-2"><p className="px-1 text-sm text-ink-500 dark:text-neutral-400">Group membership</p><div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
+        {!room.detailsPending && ((room.isAdmin || room.isOwner) || (!room.isOwner || room.members.length > 1)) && <section className="space-y-2"><p className="px-1 text-sm text-ink-500 dark:text-neutral-400">Group membership</p><div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
           {room.isOwner && <button type="button" onClick={() => onDeleteRoom({ name: room.name, displayName: room.displayName })} className="flex w-full items-center gap-3 border-t border-fog-200 px-2.5 py-2.5 text-left text-red-600 hover:bg-red-500/5 dark:border-white/10 dark:text-red-400"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-500/10"><FiTrash2 size={18} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Delete group</span><span className="block text-xs text-ink-500 dark:text-neutral-400">Permanently delete for everyone</span></span><FiChevronRight className="shrink-0" /></button>}
           {(!room.isOwner || room.members.length > 1) && <button type="button" disabled={busy} onClick={leave} className="flex w-full items-center gap-3 border-t border-fog-200 px-2.5 py-2.5 text-left text-red-600 hover:bg-red-500/5 disabled:opacity-50 dark:border-white/10 dark:text-red-400"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-500/10"><FiUsers size={18} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Leave group</span><span className="block text-xs text-ink-500 dark:text-neutral-400">{room.isOwner ? "Ownership will pass to another member" : "Remove the group and your history"}</span></span><FiChevronRight className="shrink-0" /></button>}
         </div></section>}

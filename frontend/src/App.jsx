@@ -11,7 +11,7 @@ import useViewportHeight from "./lib/useViewportHeight";
 import { apiFetch } from "./lib/api";
 import { firebaseAuth } from "./lib/firebaseAuth";
 import { onIdTokenChanged, signOut } from "firebase/auth";
-import { removePushNotifications } from "./lib/pushNotifications";
+import { removePushNotifications, requestPushPermission } from "./lib/pushNotifications";
 import { currentSessionToken, isFirebaseToken } from "./lib/sessionToken";
 import {
   addUpdateProgressListener,
@@ -29,6 +29,7 @@ function App() {
   useViewportHeight();
   useEffect(() => {
     try { localStorage.removeItem("whisperRememberedUser"); } catch { /* Storage may be unavailable. */ }
+    requestPushPermission().catch((error) => console.error("Notification permission unavailable:", error));
   }, []);
   const [isDarkTheme, setIsDarkTheme] = useState(initialTheme);
   const [session, setSession] = useState(() => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FiBell,
   FiBellOff,
@@ -120,6 +120,7 @@ export default function ContactPage({
   token,
   viewer,
   cached,
+  initialMessages,
   room,
   rooms,
   onViewerChange,
@@ -131,7 +132,7 @@ export default function ContactPage({
 }) {
   const confirm = useConfirm();
   const [profile, setProfile] = useState(cached || null);
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(() => (initialMessages || []).filter((message) => String(message.userId) === String(userId) && !message.deleted));
   const [groups, setGroups] = useState([]);
 
   const [error, setError] = useState("");
@@ -140,11 +141,12 @@ export default function ContactPage({
 
   const [groupsLoading, setGroupsLoading] = useState(true);
   const [openingGroup, setOpeningGroup] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialMessages);
   const [busy, setBusy] = useState(false);
 
   const [section, setSection] = useState("media");
   const [storageOpen, setStorageOpen] = useState(false);
+  const liveMessagesVersion = useRef(0);
   const [, setCacheVersion] = useState(0);
 
   useEffect(() => {
@@ -157,18 +159,26 @@ export default function ContactPage({
     (id) => String(id) === String(userId)
   );
 
+  useEffect(() => {
+    if (!initialMessages) return;
+    liveMessagesVersion.current++;
+    setMessages(initialMessages.filter((message) => String(message.userId) === String(userId) && !message.deleted));
+    setLoading(false);
+    setMediaError("");
+  }, [initialMessages, userId]);
+
   /* Load contact information */
   useEffect(() => {
     let active = true;
 
     setProfile(cached || null);
-    setMessages([]);
+    if (!initialMessages) setMessages([]);
     setGroups([]);
     setError("");
     setGroupsError("");
     setMediaError("");
     setGroupsLoading(true);
-    setLoading(true);
+    setLoading(!initialMessages);
     setStorageOpen(false);
 
     apiFetch(
@@ -199,12 +209,13 @@ export default function ContactPage({
       });
 
     if (room?.name) {
+      const requestVersion = liveMessagesVersion.current;
       apiFetch(
         `/api/messages/getMessages/${encodeURIComponent(room.name)}`,
         { token }
       )
         .then((data) => {
-          if (active) {
+          if (active && liveMessagesVersion.current === requestVersion) {
             setMessages(
               data.filter(
                 (message) =>
@@ -215,7 +226,7 @@ export default function ContactPage({
           }
         })
         .catch(() => {
-          if (active) {
+          if (active && liveMessagesVersion.current === requestVersion) {
             setMediaError("Couldn't load shared items.");
           }
         })
@@ -229,7 +240,9 @@ export default function ContactPage({
     return () => {
       active = false;
     };
-  }, [userId, token, room?.name, cached]);
+    // The snapshot is only used for the first render; the request refreshes it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, token, room?.name]);
 
   /* Shared media */
   const media = useMemo(

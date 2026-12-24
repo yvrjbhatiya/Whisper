@@ -19,26 +19,48 @@ const createSession = async (user) => {
   await Session.create({ tokenHash: hashToken(token), userId: user._id });
   return token;
 };
-exports.getSessionUser = async (token) => {
+const deviceName = (agent = "") => {
+  const os = /Android/i.test(agent) ? "Android" : /iPhone|iPad/i.test(agent) ? "iPhone or iPad" : /Windows/i.test(agent) ? "Windows" : /Macintosh/i.test(agent) ? "Mac" : /Linux/i.test(agent) ? "Linux" : "Unknown device";
+  const browser = /Edg\//i.test(agent) ? "Edge" : /Firefox\//i.test(agent) ? "Firefox" : /Chrome\//i.test(agent) && !/; wv\)/i.test(agent) ? "Chrome" : /Safari\//i.test(agent) && !/Chrome\//i.test(agent) ? "Safari" : "";
+  return browser ? `${os} · ${browser}` : os;
+};
+exports.getSession = async (token, agent = "") => {
   if (!token) return null;
-  const session = await Session.findOne({ tokenHash: hashToken(token) }).select("userId");
-  if (session) return User.findOne({ _id: session.userId, isDeleted: { $ne: true } });
+  let session = await Session.findOne({ tokenHash: hashToken(token) });
+  let user;
+  if (session) user = await User.findOne({ _id: session.userId, isDeleted: { $ne: true } });
+  else {
   let decoded;
   try { decoded = await verifyFirebaseToken(token); }
   catch (error) {
     if (["auth/argument-error", "auth/invalid-id-token", "auth/id-token-expired", "auth/id-token-revoked", "auth/user-disabled", "auth/user-not-found"].includes(error.code)) return null;
     throw error;
   }
-  const user = await User.findOne({ firebaseUid: decoded.uid });
-  return user?.isDeleted ? null : user;
+  user = await User.findOne({ firebaseUid: decoded.uid, isDeleted: { $ne: true } });
+  if (!user || !Number.isSafeInteger(decoded.auth_time)) return null;
+  const tokenHash = hashToken(`firebase:${decoded.uid}:${decoded.auth_time}`);
+  try {
+    session = await Session.findOneAndUpdate({ tokenHash }, { $setOnInsert: { tokenHash, userId: user._id, device: deviceName(agent), lastActiveAt: new Date() } }, { upsert: true, new: true });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    session = await Session.findOne({ tokenHash });
+  }
+  }
+  if (!user || !session || session.revokedAt || String(session.userId) !== String(user._id)) return null;
+  if (Date.now() - new Date(session.lastActiveAt || 0).getTime() > 300000 || (agent && (!session.device || session.device === "Unknown device"))) {
+    await Session.updateOne({ _id: session._id, revokedAt: null }, { $set: { lastActiveAt: new Date(), ...(agent && (!session.device || session.device === "Unknown device") ? { device: deviceName(agent) } : {}) } });
+  }
+  return { user, session };
 };
+exports.getSessionUser = async (token, agent) => (await exports.getSession(token, agent))?.user || null;
 
 exports.authenticate = async (req, res, next) => {
   try {
     const token = req.get("authorization")?.replace(/^Bearer\s+/i, "");
-    const user = await exports.getSessionUser(token);
-    if (!user) return res.status(401).json({ error: "Please sign in again." });
-    req.user = user;
+    const result = await exports.getSession(token, req.get("user-agent"));
+    if (!result) return res.status(401).json({ error: "Please sign in again." });
+    req.user = result.user;
+    req.authSession = result.session;
     next();
   } catch (error) {
     console.error("Authentication lookup failed:", error.message);
@@ -191,7 +213,7 @@ exports.registerPushToken = async (req, res) => {
   const token = String(req.body?.token || "").trim();
   const platform = req.body?.platform === "web" ? "web" : "android";
   if (token.length < 40 || token.length > 4096) return res.status(400).json({ error: "That notification token isn't valid." });
-  await DeviceToken.findOneAndUpdate({ token }, { userId: req.user._id, platform }, { upsert: true, new: true, setDefaultsOnInsert: true });
+  await DeviceToken.findOneAndUpdate({ token }, { userId: req.user._id, platform, sessionId: req.authSession._id }, { upsert: true, new: true, setDefaultsOnInsert: true });
   res.json({ success: true });
 };
 exports.removePushToken = async (req, res) => {
@@ -215,8 +237,25 @@ exports.toggleBlock = async (req, res) => {
   } catch { res.status(500).json({ error: "Couldn't update this privacy setting." }); }
 };
 exports.logout = async (req, res) => {
-  const token = req.get("authorization")?.replace(/^Bearer\s+/i, "");
-  if (token) await Session.deleteOne({ tokenHash: hashToken(token) });
+  await revokeSession(req, req.authSession._id);
+  res.json({ success: true });
+};
+const revokeSession = async (req, id) => {
+  const result = await Session.updateOne({ _id: id, userId: req.user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  if (!result.matchedCount) return false;
+  const sockets = req.app.get("io")?.in(`session:${id}`);
+  sockets?.emit("sessionRevoked");
+  sockets?.disconnectSockets(true);
+  await DeviceToken.deleteMany({ sessionId: id, userId: req.user._id });
+  return true;
+};
+exports.listSessions = async (req, res) => {
+  const sessions = await Session.find({ userId: req.user._id, revokedAt: null }).sort({ lastActiveAt: -1 }).select("device createdAt lastActiveAt").lean();
+  res.json({ devices: sessions.map((session) => ({ id: session._id, device: session.device || "Unknown device", lastActiveAt: session.lastActiveAt || session.createdAt, current: String(session._id) === String(req.authSession._id) })) });
+};
+exports.revokeSession = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "Device not found." });
+  if (!(await revokeSession(req, req.params.id))) return res.status(404).json({ error: "Device not found." });
   res.json({ success: true });
 };
 exports.updateProfile = async (req, res) => {

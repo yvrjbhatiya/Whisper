@@ -3,6 +3,7 @@ import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2, FiCornerUpLeft
 import socket from "../socket";
 import { notify } from "../lib/notify";
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { useConfirm } from "../lib/confirmation";
 import Avatar from "./Avatar";
 
 const MicrophonePermission = registerPlugin("MicrophonePermission");
@@ -28,6 +29,7 @@ const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
 function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onFileConfirmed, mentionMembers = [], inputRef }) {
+  const confirm = useConfirm();
   const [message, setMessage] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
   const [pickerTheme, setPickerTheme] = useState("light");
@@ -55,6 +57,7 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
   const fileRef = useRef(null);
+  const choosingFileRef = useRef(false);
   const uploadInProgressRef = useRef(false);
   const typingTimerRef = useRef(null);
   const lastTypingRef = useRef(0);
@@ -352,6 +355,22 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
     setShowEmoji((open) => !open);
   };
 
+  const chooseFile = async () => {
+    if (choosingFileRef.current) return;
+    choosingFileRef.current = true;
+    const room = roomRef.current;
+    try {
+      let explained = false;
+      try { explained = localStorage.getItem("whisperFileAccessExplained") === "1"; } catch { /* The picker still works without storage. */ }
+      if (Capacitor.getPlatform() === "android" && !explained) {
+        const accepted = await confirm({ title: "Choose photos or files", description: "Whisper can access only the files you choose to share.", confirmLabel: "Choose file", icon: "file" });
+        if (!accepted || roomRef.current !== room) return;
+        try { localStorage.setItem("whisperFileAccessExplained", "1"); } catch { /* Explain again if storage is unavailable. */ }
+      }
+      fileRef.current?.click();
+    } finally { choosingFileRef.current = false; }
+  };
+
   const insertEmoji = (emoji) => {
     const el = textareaRef.current;
     const start = el?.selectionStart ?? message.length;
@@ -575,7 +594,7 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
                   <FiSmile size={21} />
                 </button>
                 <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain" onChange={sendFile} className="hidden" />
-                <button type="button" disabled={Boolean(fileTransfer || editing)} onMouseDown={keepFocus} onClick={() => fileRef.current?.click()} aria-label="Attach photo or file" title="Attach photo or file" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"><FiPaperclip size={20} /></button>
+                <button type="button" disabled={Boolean(fileTransfer || editing)} onMouseDown={keepFocus} onClick={chooseFile} aria-label="Attach photo or file" title="Attach photo or file" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"><FiPaperclip size={20} /></button>
 
                 <textarea
                   ref={(node) => { textareaRef.current = node; if (inputRef) inputRef.current = node; }}
