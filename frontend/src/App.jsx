@@ -127,7 +127,7 @@ function App() {
 
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", isDarkTheme ? "#25272d" : "#f7f8fc");
+      ?.setAttribute("content", isDarkTheme ? "#172b3a" : "#f7f8fc");
 
     if (Capacitor.getPlatform() === "android") {
       SystemBars.setStyle({ style: isDarkTheme ? SystemBarsStyle.Dark : SystemBarsStyle.Light })
