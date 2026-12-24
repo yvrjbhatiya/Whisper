@@ -5,15 +5,15 @@
 
 :root {
   color-scheme: light;
+  --iris-300: 125 211 252;
+  --iris-400: 106 160 255;
+  --iris-500: 62 125 218;
+  --iris-600: 40 99 184;
+  --iris-700: 32 79 148;
 }
 
 .dark {
   color-scheme: dark;
-  --iris-300: 89 183 255;
-  --iris-400: 48 165 255;
-  --iris-500: 10 132 255;
-  --iris-600: 0 108 218;
-  --iris-700: 0 96 202;
   background-color: #000;
 }
 

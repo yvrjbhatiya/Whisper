@@ -41,6 +41,35 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
   const textareaRef = useRef(null);
   const fileRef = useRef(null);
   const uploadInProgressRef = useRef(false);
+  const typingTimerRef = useRef(null);
+  const lastTypingRef = useRef(0);
+
+  const stopTyping = () => {
+    clearTimeout(typingTimerRef.current);
+    lastTypingRef.current = 0;
+    if (socket.connected && currentRoom) socket.emit("typing", { room: currentRoom, active: false });
+  };
+  const signalTyping = () => {
+    if (!socket.connected || !currentRoom) return;
+    const now = Date.now();
+    if (!lastTypingRef.current || now - lastTypingRef.current >= 1500) {
+      lastTypingRef.current = now;
+      socket.emit("typing", { room: currentRoom, active: true });
+    }
+    clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = setTimeout(stopTyping, 3500);
+  };
+
+  useEffect(() => {
+    const hide = () => { if (document.hidden) stopTyping(); };
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      stopTyping();
+    };
+    // The cleanup must use the room that was open when this effect ran.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentRoom]);
 
   // Recording state lives in refs so pointer handlers never see stale values.
   const recorderRef = useRef(null);
@@ -326,6 +355,7 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
   const send = () => {
     const text = message.trim();
     if (!text) return;
+    stopTyping();
 
     if (editing) {
       if (text !== editing.text) onSubmitEdit?.(editing._id, text);
@@ -535,9 +565,10 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
                   value={message}
                   enterKeyHint="send"
                   autoComplete="off"
-                  onChange={(e) => setMessage(e.target.value)}
+                  onChange={(e) => { setMessage(e.target.value); signalTyping(); }}
                   onPaste={paste}
-                  onFocus={() => setShowEmoji(false)}
+                  onFocus={() => { setShowEmoji(false); signalTyping(); }}
+                  onBlur={stopTyping}
                   onKeyDown={(e) => {
                     if (e.key === "Escape" && editing) resetEditing();
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

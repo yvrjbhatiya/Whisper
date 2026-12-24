@@ -116,6 +116,40 @@ function Chat({
   const [privateRoomPage, setPrivateRoomPage] = useState("");
   const [presence, setPresence] = useState({});
   const [lastSeen, setLastSeen] = useState({});
+  const [typingUsers, setTypingUsers] = useState({});
+  useEffect(() => {
+    const timers = new Map();
+    const remove = (source) => {
+      clearTimeout(timers.get(source));
+      timers.delete(source);
+      setTypingUsers((previous) => {
+        if (!previous[source]) return previous;
+        const next = { ...previous };
+        delete next[source];
+        return next;
+      });
+    };
+    const onTyping = (event) => {
+      if (!event || event.room !== currentRoom || !event.source || !event.userId || !event.username) return;
+      if (!event.active) return remove(event.source);
+      clearTimeout(timers.get(event.source));
+      setTypingUsers((previous) => ({ ...previous, [event.source]: { userId: event.userId, username: event.username } }));
+      timers.set(event.source, setTimeout(() => remove(event.source), 5000));
+    };
+    const onDisconnect = () => {
+      timers.forEach(clearTimeout);
+      timers.clear();
+      setTypingUsers({});
+    };
+    setTypingUsers({});
+    socket.on("typing", onTyping);
+    socket.on("disconnect", onDisconnect);
+    return () => {
+      socket.off("typing", onTyping);
+      socket.off("disconnect", onDisconnect);
+      timers.forEach(clearTimeout);
+    };
+  }, [currentRoom]);
   const [notifications, setNotifications] = useState([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profiles, setProfiles] = useState(() =>
@@ -1475,6 +1509,10 @@ function Chat({
     ? lastSeen[String(activeRoom.peerId)] || activeRoom.peerLastSeen
     : null;
   const peerStatus = activePeerOnline ? "online" : formatLastSeen(peerLastSeen);
+  const typingNames = [...new Set(Object.values(typingUsers).filter((entry) => String(entry.userId) !== String(user?.id)).map((entry) => entry.username))];
+  const typingStatus = typingNames.length
+    ? activeRoomIsDirect ? "typing…" : typingNames.length === 1 ? `${typingNames[0]} is typing…` : `${typingNames.slice(0, 2).join(", ")} are typing…`
+    : "";
 
   const unreadNotifications = notifications.reduce(
     (sum, item) => sum + (item.count || 1),
@@ -1652,9 +1690,9 @@ function Chat({
                         chatTitle(activeRoom)}
                     </span>
 
-                    {peerStatus && (
+                    {(typingStatus || peerStatus) && (
                       <span className="ml-0.5 block truncate text-xs leading-none text-ink-800 dark:text-neutral-400">
-                        {peerStatus}
+                        {typingStatus || peerStatus}
                       </span>
                     )}
                   </span>
@@ -1673,6 +1711,7 @@ function Chat({
                     <span className="block truncate text-sm font-bold tracking-tight text-ink-900 dark:text-white sm:text-base">
                       {chatTitle(activeRoom)}
                     </span>
+                    {typingStatus && <span className="block truncate text-xs text-iris-600 dark:text-iris-300">{typingStatus}</span>}
                   </span>
                 </button>
               ) : (
@@ -1714,7 +1753,7 @@ function Chat({
                 <FiBell size={19} />
 
                 {unreadNotifications > 0 && (
-                  <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-ember-500 dark:bg-iris-600 px-1 text-[9px] font-bold text-white">
+                  <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[9px] font-bold text-white">
                     {Math.min(unreadNotifications, 99)}
                   </span>
                 )}
@@ -1781,7 +1820,7 @@ function Chat({
                           </span>
 
                           {item.count > 1 && (
-                            <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-ember-500 dark:bg-iris-600 px-1 text-[10px] font-bold text-white">
+                            <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-iris-600 px-1 text-[10px] font-bold text-white">
                               {item.count > 99 ? "99+" : item.count}
                             </span>
                           )}
@@ -1937,14 +1976,14 @@ function Chat({
                         role="tab"
                         aria-selected={selected}
                         onClick={() => setHomeFilter(id)}
-                        className={`relative flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2.5 text-xs font-semibold transition-all sm:gap-1.5 sm:px-2 ${
+                        className={`relative flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2.5 text-[13px] font-semibold transition-all sm:gap-1.5 sm:px-2 sm:text-sm ${
                           selected
                             ? "bg-white text-iris-600 shadow-sm dark:bg-coal-input dark:text-iris-400"
                             : "text-ink-600/75 hover:text-ink-800 dark:text-neutral-300/80"
                         }`}
                       >
                         {label}
-                        {unread > 0 && <span className={`grid h-4 min-w-4 place-items-center rounded-full px-1 text-[9px] font-bold ${selected ? "bg-iris-600 text-white dark:bg-iris-500" : "bg-ember-500 text-white"}`}>{unread > 99 ? "99+" : unread}</span>}
+                        {unread > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[10px] font-bold text-white">{unread > 99 ? "99+" : unread}</span>}
                       </button>
                     );
                   })}
@@ -1956,7 +1995,7 @@ function Chat({
                   {roomsLoadError && <p role="status" className="py-4 text-center text-sm text-ink-600 dark:text-neutral-300">
                     {roomsLoadError} <button type="button" onClick={() => { loadRooms(); if (!socket.connected) socket.connect(); }} className="ml-1 font-semibold text-iris-600 dark:text-iris-300">Retry</button>
                   </p>}
-                  {homeRooms.length ? <ul className="space-y-2 dark:space-y-0 dark:divide-y dark:divide-white/10">{homeRooms.map((room) => {
+                  {homeRooms.length ? <ul className="space-y-2">{homeRooms.map((room) => {
                     const direct = isDirectRoom(room);
                     const preview = roomPreviews[room.name];
                     const subtitle = room.kicked ? "You were removed from this group" : preview
@@ -1976,7 +2015,7 @@ function Chat({
                           onPointerLeave={endHomeLongPress}
                           onPointerCancel={endHomeLongPress}
                           onContextMenu={(event) => { event.preventDefault(); endHomeLongPress(); if (!room.kicked) { homeLongPress.current.fired = true; setChatActionTarget({ ...room, actionRect: event.currentTarget.getBoundingClientRect() }); } }}
-                          className="group flex w-full items-center gap-2.5 rounded-xl bg-ink-900/[0.025] px-2.5 py-2.5 text-left transition-all duration-200 hover:bg-ink-900/[0.05] active:scale-[0.99] dark:bg-transparent dark:hover:bg-coal-raised"
+                          className="group flex w-full items-center gap-2.5 rounded-xl bg-ink-900/[0.025] px-2.5 py-2.5 text-left transition-all duration-200 hover:bg-ink-900/[0.05] active:scale-[0.99] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]"
                         >
                         <span className="relative flex shrink-0">
                           {direct ? (
@@ -1992,18 +2031,18 @@ function Chat({
 
                         <span className="min-w-0 flex-1">
                           <span className="flex min-w-0 items-center gap-2">
-                            <span className="min-w-0 flex-1 truncate text-sm font-semibold">{chatTitle(room)}</span>
-                            {preview?.timestamp && <span className={`shrink-0 text-[10px] ${room.unreadCount > 0 ? "font-semibold text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-500"}`}>{formatTime(preview.timestamp)}</span>}
+                            <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{chatTitle(room)}</span>
+                            {preview?.timestamp && <span className={`shrink-0 text-[11px] ${room.unreadCount > 0 ? "font-semibold text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-500"}`}>{formatTime(preview.timestamp)}</span>}
                           </span>
                           <span className="mt-0.5 flex min-w-0 items-center gap-2">
-                            <span className="min-w-0 flex-1 truncate text-xs leading-4 text-ink-600/80 dark:text-neutral-400">
+                            <span className="min-w-0 flex-1 truncate text-[13px] leading-5 text-ink-600/80 dark:text-neutral-400">
                               {subtitle}
                             </span>
                             {(room.pinned || room.muted) && <span className="inline-flex shrink-0 items-center gap-1 text-ink-500 dark:text-neutral-400">
                               {room.pinned && <LuPin size={13} aria-label="Pinned chat" title="Pinned chat" />}
                               {room.muted && <FiBellOff size={13} aria-label="Muted notifications" title="Muted notifications" />}
                             </span>}
-                            {(room.unreadCount || 0) > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-ember-500 dark:bg-iris-600 px-1 text-[10px] font-bold text-white">{room.unreadCount > 99 ? "99+" : room.unreadCount}</span>}
+                            {(room.unreadCount || 0) > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-iris-600 px-1 text-[11px] font-bold text-white">{room.unreadCount > 99 ? "99+" : room.unreadCount}</span>}
                           </span>
                         </span>
                         </button>

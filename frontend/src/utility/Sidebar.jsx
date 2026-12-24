@@ -91,9 +91,9 @@ function Sidebar({
 
   const quickActions = [
     { label: "New message", Icon: FiEdit, tint: "bg-iris-500/10 text-iris-600 dark:text-iris-300", onClick: run(startDirectMessage) },
-    { label: "Private group", Icon: FiLock, tint: "bg-ember-500/10 text-ember-500", onClick: run(createPrivateRoom) },
-    { label: "Join with ID", Icon: FiLogIn, tint: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300", onClick: run(joinPrivateRoom) },
-    { label: requestCount ? `Requests (${requestCount})` : "Requests", Icon: FiMail, tint: "bg-sky-500/10 text-sky-600 dark:text-sky-300", onClick: run(openMessageRequests) },
+    { label: "Private group", Icon: FiLock, tint: "bg-iris-500/10 text-iris-600 dark:text-iris-300", onClick: run(createPrivateRoom) },
+    { label: "Join with ID", Icon: FiLogIn, tint: "bg-iris-500/10 text-iris-600 dark:text-iris-300", onClick: run(joinPrivateRoom) },
+    { label: requestCount ? `Requests (${requestCount})` : "Requests", Icon: FiMail, tint: "bg-iris-500/10 text-iris-600 dark:text-iris-300", onClick: run(openMessageRequests) },
   ];
 
   const counts = useMemo(
@@ -135,7 +135,7 @@ function Sidebar({
           className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-200 ${
             active
               ? "bg-iris-600 text-white"
-              : "bg-ink-900/[0.025] text-ink-700 hover:bg-ink-900/[0.05] dark:bg-transparent dark:text-neutral-100 dark:hover:bg-white/[0.07]"
+              : "bg-ink-900/[0.025] text-ink-700 hover:bg-ink-900/[0.05] dark:bg-white/[0.06] dark:text-neutral-100 dark:hover:bg-white/[0.1]"
           }`}
         >
           {room.isDirect ? (
@@ -167,7 +167,7 @@ function Sidebar({
           </span>
 
           {room.unreadCount > 0 && !active && (
-            <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-ember-500 dark:bg-iris-500 px-1 text-[10px] font-bold text-white">
+            <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-iris-600 px-1 text-[10px] font-bold text-white">
               {room.unreadCount > 99 ? "99+" : room.unreadCount}
             </span>
           )}
@@ -262,7 +262,7 @@ function Sidebar({
                 <Icon size={14} />
                 <span>{label}</span>
                 {unread > 0 && !active && (
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-ember-500 dark:bg-iris-500" aria-label={`${unread} unread`} />
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-iris-600" aria-label={`${unread} unread`} />
                 )}
               </button>
             );
@@ -276,7 +276,7 @@ function Sidebar({
         {hasQuery && searchError && <p role="alert" className="mb-3 text-xs text-red-500">Couldn't complete search. Please try again.</p>}
         {hasQuery && messageResults.length > 0 && <div className="mb-4"><p className="mb-2 text-xs font-semibold text-ink-600 dark:text-neutral-300">Messages</p><ul className="space-y-2">{messageResults.map((message) => <li key={message._id}><button type="button" onClick={() => { const room = rooms.find((item) => item.name === message.room); if (room) { joinRoom(room); onClose?.(); } }} className="block w-full rounded-xl bg-fog-100 p-3 text-left dark:bg-coal-raised"><span className="block truncate text-xs font-semibold text-iris-600 dark:text-iris-300">{chatTitle(rooms.find((item) => item.name === message.room))} · {message.user}</span><span className="block truncate text-sm">{message.text}</span></button></li>)}</ul></div>}
         {filteredRooms.length > 0 ? (
-          <ul className="space-y-2 dark:space-y-0 dark:divide-y dark:divide-white/10">{filteredRooms.map(renderRow)}</ul>
+          <ul className="space-y-2">{filteredRooms.map(renderRow)}</ul>
         ) : (
           <div className="flex flex-col items-center justify-center px-1 py-3 text-center">
             <p className="text-sm font-semibold">{hasQuery ? "No matching conversations" : activeFilter === "private" ? "No private groups yet" : "No direct chats yet"}</p>

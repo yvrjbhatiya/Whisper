@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Capacitor, SystemBars, SystemBarsStyle } from "@capacitor/core";
+import { FiArrowDown, FiDownload } from "react-icons/fi";
+import logo from "./images/logo.svg";
 import Chat from "./components/Chat";
 import LoginForm from "./components/LoginForm";
 import LoadingScreen from "./components/LoadingScreen";
@@ -240,37 +242,41 @@ function App() {
       {screen}
       {androidUpdate && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-ink-950/45 dialog-inset backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="update-title">
-          <section className="max-h-full w-full max-w-sm overflow-y-auto rounded-3xl border border-white/15 bg-white shadow-2xl dark:bg-coal-raised">
-            <div className="h-2 bg-gradient-to-r from-iris-500 via-sky-400 to-emerald-400" />
-            <div className="p-6">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-[0.14em] text-iris-600 dark:text-iris-300">Whisper update</p>
-                  <h2 id="update-title" className="mt-1 font-display text-2xl font-extrabold">Update available</h2>
+          <section className="scroll-thin max-h-full w-full max-w-sm overflow-y-auto rounded-3xl border border-fog-200 bg-white p-5 text-ink-900 shadow-2xl dark:border-white/10 dark:bg-coal-raised dark:text-white sm:p-6">
+              <div className="flex items-center gap-4">
+                <div className="relative grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-iris-500/10 dark:bg-white/5">
+                  <img src={logo} alt="" className="h-12 w-12" />
+                  <span className="absolute -bottom-1 -right-1 grid h-6 w-6 place-items-center rounded-full bg-iris-600 text-white ring-2 ring-white dark:ring-coal-raised"><FiArrowDown size={14} /></span>
                 </div>
-                {!updateBusy && (
-                  <button type="button" onClick={() => setAndroidUpdate(null)} aria-label="Dismiss update" className="rounded-xl px-2 py-1 text-sm font-semibold text-ink-500 transition hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10">
-                    Later
-                  </button>
-                )}
+                <div className="min-w-0">
+                  <h2 id="update-title" className="font-display text-xl font-bold leading-tight tracking-tight">Update available</h2>
+                  <p className="mt-1 text-sm text-ink-500 dark:text-neutral-400">
+                    {androidUpdate.versionName ? `Whisper v${String(androidUpdate.versionName).replace(/^v/i, "")}` : "A new version of Whisper"}
+                  </p>
+                </div>
               </div>
-              <p className="mt-3 text-sm leading-6 text-ink-600 dark:text-neutral-300">
-                {androidUpdate.versionName ? `Version ${androidUpdate.versionName} is ready. ` : "A newer version is ready. "}
-                {androidUpdate.notes}
-              </p>
+              {androidUpdate.notes && <div className="mt-5 rounded-2xl bg-fog-50 p-4 dark:bg-white/5">
+                <p className="text-xs font-semibold text-ink-500 dark:text-neutral-400">What’s new</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200">{androidUpdate.notes}</p>
+              </div>}
               {updateBusy && (
-                <div className="mt-5">
-                  <div className="h-2 overflow-hidden rounded-full bg-fog-200 dark:bg-white/10">
-                    <span className="block h-full rounded-full bg-iris-600 transition-all" style={{ width: updateProgress?.total ? `${Math.max(2, Math.round((updateProgress.downloaded / updateProgress.total) * 100))}%` : "18%" }} />
+                <div className="mt-5" role="status" aria-live="polite">
+                  <div className="flex items-center justify-between gap-2 text-xs font-medium text-ink-600 dark:text-neutral-300">
+                    <span>Downloading and verifying…</span>
+                    {updateProgress?.total > 0 && <span>{Math.min(100, Math.max(0, Math.round((updateProgress.downloaded / updateProgress.total) * 100)))}%</span>}
                   </div>
-                  <p className="mt-2 text-xs font-medium text-ink-500 dark:text-neutral-400">Downloading and verifying update…</p>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-fog-200 dark:bg-white/10">
+                    <span className={`block h-full rounded-full bg-iris-600 transition-all ${updateProgress?.total ? "" : "animate-pulse"}`} style={{ width: updateProgress?.total ? `${Math.min(100, Math.max(0, (updateProgress.downloaded / updateProgress.total) * 100))}%` : "30%" }} />
+                  </div>
                 </div>
               )}
-              <button type="button" onClick={installAndroidUpdate} disabled={updateBusy} className="mt-6 w-full rounded-xl bg-iris-600 px-4 py-3 text-sm font-bold text-white shadow-lg shadow-iris-600/25 transition hover:bg-iris-500 active:scale-[0.98] disabled:cursor-wait disabled:opacity-70">
-                {updateBusy ? "Downloading…" : "Download & install"}
-              </button>
-              <p className="mt-3 text-center text-[11px] leading-4 text-ink-500 dark:text-neutral-400">Android will ask you to confirm the install.</p>
-            </div>
+              <div className="mt-5 flex flex-col gap-2">
+                <button type="button" onClick={installAndroidUpdate} disabled={updateBusy} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-iris-700 active:scale-[0.98] disabled:cursor-wait disabled:opacity-70">
+                  <FiDownload size={17} />{updateBusy ? "Downloading…" : "Download update"}
+                </button>
+                {!updateBusy && <button type="button" onClick={() => setAndroidUpdate(null)} className="min-h-11 w-full rounded-xl px-4 py-2 text-sm font-semibold text-ink-600 transition hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10">Later</button>}
+              </div>
+              <p className="mt-3 text-center text-xs leading-5 text-ink-500 dark:text-neutral-400">Confirm the installation when Android asks.</p>
           </section>
         </div>
       )}

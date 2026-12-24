@@ -23,7 +23,7 @@ const inputClass =
   "mt-1.5 block min-h-11 w-full min-w-0 rounded-xl border border-fog-300 bg-fog-50 px-3 py-2.5 text-base text-ink-900 outline-none transition focus:border-iris-500 focus:ring-2 focus:ring-iris-500/10 dark:border-white/15 dark:bg-coal dark:text-white";
 
 const secondaryButton =
-  "inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl border border-fog-300 px-4 py-2.5 text-center text-sm font-semibold transition hover:bg-fog-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/15 dark:hover:bg-white/5";
+  "inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl border border-iris-500/30 bg-iris-500/10 px-4 py-2.5 text-center text-sm font-semibold text-iris-600 transition hover:bg-iris-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-iris-300";
 
 const primaryButton =
   "inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-2.5 text-center text-sm font-semibold text-white transition hover:bg-iris-700 disabled:cursor-not-allowed disabled:opacity-50";

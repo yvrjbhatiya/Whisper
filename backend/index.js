@@ -466,6 +466,25 @@ io.on("connection", (socket) => {
     socket.join(chatRoom(room));
   });
 
+  let typingSequence = 0;
+  let lastTypingAt = 0;
+  socket.on("typing", async (data) => {
+    const roomName = data?.room;
+    if (typeof roomName !== "string" || roomName.length > 200 || typeof data.active !== "boolean" || !socket.rooms.has(chatRoom(roomName))) return;
+    if (data.active && Date.now() - lastTypingAt < 1200) return;
+    if (data.active) lastTypingAt = Date.now();
+    else lastTypingAt = 0;
+    const sequence = ++typingSequence;
+    try {
+      const room = await Room.findOne({ roomName });
+      if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room) || !canSendToRoom(room, userId) || await directBlockMessage(room)) return;
+      if (sequence !== typingSequence || !socket.connected || !socket.rooms.has(chatRoom(roomName))) return;
+      socket.to(chatRoom(roomName)).emit("typing", { room: roomName, userId, username: socket.data.user.username, source: socket.id, active: data.active });
+    } catch (error) {
+      console.error("Typing status failed:", error.message);
+    }
+  });
+
   socket.on("leaveRoom", (room) => {
     socket.leave(chatRoom(room));
   });

@@ -36,7 +36,7 @@ function Ticks({ msg }) {
   const read = hasOther(msg.readBy, msg.userId);
   const delivered = read || hasOther(msg.deliveredTo, msg.userId);
   const label = read ? "Read" : delivered ? "Delivered" : "Sent";
-  const color = read ? "text-cyan-300" : "text-white/80";
+  const color = read ? "text-iris-300" : "text-white/80";
 
   return (
     <span
