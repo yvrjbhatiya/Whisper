@@ -96,7 +96,7 @@ function Chat({
     return Array.isArray(cached) ? cached.filter((room) => room.isDirect || room.isPrivate) : [];
   });
   const [homeFilter, setHomeFilter] = useState("all");
-  const [roomPreviews, setRoomPreviews] = useState({});
+  const [roomPreviews, setRoomPreviews] = useState(() => Object.fromEntries(rooms.filter((room) => room.preview).map((room) => [room.name, room.preview])));
   const [currentRoom, setCurrentRoom] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -751,7 +751,6 @@ function Chat({
     let authenticationFailures = 0;
     const onConnect = () => {
       authenticationFailures = 0;
-      setRoomPreviews({});
       loadRoomsRef.current();
       loadRequestsRef.current();
       if (roomRef.current) { socket.emit("joinRoom", roomRef.current); refreshOpenHistory(roomRef.current); }

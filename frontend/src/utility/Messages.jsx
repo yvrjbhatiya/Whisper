@@ -733,7 +733,7 @@ function Messages({
                               mode: "reactionDetails",
                             });
                           }}
-                          className="absolute -bottom-6 left-1 z-10 inline-flex min-h-7 max-w-[min(100%,280px)] items-center gap-0.5 overflow-hidden rounded-full border border-fog-200 bg-white px-2 py-0.5 text-sm leading-none shadow-sm dark:border-white/10 dark:bg-coal-raised"
+                          className={`absolute -bottom-6 ${mine ? "right-1" : "left-1"} z-10 inline-flex min-h-7 max-w-[min(100%,280px)] items-center gap-0.5 overflow-hidden rounded-full border border-fog-200 bg-white px-2 py-0.5 text-sm leading-none shadow-sm dark:border-white/10 dark:bg-coal-raised`}
                         >
                           {activeReactions.slice(0, 3).map((reaction) => (
                             <span key={reaction.emoji}>{reaction.emoji}</span>

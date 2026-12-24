@@ -19,19 +19,17 @@ import {
   FiShare2,
 } from "react-icons/fi";
 import logo from "../images/logo.svg";
-import { writeText } from "../lib/useMessageClipboard";
 import Avatar from "./Avatar";
 import AccountPage from "./AccountPage";
 import StoragePage from "./StoragePage";
 import { apiFetch } from "../lib/api";
+import { API_URL } from "../lib/config";
 import { getAndroidVersion } from "../lib/appUpdater";
 import { notify } from "../lib/notify";
 import { firebaseAuth } from "../lib/firebaseAuth";
 import { sendPasswordResetEmail } from "firebase/auth";
-import { requestPushPermission } from "../lib/pushNotifications";
 
 const appShare = registerPlugin("AppShare");
-const appUrl = "https://whisperit.vercel.app/";
 
 const helpTopics = [
   [
@@ -87,7 +85,7 @@ export default function SettingsPage({
   const appVersion =
     Capacitor.getPlatform() === "android"
       ? version?.versionName
-      : import.meta.env.VITE_APP_VERSION || "2.0.1";
+      : import.meta.env.VITE_APP_VERSION || "2.0.2";
 
   useEffect(() => {
     if (section !== "privacy" || !blockedIds) return undefined;
@@ -164,17 +162,48 @@ export default function SettingsPage({
     }
   };
   const shareApp = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
       if (Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("AppShare")) {
-        await appShare.share({ url: appUrl });
-      } else if (navigator.share) {
-        await navigator.share({ title: "Whisper", text: "Try Whisper", url: appUrl });
+        await appShare.share();
       } else {
-        await writeText(appUrl);
-        notify.success("App link copied.");
+        const response = await fetch(`${API_URL}/api/app-update/android?versionCode=0`);
+        if (!response.ok) throw new Error("The APK is unavailable.");
+        const update = await response.json();
+        if (!update.available || !/^https:\/\//i.test(update.url) || !/^[a-f0-9]{64}$/i.test(update.sha256)) throw new Error("The APK is unavailable.");
+        const download = await fetch(update.url);
+        if (!download.ok) throw new Error("Couldn't download the APK.");
+        const bytes = await download.arrayBuffer();
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+        if (hash !== update.sha256.toLowerCase()) throw new Error("The APK couldn't be verified.");
+        const file = new File([bytes], "Whisper.apk", { type: "application/vnd.android.package-archive" });
+        let shared = false;
+        if (navigator.canShare?.({ files: [file] }) && navigator.share) {
+          try {
+            await navigator.share({ title: "Whisper", files: [file] });
+            shared = true;
+          } catch (error) {
+            if (error?.name === "AbortError") throw error;
+          }
+        }
+        if (!shared) {
+          const url = URL.createObjectURL(file);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = file.name;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+          notify.info("APK downloaded. You can share the file.");
+        }
       }
     } catch (error) {
-      if (error?.name !== "AbortError") notify.error("Couldn't share the app. Please try again.");
+      if (error?.name !== "AbortError") notify.error(error?.message || "Couldn't share the APK. Please try again.");
+    } finally {
+      setBusy(false);
     }
   };
   const resetPassword = async () => {
@@ -192,15 +221,6 @@ export default function SettingsPage({
     } finally {
       setBusy(false);
     }
-  };
-  const enablePhoneNotifications = async () => {
-    setBusy(true);
-    try {
-      const result = await requestPushPermission();
-      if (result === "granted") notify.success("Phone notifications are enabled.");
-      else notify.error("Allow notifications. If blocked, enable them in app settings.");
-    } catch { notify.error("Couldn't check phone notification permission. Please try again."); }
-    finally { setBusy(false); }
   };
   const card =
     "rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised";
@@ -335,10 +355,6 @@ export default function SettingsPage({
             )}
             {section === "notifications" && (
               <>
-                <p className={muted}>
-                  {"Android alerts show names, not message text."}
-                </p>
-                {Capacitor.getPlatform() === "android" && <button type="button" disabled={busy} onClick={enablePhoneNotifications} className={button}>Check phone notification permission</button>}
                 <div
                   className={`${card} divide-y divide-fog-200 dark:divide-white/10`}
                 >
@@ -346,15 +362,13 @@ export default function SettingsPage({
                     [
                       "enabled",
                       "Enable notifications",
-                      "Allow push notifications",
                     ],
                     [
                       "direct",
                       "Direct messages",
-                      "Alerts for private conversations",
                     ],
-                    ["rooms", "Groups", "Alerts for group messages"],
-                  ].map(([key, label, description]) => (
+                    ["rooms", "Groups"],
+                  ].map(([key, label]) => (
                     <label
                       key={key}
                       className="flex items-center justify-between gap-3 py-4 first:pt-0 last:pb-0"
@@ -362,9 +376,6 @@ export default function SettingsPage({
                       <span className="min-w-0">
                         <span className="block text-sm font-semibold">
                           {label}
-                        </span>
-                        <span className="mt-1 block text-xs text-ink-500 dark:text-neutral-400">
-                          {description}
                         </span>
                       </span>
                       <span className="relative shrink-0">
@@ -553,9 +564,9 @@ export default function SettingsPage({
                     )}
                   </div>
                 )}
-                <button type="button" onClick={shareApp} className={`${button} w-full`}>
+                <button type="button" onClick={shareApp} disabled={busy} className={`${button} w-full`}>
                   <FiShare2 size={16} />
-                  Share app
+                  {busy ? "Preparing…" : "Share app"}
                 </button>
                 <button
                   type="button"
