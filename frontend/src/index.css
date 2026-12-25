@@ -6,10 +6,10 @@
 :root {
   color-scheme: light;
   --iris-300: 125 211 252;
-  --iris-400: 106 160 255;
-  --iris-500: 62 125 218;
-  --iris-600: 40 99 184;
-  --iris-700: 32 79 148;
+  --iris-400: 125 211 252;
+  --iris-500: 125 211 252;
+  --iris-600: 125 211 252;
+  --iris-700: 125 211 252;
 }
 
 .dark {
@@ -341,7 +341,7 @@ input, textarea, [contenteditable="true"] {
 
 .wt-title {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 0.84375rem;
   font-weight: 700;
   line-height: 1.35;
   letter-spacing: -0.005em;
@@ -351,7 +351,7 @@ input, textarea, [contenteditable="true"] {
 
 /* One-line toasts (no separate title): a touch lighter */
 .wt-title--solo {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.45;
   padding-top: 7px;
@@ -359,7 +359,7 @@ input, textarea, [contenteditable="true"] {
 
 .wt-message {
   margin: 2px 0 0;
-  font-size: 12.5px;
+  font-size: 0.78125rem;
   line-height: 1.45;
   color: rgb(var(--wt-sub));
   overflow-wrap: anywhere;
@@ -384,7 +384,7 @@ input, textarea, [contenteditable="true"] {
   background: rgb(var(--wt) / 0.15);
   color: rgb(var(--wt-fg));
   font: inherit;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 700;
   cursor: pointer;
   transition: background-color 0.15s ease, transform 0.1s ease;

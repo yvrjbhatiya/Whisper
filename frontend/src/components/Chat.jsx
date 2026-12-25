@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
 import { Capacitor } from "@capacitor/core";
+import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { Keyboard } from "@capacitor/keyboard";
 import logo from "../images/logo.svg";
 import {
@@ -17,6 +18,7 @@ import {
   FiCopy,
   FiEdit2,
   FiType,
+  FiPlus,
 } from "react-icons/fi";
 import { BsFillChatLeftDotsFill } from "react-icons/bs";
 import { GoShareAndroid } from "react-icons/go";
@@ -29,6 +31,7 @@ import socket from "../socket";
 import ChatSelectionBar from "../utility/ChatSelectionBar";
 import NotificationsPopover from "../utility/NotificationsPopover";
 import HomeSearchPage from "../utility/HomeSearchPage";
+import HomeFilterModal from "../utility/HomeFilterModal";
 import Messages from "../utility/Messages";
 import InputBox from "../utility/InputBox";
 import CreatePrivateRoomModal from "../utility/CreatePrivateRoomModal";
@@ -104,10 +107,16 @@ function Chat({
   toggleTheme,
   themeMode,
   setThemeMode,
+  fontSizeMode,
+  setFontSizeMode,
   onCheckUpdate,
   onLogout,
 }) {
   const confirm = useConfirm();
+  const tapHaptic = () => {
+    if (Capacitor.isNativePlatform()) Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
+    else { try { navigator.vibrate?.(8); } catch { /* Haptics are optional. */ } }
+  };
   const username = user?.username || "";
   const displayName = user?.displayName || username || "there";
 
@@ -127,6 +136,18 @@ function Chat({
       : [];
   });
   const [homeFilter, setHomeFilter] = useState("all");
+  const homeFilterStorageKey = `whisperHomeFilters:${user?.id || "local"}`;
+  const [homeFilterLists, setHomeFilterLists] = useState(() => {
+    const saved = readCache(homeFilterStorageKey, []);
+    return Array.isArray(saved) ? saved.filter((item) => item?.id && item?.name) : [];
+  });
+  const [createHomeFilterOpen, setCreateHomeFilterOpen] = useState(false);
+  const [filterActionId, setFilterActionId] = useState("");
+  const [filterActionPosition, setFilterActionPosition] = useState({ left: 0, top: 0 });
+  const [filterActionBusy, setFilterActionBusy] = useState(false);
+  const filterLongPressTimerRef = useRef(null);
+  const filterLongPressedRef = useRef(false);
+  const filterBarRef = useRef(null);
   const [homeSearchOpen, setHomeSearchOpen] = useState(false);
   const [searchMessageTarget, setSearchMessageTarget] = useState(null);
   const searchKeyboardVisible = useRef(false);
@@ -218,7 +239,7 @@ function Chat({
   const forwardIdsRef = useRef(new Map());
   const deletingRoomRef = useRef(false);
   const [clearHistoryTarget, setClearHistoryTarget] = useState(null);
-  const [chatActionTarget, setChatActionTarget] = useState(null);
+  const [selectedHomeChatNames, setSelectedHomeChatNames] = useState([]);
   const [pendingChatPreferences, setPendingChatPreferences] = useState({});
   const [deletingChatForMe, setDeletingChatForMe] = useState(false);
   const [deleteHistoryTarget, setDeleteHistoryTarget] = useState(null);
@@ -1613,7 +1634,7 @@ function Chat({
   const enterRoom = useCallback(
     (roomName) => {
       if (!roomName) return;
-      setChatActionTarget(null);
+      setSelectedHomeChatNames([]);
 
       if (roomRef.current && roomRef.current !== roomName) {
         socket.emit("leaveRoom", roomRef.current);
@@ -1739,8 +1760,8 @@ function Chat({
       window.__whisperCloseRoomEditor();
     } else if (roomConfirmation) {
       if (!confirmingRoomAction) setRoomConfirmation(null);
-    } else if (chatActionTarget) {
-      setChatActionTarget(null);
+    } else if (selectedHomeChatNames.length) {
+      setSelectedHomeChatNames([]);
     } else if (forwardingMessage) {
       if (!forwardBusy) setForwardingMessage(null);
     } else if (deleteHistoryTarget) {
@@ -1792,7 +1813,7 @@ function Chat({
     clearHistoryTarget,
     roomConfirmation,
     confirmingRoomAction,
-    chatActionTarget,
+    selectedHomeChatNames,
     forwardingMessage,
     forwardBusy,
     deleteHistoryTarget,
@@ -2084,7 +2105,6 @@ function Chat({
         item.name === room.name ? { ...item, [key]: value } : item,
       ),
     );
-    setChatActionTarget(null);
     try {
       await apiFetch(
         `/api/rooms/${encodeURIComponent(room.name)}/preferences`,
@@ -2188,7 +2208,7 @@ function Chat({
     homeLongPress.current.y = event.clientY;
     homeLongPress.current.timer = setTimeout(() => {
       homeLongPress.current.fired = true;
-      setChatActionTarget({ ...room, source: "home" });
+      setSelectedHomeChatNames((previous) => previous.includes(room.name) ? previous : [...previous, room.name]);
     }, 550);
   };
 
@@ -2205,18 +2225,15 @@ function Chat({
 
   useEffect(() => () => clearTimeout(homeLongPress.current.timer), []);
   useEffect(() => {
-    if (!chatActionTarget) return undefined;
+    if (!selectedHomeChatNames.length) return undefined;
     const closeOnEscape = (event) => {
-      if (event.key === "Escape") setChatActionTarget(null);
+      if (event.key === "Escape") setSelectedHomeChatNames([]);
     };
     const closeOnOutsideClick = (event) => {
       if (!(event.target instanceof Element)) return;
       if (event.target.closest("[data-chat-selection-toolbar]")) return;
-      const row = event.target.closest("[data-chat-selection-row]");
-      if (
-        row?.getAttribute("data-chat-selection-row") !== chatActionTarget.source
-      )
-        setChatActionTarget(null);
+      if (event.target.closest("[data-chat-selection-row]")) return;
+      setSelectedHomeChatNames([]);
     };
     window.addEventListener("keydown", closeOnEscape);
     document.addEventListener("click", closeOnOutsideClick, true);
@@ -2224,19 +2241,10 @@ function Chat({
       window.removeEventListener("keydown", closeOnEscape);
       document.removeEventListener("click", closeOnOutsideClick, true);
     };
-  }, [chatActionTarget]);
+  }, [selectedHomeChatNames.length]);
   useEffect(() => {
-    if (
-      chatActionTarget &&
-      !rooms.some(
-        (room) =>
-          room.name === chatActionTarget.name &&
-          !room.kicked &&
-          !room.historyCleared,
-      )
-    )
-      setChatActionTarget(null);
-  }, [chatActionTarget, rooms]);
+    setSelectedHomeChatNames((previous) => previous.filter((name) => rooms.some((room) => room.name === name && !room.kicked && !room.historyCleared)));
+  }, [rooms]);
 
   const requireConnection = () => {
     if (socket.connected) return true;
@@ -2562,7 +2570,60 @@ function Chat({
     { id: "all", label: "All" },
     { id: "unread", label: "Unread" },
     { id: "groups", label: "Groups" },
+    ...homeFilterLists.map((list) => ({ id: `list:${list.id}`, label: list.name })),
+    { id: "add", label: "" },
   ];
+
+  const saveHomeFilter = (list) => {
+    const next = [...homeFilterLists, list];
+    setHomeFilterLists(next);
+    writeCache(homeFilterStorageKey, next);
+    setHomeFilter(`list:${list.id}`);
+    setCreateHomeFilterOpen(false);
+  };
+
+  const openFilterActions = (filterId, target) => {
+    const bar = filterBarRef.current;
+    const trigger = target?.getBoundingClientRect?.();
+    const bounds = bar?.getBoundingClientRect?.();
+    if (trigger && bounds) {
+      setFilterActionPosition({
+        left: Math.max(0, Math.min(trigger.left - bounds.left, bounds.width - 220)),
+        top: trigger.bottom - bounds.top + 6,
+      });
+    }
+    setFilterActionId(filterId);
+  };
+
+  useEffect(() => {
+    if (!filterActionId) return undefined;
+    const closeOutside = (event) => {
+      if (event.target.closest?.("[data-filter-actions]") || event.target.closest?.("[data-filter-trigger]")) return;
+      setFilterActionId("");
+    };
+    const closeEscape = (event) => {
+      if (event.key === "Escape") setFilterActionId("");
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeEscape);
+    };
+  }, [filterActionId]);
+
+  const startFilterLongPress = (filterId, target) => {
+    window.clearTimeout(filterLongPressTimerRef.current);
+    filterLongPressedRef.current = false;
+    filterLongPressTimerRef.current = window.setTimeout(() => {
+      filterLongPressedRef.current = true;
+      openFilterActions(filterId, target);
+    }, 480);
+  };
+
+  const cancelFilterLongPress = () => {
+    window.clearTimeout(filterLongPressTimerRef.current);
+  };
 
   const homeRooms = useMemo(
     () =>
@@ -2571,7 +2632,13 @@ function Chat({
           if (room.historyCleared) return false;
           if (homeFilter === "all") return true;
           if (homeFilter === "unread") return (room.unreadCount || 0) > 0;
-          return !isDirectRoom(room);
+          if (homeFilter === "groups") return !isDirectRoom(room);
+          const listId = homeFilter.startsWith("list:") ? homeFilter.slice(5) : "";
+          const list = homeFilterLists.find((item) => String(item.id) === listId);
+          if (!list) return true;
+          return isDirectRoom(room)
+            ? (list.peopleIds || []).map(String).includes(String(room.peerId))
+            : (list.groupNames || []).includes(room.name);
         })
         .sort((a, b) => {
           if (Boolean(a.pinned) !== Boolean(b.pinned))
@@ -2580,8 +2647,47 @@ function Chat({
           const bAt = new Date(roomPreviews[b.name]?.timestamp || 0).getTime();
           return bAt - aAt || (b.unreadCount || 0) - (a.unreadCount || 0);
         }),
-    [rooms, roomPreviews, homeFilter],
+    [rooms, roomPreviews, homeFilter, homeFilterLists],
   );
+
+  const filterActionList = homeFilterLists.find((list) => `list:${list.id}` === filterActionId);
+  const filterActionRooms = rooms.filter((room) => {
+    if (room.historyCleared) return false;
+    if (filterActionId === "all") return true;
+    if (filterActionId === "unread") return (room.unreadCount || 0) > 0;
+    if (filterActionId === "groups") return !isDirectRoom(room);
+    if (!filterActionList) return false;
+    return isDirectRoom(room)
+      ? (filterActionList.peopleIds || []).map(String).includes(String(room.peerId))
+      : (filterActionList.groupNames || []).includes(room.name);
+  });
+  const filterActionIsMuted = filterActionRooms.length > 0 && filterActionRooms.every((room) => room.muted);
+
+  const muteFilterRooms = async () => {
+    if (!filterActionRooms.length || filterActionBusy) return;
+    setFilterActionBusy(true);
+    try {
+      await Promise.all(filterActionRooms.map((room) => updateChatPreference(room, "muted", !filterActionIsMuted)));
+    } finally {
+      setFilterActionBusy(false);
+      setFilterActionId("");
+    }
+  };
+
+  const deleteHomeFilter = async () => {
+    if (!filterActionList) return;
+    const approved = await confirm({
+      title: "Delete filter?",
+      description: `Remove “${filterActionList.name}” from your filters? Your chats and groups will stay unchanged.`,
+      confirmLabel: "Delete filter",
+    });
+    if (!approved) return;
+    const next = homeFilterLists.filter((list) => list.id !== filterActionList.id);
+    setHomeFilterLists(next);
+    writeCache(homeFilterStorageKey, next);
+    if (homeFilter === filterActionId) setHomeFilter("all");
+    setFilterActionId("");
+  };
 
   const clearNotifications = () => {
     setNotifications([]);
@@ -2592,39 +2698,60 @@ function Chat({
     ...profiles,
     [String(user?.id)]: user,
   };
-  const selectedChat =
-    chatActionTarget &&
-    (rooms.find((room) => room.name === chatActionTarget.name) ||
-      chatActionTarget);
-  const chatSelectionActions = selectedChat
-    ? {
-        pinPending: Boolean(
-          pendingChatPreferences[JSON.stringify([selectedChat.name, "pinned"])],
-        ),
-        mutePending: Boolean(
-          pendingChatPreferences[JSON.stringify([selectedChat.name, "muted"])],
-        ),
-        onClose: () => setChatActionTarget(null),
-        onPin: () =>
-          updateChatPreference(selectedChat, "pinned", !selectedChat.pinned),
-        onMute: () =>
-          updateChatPreference(selectedChat, "muted", !selectedChat.muted),
-        onDelete: () => {
-          setChatActionTarget(null);
-          requestClearHistory(selectedChat);
-        },
+  const selectedHomeChats = selectedHomeChatNames
+    .map((name) => rooms.find((room) => room.name === name))
+    .filter(Boolean);
+  const selectedChatsPinned = selectedHomeChats.length > 0 && selectedHomeChats.every((room) => room.pinned);
+  const selectedChatsMuted = selectedHomeChats.length > 0 && selectedHomeChats.every((room) => room.muted);
+  const selectedChatsPinPending = selectedHomeChats.some((room) => pendingChatPreferences[JSON.stringify([room.name, "pinned"])]);
+  const selectedChatsMutePending = selectedHomeChats.some((room) => pendingChatPreferences[JSON.stringify([room.name, "muted"])]);
+  const chatSelectionActions = {
+    count: selectedHomeChats.length,
+    allPinned: selectedChatsPinned,
+    allMuted: selectedChatsMuted,
+    pinPending: selectedChatsPinPending,
+    mutePending: selectedChatsMutePending,
+    onClose: () => setSelectedHomeChatNames([]),
+    onPin: () => Promise.all(selectedHomeChats.map((room) => updateChatPreference(room, "pinned", !selectedChatsPinned))),
+    onMute: () => Promise.all(selectedHomeChats.map((room) => updateChatPreference(room, "muted", !selectedChatsMuted))),
+    onDelete: async () => {
+      if (selectedHomeChats.length === 1) {
+        const [room] = selectedHomeChats;
+        setSelectedHomeChatNames([]);
+        requestClearHistory(room);
+        return;
       }
-    : {};
+      const approved = await confirm({
+        title: `Delete ${selectedHomeChats.length} chats?`,
+        description: "These conversations will be removed from your list. Other people keep their messages.",
+        confirmLabel: "Delete chats",
+      });
+      if (!approved) return;
+      const results = await Promise.allSettled(selectedHomeChats.map((room) => apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/delete-for-me`, { method: "POST", token })));
+      const deletedNames = new Set(results.flatMap((result, index) => result.status === "fulfilled" ? [selectedHomeChats[index].name] : []));
+      for (const roomName of deletedNames) {
+        historyCacheRef.current.delete(roomName);
+        removeCachedHistory(user?.id, roomName);
+      }
+      storageCacheRef.current.files = null;
+      storageCacheRef.current.revision++;
+      setRoomPreviews((previous) => Object.fromEntries(Object.entries(previous).filter(([name]) => !deletedNames.has(name))));
+      setRooms((previous) => previous.map((room) => deletedNames.has(room.name) ? { ...room, preview: null, unreadCount: 0, pinned: false, historyCleared: true } : room));
+      if (results.some((result) => result.status === "rejected")) notify.warning(`${deletedNames.size} of ${selectedHomeChats.length} chats deleted. Some couldn't be removed.`);
+      else notify.success(`${deletedNames.size} chats deleted.`);
+      setSelectedHomeChatNames([]);
+    },
+  };
 
   return (
     <div className="h-app flex min-h-0 overflow-hidden bg-fog-50 text-ink-900 dark:bg-coal dark:text-neutral-100">
       <section className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden">
         {/* STICKY NAVIGATION HEADER */}
         <header
-          className={`safe-t sticky top-0 ${messageSelection ? "z-[60]" : "z-30"} flex min-h-[calc(60px+var(--safe-top))] shrink-0 items-center justify-between gap-2 page-gutter sm:gap-3 ${!currentRoom && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage ? "border-b border-transparent bg-transparent backdrop-blur-none dark:border-transparent dark:bg-transparent" : "border-b border-fog-200 bg-white/95 backdrop-blur-xl dark:border-white/10 dark:bg-coal-header"}`}
+          className={`safe-t sticky top-0 ${messageSelection ? "z-[60]" : "z-30"} ${homeSearchOpen ? "hidden" : "flex"} min-h-[calc(60px+var(--safe-top))] shrink-0 items-center justify-between gap-2 page-gutter sm:gap-3 ${!currentRoom && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage ? "border-b border-transparent bg-transparent backdrop-blur-none dark:border-transparent dark:bg-transparent" : "border-b border-fog-200 bg-white/95 backdrop-blur-xl dark:border-white/10 dark:bg-coal-header"}`}
         >
-          {chatActionTarget?.source === "home" && selectedChat ? (
-            <ChatSelectionBar room={selectedChat} {...chatSelectionActions} />
+          {selectedHomeChatNames.length > 0 ? (
+            <ChatSelectionBar {...chatSelectionActions} />
           ) : messageSelection ? (
             <>
               <button
@@ -2898,7 +3025,7 @@ function Chat({
                     <FiBell size={19} />
 
                     {notificationBadgeCount > 0 && (
-                      <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[9px] font-bold text-white">
+                      <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[0.5625rem] font-bold text-ink-950">
                         {Math.min(notificationBadgeCount, 99)}
                       </span>
                     )}
@@ -2998,7 +3125,7 @@ function Chat({
             !accountOpen &&
             !privateRoomPage &&
             !homeSearchOpen && (
-              <div className="shrink-0 bg-fog-50 page-gutter pt-3 pb-2 dark:bg-coal">
+              <div className="shrink-0 bg-fog-50 page-gutter pt-1 pb-2 dark:bg-coal">
                 <button
                   type="button"
                   onClick={() => {
@@ -3122,6 +3249,8 @@ function Chat({
               toggleTheme={toggleTheme}
               themeMode={themeMode}
               setThemeMode={setThemeMode}
+              fontSizeMode={fontSizeMode}
+              setFontSizeMode={setFontSizeMode}
               onCheckUpdate={onCheckUpdate}
               section={settingsSection}
               setSection={setSettingsSection}
@@ -3346,11 +3475,26 @@ function Chat({
               <main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 page-content pb-[calc(var(--safe-bottom)+6.5rem)] dark:bg-coal">
                 <div className="mx-auto max-w-[800px]">
                   <div
-                    className="mb-5 flex items-center gap-1.5 sm:gap-2"
+                    ref={filterBarRef}
+                    className="relative mb-5 flex flex-wrap items-center gap-2"
                     role="tablist"
                     aria-label="Chat filters"
                   >
                     {homeFilters.map(({ id, label }) => {
+                      if (id === "add") {
+                        return (
+                          <button
+                            key="add-filter"
+                            type="button"
+                            onClick={() => { tapHaptic(); setCreateHomeFilterOpen(true); }}
+                            aria-label="Create filter list"
+                            title="Create filter list"
+                            className="inline-flex min-h-9 min-w-9 flex-none items-center justify-center rounded-full border border-fog-200 bg-white text-ink-600 transition hover:bg-fog-100 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-300 dark:hover:bg-white/10"
+                          >
+                            <FiPlus size={17} />
+                          </button>
+                        );
+                      }
                       const unread =
                         id === "unread"
                           ? rooms.reduce(
@@ -3363,24 +3507,77 @@ function Chat({
                         <button
                           key={id}
                           type="button"
+                          data-filter-trigger="true"
                           role="tab"
                           aria-selected={selected}
-                          onClick={() => setHomeFilter(id)}
-                          className={`relative inline-flex min-h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full border px-2 py-1.5 text-xs font-semibold transition-all sm:px-3 sm:text-[13px] ${
+                          onPointerDown={(event) => {
+                            if (event.pointerType !== "mouse" || event.button === 0) startFilterLongPress(id, event.currentTarget);
+                          }}
+                          onPointerUp={cancelFilterLongPress}
+                          onPointerCancel={cancelFilterLongPress}
+                          onPointerLeave={cancelFilterLongPress}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            cancelFilterLongPress();
+                            filterLongPressedRef.current = true;
+                            openFilterActions(id, event.currentTarget);
+                          }}
+                          onClick={() => {
+                            if (filterLongPressedRef.current) {
+                              filterLongPressedRef.current = false;
+                              return;
+                            }
+                            tapHaptic();
+                            setFilterActionId("");
+                            setHomeFilter(id);
+                          }}
+                          className={`relative inline-flex min-h-9 max-w-[160px] flex-none items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all sm:px-4 sm:text-[0.8125rem] ${
                             selected
                               ? "border-iris-500 bg-iris-500/10 text-iris-700 dark:text-iris-300"
                               : "border-fog-200 bg-white text-ink-600 hover:border-iris-300 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-300"
                           }`}
                         >
-                          {label}
+                          <span className="truncate">{label}</span>
                           {unread > 0 && (
-                            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[10px] font-bold text-white">
+                            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[0.625rem] font-bold text-ink-950">
                               {unread > 99 ? "99+" : unread}
                             </span>
                           )}
                         </button>
                       );
                     })}
+                    {filterActionId && (
+                      <div
+                        data-filter-actions="true"
+                        role="menu"
+                        aria-label={`${filterActionList?.name || ({ all: "All", unread: "Unread", groups: "Groups" }[filterActionId] || "Filter")} actions`}
+                        style={{ left: filterActionPosition.left, top: filterActionPosition.top }}
+                        className="absolute z-40 w-max min-w-[88px] max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border border-fog-200 bg-white p-1 shadow-[0_12px_32px_rgba(0,0,0,0.2)] dark:border-white/10 dark:bg-coal-raised"
+                      >
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={!filterActionRooms.length || filterActionBusy}
+                          onClick={muteFilterRooms}
+                          className="flex min-h-8 w-full items-center gap-1.5 rounded-xl px-2 text-left text-xs font-medium text-ink-800 transition hover:bg-fog-100 disabled:opacity-50 dark:text-neutral-100 dark:hover:bg-white/5"
+                        >
+                          {filterActionIsMuted ? <FiBell size={14} /> : <FiBellOff size={14} />}
+                          {filterActionBusy ? "Updating…" : filterActionIsMuted ? "Unmute" : "Mute"}
+                        </button>
+                        {filterActionList && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={filterActionBusy}
+                            onClick={deleteHomeFilter}
+                            className="flex min-h-8 w-full items-center gap-1.5 rounded-xl px-2 text-left text-xs font-medium text-red-600 transition hover:bg-red-500/5 disabled:opacity-50 dark:text-red-400"
+                          >
+                            <FiTrash2 size={14} />Delete
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <section aria-label="Conversations">
@@ -3425,13 +3622,16 @@ function Chat({
                               <button
                                 type="button"
                                 data-chat-selection-row="home"
+                                aria-pressed={selectedHomeChatNames.includes(room.name)}
                                 onClick={() => {
                                   if (homeLongPress.current.fired) {
                                     homeLongPress.current.fired = false;
                                     return;
                                   }
-                                  if (chatActionTarget) {
-                                    setChatActionTarget(null);
+                                  if (selectedHomeChatNames.length) {
+                                    setSelectedHomeChatNames((previous) => previous.includes(room.name)
+                                      ? previous.filter((name) => name !== room.name)
+                                      : [...previous, room.name]);
                                     return;
                                   }
                                   joinRoom(room);
@@ -3448,13 +3648,10 @@ function Chat({
                                   endHomeLongPress();
                                   if (!room.kicked) {
                                     homeLongPress.current.fired = true;
-                                    setChatActionTarget({
-                                      ...room,
-                                      source: "home",
-                                    });
+                                    setSelectedHomeChatNames((previous) => previous.includes(room.name) ? previous : [...previous, room.name]);
                                   }
                                 }}
-                                className={`group flex min-h-[68px] w-full items-center gap-2.5 rounded-xl bg-ink-900/[0.025] px-2.5 py-2.5 text-left transition-all duration-200 hover:bg-ink-900/[0.05] active:scale-[0.99] dark:bg-white/[0.03] dark:hover:bg-white/[0.1] ${chatActionTarget?.source === "home" && chatActionTarget.name === room.name ? "ring-2 ring-iris-500" : ""}`}
+                                className={`group flex min-h-[68px] w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors duration-150 ${selectedHomeChatNames.includes(room.name) ? "bg-iris-500/15 dark:bg-iris-500/20" : "bg-transparent hover:bg-ink-900/[0.035] dark:hover:bg-white/[0.04]"}`}
                               >
                                 <span className="relative flex shrink-0">
                                   {direct ? (
@@ -3472,19 +3669,19 @@ function Chat({
 
                                 <span className="min-w-0 flex-1">
                                   <span className="flex min-w-0 items-center gap-2">
-                                    <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">
+                                    <span className="min-w-0 flex-1 truncate text-[0.9375rem] font-semibold">
                                       {chatTitle(room)}
                                     </span>
                                     {preview?.timestamp && (
                                       <span
-                                        className={`shrink-0 text-[11px] ${room.unreadCount > 0 ? "font-semibold text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-500"}`}
+                                        className={`shrink-0 text-[0.6875rem] ${room.unreadCount > 0 ? "font-semibold text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-500"}`}
                                       >
                                         {formatTime(preview.timestamp)}
                                       </span>
                                     )}
                                   </span>
                                   <span className="mt-0.5 flex min-w-0 items-center gap-2">
-                                    <span className="min-w-0 flex-1 truncate text-[13px] leading-5 text-ink-600/80 dark:text-neutral-400">
+                                    <span className="min-w-0 flex-1 truncate text-[0.8125rem] leading-5 text-ink-600/80 dark:text-neutral-400">
                                       {subtitle}
                                     </span>
                                     {(room.pinned || room.muted) && (
@@ -3506,7 +3703,7 @@ function Chat({
                                       </span>
                                     )}
                                     {(room.unreadCount || 0) > 0 && (
-                                      <span className="grid h-5 min-w-5 place-items-center rounded-full bg-iris-600 px-1 text-[11px] font-bold text-white">
+                                      <span className="grid h-5 min-w-5 place-items-center rounded-full bg-iris-600 px-1 text-[0.6875rem] font-bold text-ink-950">
                                         {room.unreadCount > 99
                                           ? "99+"
                                           : room.unreadCount}
@@ -3545,6 +3742,7 @@ function Chat({
                     <button
                       type="button"
                       onClick={() => {
+                        tapHaptic();
                         setDirectUsername("");
                         setDirectLookup(null);
                         setShowDirectMessage(true);
@@ -3552,31 +3750,33 @@ function Chat({
                       }}
                       aria-label="New direct chat"
                       title="New direct chat"
-                      className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#7DD3FC] to-[#6A8DFF] text-[#102747] shadow-[0_6px_18px_rgba(40,99,184,0.28)] transition hover:brightness-105 active:scale-95 sm:h-[52px] sm:w-[52px]"
+                      className="grid h-12 w-12 place-items-center rounded-full bg-iris-600 text-ink-950 shadow-[0_2px_8px_rgba(125,211,252,0.12)] transition hover:brightness-105 active:scale-95 sm:h-[52px] sm:w-[52px]"
                     >
                       <FiMessageCircle size={21} />
                     </button>
                     <button
                       type="button"
                       onClick={() => {
+                        tapHaptic();
                         setShowCreate(true);
                         setQuickActionsOpen(false);
                       }}
                       aria-label="Create group"
                       title="Create group"
-                      className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#7DD3FC] to-[#6A8DFF] text-[#102747] shadow-[0_6px_18px_rgba(40,99,184,0.28)] transition hover:brightness-105 active:scale-95 sm:h-[52px] sm:w-[52px]"
+                      className="grid h-12 w-12 place-items-center rounded-full bg-iris-600 text-ink-950 shadow-[0_2px_8px_rgba(125,211,252,0.12)] transition hover:brightness-105 active:scale-95 sm:h-[52px] sm:w-[52px]"
                     >
                       <FiUsers size={21} />
                     </button>
                     <button
                       type="button"
                       onClick={() => {
+                        tapHaptic();
                         setShowJoinPrivate(true);
                         setQuickActionsOpen(false);
                       }}
                       aria-label="Join group with ID"
                       title="Join group with ID"
-                      className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#7DD3FC] to-[#6A8DFF] text-[#102747] shadow-[0_6px_18px_rgba(40,99,184,0.28)] transition hover:brightness-105 active:scale-95 sm:h-[52px] sm:w-[52px]"
+                      className="grid h-12 w-12 place-items-center rounded-full bg-iris-600 text-ink-950 shadow-[0_2px_8px_rgba(125,211,252,0.12)] transition hover:brightness-105 active:scale-95 sm:h-[52px] sm:w-[52px]"
                     >
                       <FiLogIn size={21} />
                     </button>
@@ -3584,7 +3784,7 @@ function Chat({
                 )}
                 <button
                   type="button"
-                  onClick={() => setQuickActionsOpen((open) => !open)}
+                  onClick={() => { tapHaptic(); setQuickActionsOpen((open) => !open); }}
                   aria-label={
                     quickActionsOpen
                       ? "Close quick actions"
@@ -3592,7 +3792,7 @@ function Chat({
                   }
                   aria-expanded={quickActionsOpen}
                   title="New chat or group"
-                  className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-[#7DD3FC] to-[#6A8DFF] text-[#102747] shadow-[0_10px_26px_rgba(40,99,184,0.3)] transition hover:brightness-105 active:scale-95"
+                  className="grid h-14 w-14 place-items-center rounded-2xl bg-iris-600 text-ink-950 shadow-[0_3px_10px_rgba(125,211,252,0.14)] transition hover:brightness-105 active:scale-95"
                 >
                   {quickActionsOpen ? (
                     <FiX size={22} />
@@ -3653,6 +3853,16 @@ function Chat({
         <CreatePrivateRoomModal
           createPrivateRoom={createPrivateRoom}
           onClose={() => setShowCreate(false)}
+        />
+      )}
+
+      {createHomeFilterOpen && (
+        <HomeFilterModal
+          token={token}
+          rooms={rooms}
+          viewer={user}
+          onSave={saveHomeFilter}
+          onClose={() => setCreateHomeFilterOpen(false)}
         />
       )}
 
@@ -3828,6 +4038,8 @@ Chat.propTypes = {
   toggleTheme: PropTypes.func,
   themeMode: PropTypes.string,
   setThemeMode: PropTypes.func,
+  fontSizeMode: PropTypes.string,
+  setFontSizeMode: PropTypes.func,
   onCheckUpdate: PropTypes.func,
   onLogout: PropTypes.func,
 };

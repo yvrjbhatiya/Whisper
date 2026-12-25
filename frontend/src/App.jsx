@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useRef } from "react";
-import { Capacitor, SystemBars, SystemBarsStyle } from "@capacitor/core";
+import { Capacitor, SystemBars, SystemBarsStyle, registerPlugin } from "@capacitor/core";
 import { FiArrowDown, FiDownload } from "react-icons/fi";
 import logo from "./images/logo.svg";
 import LoadingScreen from "./components/LoadingScreen";
@@ -21,6 +21,7 @@ import {
 const loadChat = () => import("./components/Chat");
 const Chat = lazy(loadChat);
 const LoginForm = lazy(() => import("./components/LoginForm"));
+const systemFontScalePlugin = registerPlugin("SystemFontScale");
 
 function initialThemeMode() {
   const saved = localStorage.getItem("whisperThemeMode");
@@ -31,6 +32,17 @@ function systemIsDark() {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches || false;
 }
 
+function initialFontSizeMode() {
+  try {
+    const saved = localStorage.getItem("whisperFontSize");
+    return ["system", "small", "medium", "large"].includes(saved) ? saved : "system";
+  } catch {
+    return "system";
+  }
+}
+
+const fontSizeRoots = { small: 14, medium: 16, large: 19 };
+
 function App() {
   useViewportHeight();
   useEffect(() => {
@@ -38,6 +50,8 @@ function App() {
     requestPushPermission().catch((error) => console.error("Notification permission unavailable:", error));
   }, []);
   const [themeMode, setThemeMode] = useState(initialThemeMode);
+  const [fontSizeMode, setFontSizeMode] = useState(initialFontSizeMode);
+  const [systemFontScale, setSystemFontScale] = useState(1);
   const [isDarkTheme, setIsDarkTheme] = useState(() => {
     const mode = initialThemeMode();
     return mode === "dark" ? true : mode === "light" ? false : systemIsDark();
@@ -81,6 +95,38 @@ function App() {
   };
 
   const toggleTheme = () => setThemeMode(isDarkTheme ? "light" : "dark");
+
+  useEffect(() => {
+    let active = true;
+    const readAndroidFontScale = async () => {
+      if (Capacitor.getPlatform() !== "android") return;
+      try {
+        const { scale } = await systemFontScalePlugin.getScale();
+        if (active && Number.isFinite(scale) && scale > 0) setSystemFontScale(scale);
+      } catch (error) {
+        console.warn("Could not read Android font scale; using browser default.", error);
+      }
+    };
+    readAndroidFontScale();
+    // Android may recreate the activity when the system font setting changes.
+    // Re-read on resume as a fallback for devices that keep it alive.
+    document.addEventListener("visibilitychange", readAndroidFontScale);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", readAndroidFontScale);
+    };
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem("whisperFontSize", fontSizeMode); } catch { /* Storage can be unavailable in private contexts. */ }
+    if (fontSizeMode === "system" && Capacitor.getPlatform() !== "android") {
+      document.documentElement.style.fontSize = "100%";
+    } else {
+      const rootSize = fontSizeMode === "system" ? 16 * systemFontScale : fontSizeRoots[fontSizeMode];
+      document.documentElement.style.fontSize = `${rootSize || 16}px`;
+    }
+    return () => { document.documentElement.style.removeProperty("font-size"); };
+  }, [fontSizeMode, systemFontScale]);
 
   useEffect(() => {
     localStorage.setItem("whisperThemeMode", themeMode);
@@ -254,6 +300,8 @@ function App() {
       toggleTheme={toggleTheme}
       themeMode={themeMode}
       setThemeMode={setThemeMode}
+      fontSizeMode={fontSizeMode}
+      setFontSizeMode={setFontSizeMode}
       onCheckUpdate={async () => {
         const update = await checkForAndroidUpdate();
         if (update) setAndroidUpdate(update);
@@ -278,7 +326,7 @@ function App() {
               <div className="flex items-center gap-4">
                 <div className="relative grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-iris-500/10 dark:bg-white/5">
                   <img src={logo} alt="" className="h-12 w-12" />
-                  <span className="absolute -bottom-1 -right-1 grid h-6 w-6 place-items-center rounded-full bg-iris-600 text-white ring-2 ring-white dark:ring-coal-raised"><FiArrowDown size={14} /></span>
+                  <span className="absolute -bottom-1 -right-1 grid h-6 w-6 place-items-center rounded-full bg-iris-600 text-ink-950 ring-2 ring-white dark:ring-coal-raised"><FiArrowDown size={14} /></span>
                 </div>
                 <div className="min-w-0">
                   <h2 id="update-title" className="font-display text-xl font-bold leading-tight tracking-tight">Update available</h2>
@@ -303,7 +351,7 @@ function App() {
                 </div>
               )}
               <div className="mt-5 flex flex-col gap-2">
-                <button type="button" onClick={installAndroidUpdate} disabled={updateBusy} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-iris-700 active:scale-[0.98] disabled:cursor-wait disabled:opacity-70">
+                <button type="button" onClick={installAndroidUpdate} disabled={updateBusy} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-3 text-sm font-bold text-ink-950 transition hover:bg-iris-700 active:scale-[0.98] disabled:cursor-wait disabled:opacity-70">
                   <FiDownload size={17} />{updateBusy ? "Downloading…" : "Download update"}
                 </button>
                 {!updateBusy && <button type="button" onClick={() => setAndroidUpdate(null)} className="min-h-11 w-full rounded-xl px-4 py-2 text-sm font-semibold text-ink-600 transition hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10">Later</button>}

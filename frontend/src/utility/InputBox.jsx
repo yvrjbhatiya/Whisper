@@ -519,7 +519,7 @@ function InputBox({ currentRoom, clipboard, token, onLeave, editing, onCancelEdi
         )}
         {fileTransfer && fileTransfer.room === currentRoom && <div className="mb-2 space-y-2 rounded-xl border border-fog-200 bg-white p-3 text-sm dark:border-white/10 dark:bg-coal-raised">
           <div className="flex items-center gap-3"><span className="relative grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-fog-100 dark:bg-white/10">{uploadPreview && <img src={uploadPreview} alt="" className="absolute inset-0 h-full w-full object-cover" />}{fileTransfer.status === "sending" && <span className="relative h-8 w-8 animate-spin rounded-full border-2 border-iris-200 border-t-iris-600" />}{!uploadPreview && fileTransfer.status !== "sending" && <FiPaperclip size={20} />}</span><span className="min-w-0 flex-1 truncate">{fileTransfer.file.name}</span>{fileTransfer.status !== "sending" && <button type="button" aria-label="Remove selected file" onClick={() => setFileTransfer(null)} className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-fog-100 dark:hover:bg-white/10"><FiX size={18} /></button>}</div>
-          <div className="flex items-end justify-end gap-2">{!fileTransfer.voice && <textarea rows={1} maxLength={MAX_LENGTH} value={fileTransfer.caption} disabled={fileTransfer.status !== "ready"} onChange={(event) => setFileTransfer((previous) => previous ? { ...previous, caption: event.target.value } : previous)} placeholder="Add a caption (optional)" aria-label="File caption" className="min-h-11 min-w-0 flex-1 resize-y rounded-xl border border-fog-200 bg-fog-50 px-3 py-2.5 text-base text-ink-900 outline-none focus:border-iris-500 disabled:opacity-70 dark:border-white/10 dark:bg-coal dark:text-white" />}{fileTransfer.status === "sending" ? <span role="status" className="px-2 py-3 text-xs text-ink-600 dark:text-neutral-300">Sending…</span> : <button type="button" onClick={() => uploadFile(fileTransfer)} className="min-h-11 shrink-0 rounded-xl bg-iris-600 px-4 font-semibold text-white hover:bg-iris-500">{fileTransfer.status === "failed" ? "Retry" : "Send"}</button>}</div>
+          <div className="flex items-end justify-end gap-2">{!fileTransfer.voice && <textarea rows={1} maxLength={MAX_LENGTH} value={fileTransfer.caption} disabled={fileTransfer.status !== "ready"} onChange={(event) => setFileTransfer((previous) => previous ? { ...previous, caption: event.target.value } : previous)} placeholder="Add a caption (optional)" aria-label="File caption" className="min-h-11 min-w-0 flex-1 resize-y rounded-xl border border-fog-200 bg-fog-50 px-3 py-2.5 text-base text-ink-900 outline-none focus:border-iris-500 disabled:opacity-70 dark:border-white/10 dark:bg-coal dark:text-white" />}{fileTransfer.status === "sending" ? <span role="status" className="px-2 py-3 text-xs text-ink-600 dark:text-neutral-300">Sending…</span> : <button type="button" onClick={() => uploadFile(fileTransfer)} className="min-h-11 shrink-0 rounded-xl bg-iris-600 px-4 font-semibold text-ink-950 hover:bg-iris-500">{fileTransfer.status === "failed" ? "Retry" : "Send"}</button>}</div>
         </div>}
         {editing && !recording && (
           <div className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
@@ -578,7 +578,7 @@ function InputBox({ currentRoom, clipboard, token, onLeave, editing, onCancelEdi
             {recording ? (
               <div className="flex h-10 min-w-0 flex-1 items-center gap-3 px-3">
                 <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-red-500" />
-                <span className="w-11 shrink-0 text-[15px] font-medium tabular-nums text-ink-900 dark:text-neutral-100">
+                <span className="w-11 shrink-0 text-[0.9375rem] font-medium tabular-nums text-ink-900 dark:text-neutral-100">
                   {clock(seconds)}
                 </span>
                 <span
@@ -640,7 +640,7 @@ function InputBox({ currentRoom, clipboard, token, onLeave, editing, onCancelEdi
                   placeholder={editing ? "Edit your message…" : "Message"}
                   aria-label="Message"
                   // 16px stops iOS Safari from zooming the page when the field is focused
-                  className="scroll-thin block max-h-[140px] min-h-[40px] min-w-0 flex-1 resize-none select-text overflow-y-auto bg-transparent px-1.5 py-2.5 text-[16px] leading-5 text-ink-900 outline-none placeholder:text-ink-500 dark:text-neutral-100 dark:placeholder:text-neutral-400"
+                  className="scroll-thin block max-h-[140px] min-h-[40px] min-w-0 flex-1 resize-none select-text overflow-y-auto bg-transparent px-1.5 py-2.5 text-[1rem] leading-5 text-ink-900 outline-none placeholder:text-ink-500 dark:text-neutral-100 dark:placeholder:text-neutral-400"
                 />
               </>
             )}

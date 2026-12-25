@@ -454,7 +454,7 @@ export default function ContactPage({
                 {!loading && !mediaError && (
                   <span
                     className={`
-                      rounded-md px-1.5 py-0.5 text-[10px]
+                      rounded-md px-1.5 py-0.5 text-[0.625rem]
                       ${
                         section === key
                           ? "bg-iris-500/10 text-iris-600 dark:text-iris-300"

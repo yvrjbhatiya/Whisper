@@ -183,7 +183,7 @@ function LoginForm({ onLogin }) {
               </div>
             )}
 
-            <button type="submit" disabled={busy} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-iris-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50">
+            <button type="submit" disabled={busy} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-3 text-sm font-semibold text-ink-950 transition hover:bg-iris-700 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50">
               {isReset ? "Send reset link" : isSignup ? "Create account" : "Sign in"}
               <FiArrowRight size={17} />
             </button>

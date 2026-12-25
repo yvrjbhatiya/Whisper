@@ -140,11 +140,11 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
         {pdfPreview?.data ? <img src={`data:image/jpeg;base64,${pdfPreview.data}`} alt="" className="h-full w-full object-cover object-top" /> : <iframe title="PDF preview" src={`${url}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`} tabIndex={-1} className="pointer-events-none h-[400px] w-full border-0" />}
       </button>}
       <div className="flex w-full min-w-0 items-center">
-      <button type="button" data-reply-swipe="true" onClick={openFile} className="flex min-w-0 flex-1 items-center gap-3 px-1.5 py-2 text-left" aria-label={`Open ${attachment.name}`}>
+      <button type="button" data-reply-swipe="true" onClick={openFile} className="flex min-w-0 flex-1 items-center gap-3 px-px py-2 text-left" aria-label={`Open ${attachment.name}`}>
         <span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-black/10 dark:bg-white/10"><FiFileText size={24} /></span>
         <span className="min-w-0 flex-1"><span className="block break-all text-sm font-semibold">{attachment.name}</span><span className="mt-1 block text-xs opacity-75">{pdfPreview?.pages ? `${pdfPreview.pages} ${pdfPreview.pages === 1 ? "page" : "pages"} · ` : ""}{attachment.size ? `${attachment.size < 1048576 ? `${Math.max(1, Math.round(attachment.size / 1024))} KB` : `${(attachment.size / 1048576).toFixed(1)} MB`} · ` : ""}{attachment.mimeType === "application/pdf" ? "PDF" : "Text file"} · Tap to open</span></span>
       </button>
-      <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={saveFile} aria-label={`Download ${attachment.name}`} title="Download file" className="mr-1.5 grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"><FiDownload size={19} /></button>
+      <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={saveFile} aria-label={`Download ${attachment.name}`} title="Download file" className="mr-px grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"><FiDownload size={19} /></button>
       </div>
     </div>
   );

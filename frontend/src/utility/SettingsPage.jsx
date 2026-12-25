@@ -73,6 +73,8 @@ export default function SettingsPage({
   toggleTheme,
   themeMode = "system",
   setThemeMode,
+  fontSizeMode = "system",
+  setFontSizeMode,
   onCheckUpdate,
   section,
   setSection,
@@ -416,7 +418,7 @@ export default function SettingsPage({
             )}
             {section === "appearance" && (
               <>
-                <p className={muted}>Choose a theme.</p>
+                <p className={muted}>Theme and text size for this device.</p>
                 <div className="space-y-1 rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
                   {[
                     ["System", "Use device theme", "system", FiMonitor],
@@ -443,7 +445,35 @@ export default function SettingsPage({
                           <span className="block text-sm font-semibold">{label}</span>
                           <span className="mt-0.5 block text-xs text-ink-500 dark:text-neutral-400">{description}</span>
                         </span>
-                        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${selected ? "border-iris-600 bg-iris-600 text-white" : "border-fog-300 dark:border-white/20"}`}>
+                        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${selected ? "border-iris-600 bg-iris-600 text-ink-950" : "border-fog-300 dark:border-white/20"}`}>
+                          {selected && <FiCheck size={13} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-5 space-y-1 rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
+                  <p className="px-3 pb-1 pt-2 text-sm font-semibold sm:px-4">Font size</p>
+                  {[
+                    ["System Default", "Match your device text setting", "system"],
+                    ["Small", "Compact text", "small"],
+                    ["Medium", "Standard text", "medium"],
+                    ["Large", "Larger, easier-to-read text", "large"],
+                  ].map(([label, description, mode]) => {
+                    const selected = fontSizeMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setFontSizeMode?.(mode)}
+                        className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition sm:px-4 ${selected ? "bg-fog-50 dark:bg-white/5" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold">{label}</span>
+                          <span className="mt-0.5 block text-xs text-ink-500 dark:text-neutral-400">{description}</span>
+                        </span>
+                        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${selected ? "border-iris-600 bg-iris-600 text-ink-950" : "border-fog-300 dark:border-white/20"}`}>
                           {selected && <FiCheck size={13} />}
                         </span>
                       </button>
@@ -561,7 +591,7 @@ export default function SettingsPage({
                       type="button"
                       disabled={busy}
                       onClick={checkUpdate}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 sm:w-auto"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-2.5 text-sm font-semibold text-ink-950 disabled:opacity-50 sm:w-auto"
                     >
                       <FiRefreshCw
                         size={16}

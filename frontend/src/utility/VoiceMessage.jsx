@@ -174,7 +174,7 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar }) {
         onClick={toggle}
         aria-label={playing ? "Pause voice message" : "Play voice message"}
         className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition active:scale-90 ${
-          mine ? "bg-white/20 text-white" : "bg-iris-600 text-white"
+          mine ? "bg-white/20 text-white" : "bg-iris-600 text-ink-950"
         }`}
       >
         {loading ? (
@@ -195,7 +195,7 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar }) {
           </div>
           <input type="range" min="0" max="100" value={Math.round(progress * 100)} onChange={seek} onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} aria-label="Seek voice message" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
         </div>
-        <span className={`text-[11px] leading-none tabular-nums ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}>
+        <span className={`text-[0.6875rem] leading-none tabular-nums ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}>
           {failed ? "Can't play" : clock(playing || current ? current : total)}
         </span>
       </div>

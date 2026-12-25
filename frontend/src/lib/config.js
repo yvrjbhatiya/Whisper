@@ -1,7 +1,7 @@
 export const API_URL =
   import.meta.env.VITE_API_URL || "https://whisper-593j.onrender.com";
 
-const PALETTE = ["#4f63f6", "#e8590c", "#0e9f6e", "#d6336c", "#c28a00", "#0b86d4", "#8b5cf6"];
+const PALETTE = ["#7dd3fc", "#e8590c", "#0e9f6e", "#d6336c", "#c28a00", "#7dd3fc", "#8b5cf6"];
 
 // Stable colour per username, so people are easy to tell apart.
 export function colorFor(name = "") {

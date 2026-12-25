@@ -179,7 +179,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
               />
               <button
                 disabled={busy || !username.trim()}
-                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-iris-600 text-white disabled:opacity-50"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-iris-600 text-ink-950 disabled:opacity-50"
                 aria-label="Add member"
               >
                 <FiPlus />
@@ -203,7 +203,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
                         <span className="block truncate text-xs text-ink-500 dark:text-neutral-400">@{member.username}{member.muted ? " · Restricted" : ""}</span>
                       </span>
                     </button>
-                    {(owner || member.isAdmin) && <span className="shrink-0 rounded-md bg-iris-500/10 px-1.5 py-1 text-[10px] font-semibold text-iris-600 dark:text-iris-300">{owner ? "Owner" : "Admin"}</span>}
+                    {(owner || member.isAdmin) && <span className="shrink-0 rounded-md bg-iris-500/10 px-1.5 py-1 text-[0.625rem] font-semibold text-iris-600 dark:text-iris-300">{owner ? "Owner" : "Admin"}</span>}
                   </div>
                 </li>
               );

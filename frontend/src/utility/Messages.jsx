@@ -484,6 +484,11 @@ function Messages({
                 : msg.user === user;
               const quickForward = !msg.deleted && !msg.pendingState && onForwardMessage && (msg.attachment?.id || /https?:\/\//i.test(msg.text || ""));
               const mediaMessage = Boolean(msg.attachment?.id);
+              const replyOriginal = msg.replyTo?.id ? messages.find((item) => String(item._id) === String(msg.replyTo.id)) : null;
+              const replyText = msg.replyTo?.text || "";
+              const replyHasMedia = Boolean(replyOriginal?.attachment?.id || replyOriginal?.voice?.id || /https?:\/\//i.test(replyOriginal?.text || "")) || ["Photo", "File", "Voice message"].includes(replyText) || /\.[a-z0-9]{2,5}(?:\s|$)/i.test(replyText);
+              const textReplyNeedsRegularInset = Boolean(msg.replyTo?.id) && !mediaMessage && !msg.voice?.id && !replyHasMedia && !/https?:\/\//i.test(msg.text || "");
+              const edgePaddedMessage = mediaMessage || Boolean(msg.voice?.id) || /https?:\/\//i.test(msg.text || "") || replyHasMedia || Boolean(msg.replyTo?.id);
 
               const prev = visibleMessages[i - 1];
 
@@ -494,7 +499,7 @@ function Messages({
 
               if (msg.system) return (
                 <div key={msg._id || `${msg.timestamp}-${i}`} data-message-id={msg._id} className="w-full">
-                  {showDay && <div className="my-4 flex w-full items-center gap-3 sm:gap-4"><span className="h-px flex-1 bg-fog-200 dark:bg-white/10" /><span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[11px] font-semibold tracking-wide text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">{currentDay}</span><span className="h-px flex-1 bg-fog-200 dark:bg-white/10" /></div>}
+                  {showDay && <div className="my-4 flex w-full items-center gap-3 sm:gap-4"><span className="h-px flex-1 bg-fog-200 dark:bg-white/10" /><span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[0.6875rem] font-semibold tracking-wide text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">{currentDay}</span><span className="h-px flex-1 bg-fog-200 dark:bg-white/10" /></div>}
                   <div className="my-2 flex justify-center px-5"><p className="max-w-full rounded-xl bg-fog-200/70 px-3 py-1.5 text-center text-xs leading-relaxed text-ink-600 dark:bg-white/10 dark:text-neutral-300">{groupActivityText(msg, userId)}</p></div>
                 </div>
               );
@@ -516,12 +521,17 @@ function Messages({
                 !showDay &&
                 sameSender(prev, msg) &&
                 new Date(msg.timestamp).getTime() - new Date(prev.timestamp).getTime() < 5 * 60 * 1000;
+              const next = visibleMessages[i + 1];
+              const groupedWithNext =
+                Boolean(next && !next.system) &&
+                dayLabel(next.timestamp) === currentDay &&
+                sameSender(msg, next) &&
+                new Date(next.timestamp).getTime() - new Date(msg.timestamp).getTime() < 5 * 60 * 1000;
 
-              // Keep one WhatsApp-like silhouette for every message type. Only
-              // the lower corner changes to show which side sent the message.
+              // Consecutive bubbles soften the sender-side corners into a stack.
               const bubbleShape = mine
-                ? "rounded-[18px] rounded-br-[6px]"
-                : "rounded-[18px] rounded-bl-[6px]";
+                ? `rounded-[14px] ${groupedWithPrev ? "rounded-tr-[5px]" : ""} ${groupedWithNext ? "rounded-br-[5px]" : "rounded-br-[4px]"}`
+                : `rounded-[14px] ${groupedWithPrev ? "rounded-tl-[5px]" : ""} ${groupedWithNext ? "rounded-bl-[5px]" : "rounded-bl-[4px]"}`;
 
               const showSenderInsideBubble =
                 !mine && !groupedWithPrev && !isDirect;
@@ -547,7 +557,7 @@ function Messages({
                     <div className="my-4 flex w-full items-center gap-3 sm:gap-4">
                       <span className="h-px flex-1 bg-fog-200 dark:bg-white/10" />
 
-                      <span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[11px] font-semibold tracking-wide text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">
+                      <span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[0.6875rem] font-semibold tracking-wide text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">
                         {currentDay}
                       </span>
 
@@ -566,7 +576,7 @@ function Messages({
                     }}
                     className={`group flex w-full items-start gap-1.5 sm:gap-2 ${
                       mine ? "justify-end" : "justify-start"
-                    } ${selectedMessageIds.includes(String(msg._id)) ? "rounded-xl bg-[#7DD3FC]/20 dark:bg-[#6A8DFF]/20" : ""} ${showDay ? "mt-0" : groupedWithPrev ? "mt-1" : "mt-3"}`}
+                    } ${selectedMessageIds.includes(String(msg._id)) ? "rounded-xl bg-iris-500/20 dark:bg-iris-500/20" : ""} ${showDay ? "mt-0" : groupedWithPrev ? "mt-1" : "mt-3"}`}
                   >
                     {/* Incoming avatar */}
                     {!mine && !isDirect && (
@@ -603,7 +613,7 @@ function Messages({
                           data-message-bubble="true"
                           className={`flex max-w-full flex-col border border-dashed px-1.5 py-1.5 text-sm ${bubbleShape} ${
                             mine
-                              ? "border-white/40 bg-iris-600 text-white/90"
+                              ? "border-white/40 bg-[#2863b8] text-white"
                               : "border-fog-300 bg-fog-100/80 text-ink-600/75 dark:border-white/15 dark:bg-white/[0.06] dark:text-neutral-300/80"
                           }`}
                         >
@@ -627,7 +637,7 @@ function Messages({
                             </span>
 
                           </div>
-                          <span className={`mt-1 self-end whitespace-nowrap text-[11px] leading-none ${mine ? "text-white/80" : "text-ink-600/75 dark:text-neutral-300/80"}`}>
+                              <span className={`mt-1 self-end whitespace-nowrap text-[0.6875rem] leading-none ${mine ? "text-white/80" : "text-ink-600/75 dark:text-neutral-300/80"}`}>
                             {formatTime(msg.timestamp)}
                           </span>
                         </div>
@@ -702,14 +712,14 @@ function Messages({
                             }
                           }}
                           title="Hold to react and select messages"
-                          className={`animate-pop relative z-[1] flex max-w-full min-w-0 flex-col text-left text-[14px] leading-[1.4] transition-colors duration-200 sm:text-[15px] ${mediaMessage ? `overflow-hidden p-px ${!msg.attachment.mimeType?.startsWith("image/") ? "w-[260px]" : ""}` : "px-1.5 py-1.5"} ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
+                            className={`animate-pop relative z-[1] flex max-w-full min-w-0 flex-col text-left text-[0.875rem] leading-[1.4] transition-colors duration-200 sm:text-[0.9375rem] ${edgePaddedMessage ? `overflow-hidden p-px ${mediaMessage && !msg.attachment.mimeType?.startsWith("image/") ? "w-[260px]" : ""}` : "px-2.5 py-1.5"} ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
                             mine
-                              ? "border border-transparent bg-iris-600 text-white"
+                              ? "border border-transparent bg-[#2863b8] text-white"
                               : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-100"
-                          } ${selectedMessageIds.includes(String(msg._id)) ? "shadow-[inset_0_0_0_9999px_rgba(125,211,252,0.2)] dark:shadow-[inset_0_0_0_9999px_rgba(106,141,255,0.2)]" : ""}`}
+                          } ${selectedMessageIds.includes(String(msg._id)) ? "shadow-[inset_0_0_0_9999px_rgba(125,211,252,0.2)] dark:shadow-[inset_0_0_0_9999px_rgba(125,211,252,0.2)]" : ""}`}
                         >
                           {msg.forwarded && (
-                            <span className={`mb-1 text-xs italic opacity-75 ${mediaMessage ? "px-1.5 pt-1" : ""}`}>
+                            <span className={`mb-1 text-xs italic opacity-75 ${edgePaddedMessage ? "px-px pt-1" : ""}`}>
                               Forwarded
                             </span>
                           )}
@@ -721,7 +731,7 @@ function Messages({
                                   openProfile();
                                 }
                               }}
-                              className={`mb-0.5 truncate text-xs font-bold tracking-wide ${mediaMessage ? "px-1.5 pt-1" : ""} ${
+                              className={`mb-0.5 truncate pt-1 text-xs font-bold tracking-wide ${edgePaddedMessage ? "pl-2" : ""} ${
                                 canOpenProfile
                                   ? "cursor-pointer hover:underline"
                                   : ""
@@ -738,7 +748,7 @@ function Messages({
                           )}
 
                           {msg.replyTo?.id && (
-                            <ReplyPreview reply={msg.replyTo} original={messages.find((item) => String(item._id) === String(msg.replyTo.id))} accountId={userId} mine={mine} onJump={() => jumpToMessage(msg.replyTo.id)} />
+                            <ReplyPreview reply={msg.replyTo} original={replyOriginal} accountId={userId} mine={mine} compact={edgePaddedMessage || Boolean(msg.replyTo?.id)} onJump={() => jumpToMessage(msg.replyTo.id)} />
                           )}
 
                           {msg.attachment?.id ? (
@@ -752,9 +762,9 @@ function Messages({
                                 onCopy={() => onCopy(msg)}
                                 onRequestDelete={() => setDeleteTarget(msg)}
                               />
-                              {msg.text && <span className="mt-1 max-w-full px-1.5"><MessageText text={msg.text} mine={mine} mentionMembers={mentionMembers} onMention={onOpenProfile} highlight={search} /></span>}
+                              {msg.text && <span className="mt-1 max-w-full px-px"><MessageText text={msg.text} mine={mine} mentionMembers={mentionMembers} onMention={onOpenProfile} highlight={search} /></span>}
                               <span
-                                className={`mt-1 inline-flex items-center gap-1 self-end whitespace-nowrap px-1.5 pb-2 text-[11px] leading-none ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}
+                                className={`mt-1 inline-flex items-center gap-1 self-end whitespace-nowrap px-px pb-2 text-[0.6875rem] leading-none ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}
                               >
                                 {formatTime(msg.timestamp)}
                                 {mine && <Ticks msg={msg} />}
@@ -762,7 +772,7 @@ function Messages({
                             </>
                           ) : msg.voice?.id ? (
                             <>
-                              <div><VoiceMessage
+                              <div className="w-full px-1.5 py-1"><VoiceMessage
                                 id={msg.voice.id}
                                 duration={msg.voice.duration}
                                 token={token}
@@ -771,7 +781,7 @@ function Messages({
                                 avatar={profile?.avatar}
                               /></div>
                               <span
-                                className={`mt-0.5 inline-flex items-center gap-1 self-end whitespace-nowrap text-[11px] leading-none ${
+                                className={`mt-0.5 inline-flex items-center gap-1 self-end whitespace-nowrap px-1.5 pb-1 text-[0.6875rem] leading-none ${
                                   mine
                                     ? "text-white/85"
                                     : "text-ink-600/75 dark:text-neutral-300/80"
@@ -782,13 +792,13 @@ function Messages({
                               </span>
                             </>
                           ) : (
-                            <div className="relative min-w-0 whitespace-pre-wrap break-words">
+                            <div className={`relative min-w-0 whitespace-pre-wrap break-words ${textReplyNeedsRegularInset ? "px-2" : ""}`}>
                               <MessageText text={msg.text} mine={mine} preview mentionMembers={mentionMembers} onMention={onOpenProfile} highlight={search} />
-                              <span aria-hidden="true" className="invisible ml-2 inline-flex items-center gap-0.5 whitespace-nowrap align-baseline text-[10px] leading-none">
+                              <span aria-hidden="true" className={`invisible ml-2 inline-flex items-center gap-0.5 whitespace-nowrap align-baseline text-[0.6875rem] leading-none ${edgePaddedMessage ? "mr-1" : ""}`}>
                                 {msg.edited && "edited · "}{formatTime(msg.timestamp)}{mine && <Ticks msg={msg} />}
                               </span>
                               <span
-                                className={`absolute bottom-0 right-0 inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] leading-none ${
+                                className={`absolute ${edgePaddedMessage ? "bottom-1 right-1" : "bottom-0 right-0"} inline-flex items-center gap-0.5 whitespace-nowrap text-[0.6875rem] leading-none ${
                                   mine
                                     ? "text-white/85"
                                     : "text-ink-600/75 dark:text-neutral-300/80"
@@ -881,7 +891,7 @@ function Messages({
       </div>
 
       {search.trim() && <div className="pointer-events-auto absolute right-3 top-3 z-10 flex items-center gap-1 rounded-full border border-fog-200 bg-white/95 px-2 py-1 text-xs shadow-sm backdrop-blur dark:border-white/10 dark:bg-coal-raised/95"><span className="min-w-8 text-center font-medium tabular-nums">{searchResults.length ? `${searchIndex + 1}/${searchResults.length}` : "0/0"}</span><button type="button" disabled={!searchResults.length} onClick={() => moveSearchResult(-1)} aria-label="Previous match" className="grid h-7 w-7 place-items-center rounded-full hover:bg-fog-100 disabled:opacity-40 dark:hover:bg-white/10"><FiChevronUp size={16} /></button><button type="button" disabled={!searchResults.length} onClick={() => moveSearchResult(1)} aria-label="Next match" className="grid h-7 w-7 place-items-center rounded-full hover:bg-fog-100 disabled:opacity-40 dark:hover:bg-white/10"><FiChevronDown size={16} /></button></div>}
-      {stickyDate && <div className={`pointer-events-none absolute left-1/2 top-2 z-[5] -translate-x-1/2 rounded-full border border-fog-200 bg-white/90 px-3 py-1 text-[11px] font-semibold text-ink-600 shadow-sm backdrop-blur transition-opacity duration-300 dark:border-white/10 dark:bg-coal-raised/90 dark:text-neutral-200 ${stickyDateVisible ? "opacity-100" : "opacity-0"}`}>{stickyDate}</div>}
+      {stickyDate && <div className={`pointer-events-none absolute left-1/2 top-2 z-[5] -translate-x-1/2 rounded-full border border-fog-200 bg-white/90 px-3 py-1 text-[0.6875rem] font-semibold text-ink-600 shadow-sm backdrop-blur transition-opacity duration-300 dark:border-white/10 dark:bg-coal-raised/90 dark:text-neutral-200 ${stickyDateVisible ? "opacity-100" : "opacity-0"}`}>{stickyDate}</div>}
 
       {/* Jump to latest */}
       {!atBottom && (

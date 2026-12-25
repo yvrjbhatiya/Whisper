@@ -26,7 +26,7 @@ const secondaryButton =
   "inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl border border-iris-500/30 bg-iris-500/10 px-4 py-2.5 text-center text-sm font-semibold text-iris-600 transition hover:bg-iris-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-iris-300";
 
 const primaryButton =
-  "inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-2.5 text-center text-sm font-semibold text-white transition hover:bg-iris-700 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex min-h-11 w-full min-w-0 items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-2.5 text-center text-sm font-semibold text-ink-950 transition hover:bg-iris-700 disabled:cursor-not-allowed disabled:opacity-50";
 
 export default function AccountPage({
   user,

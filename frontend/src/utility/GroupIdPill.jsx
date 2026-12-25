@@ -33,7 +33,7 @@ export default function GroupIdPill({ inviteId }) {
       <div role="group" aria-label="Group ID" className="flex items-center rounded-full bg-fog-50 pl-4 pr-0.5 ring-1 ring-inset ring-fog-200 dark:bg-white/5 dark:ring-white/10">
         <div className="group-id-content flex min-w-0 flex-1 items-center gap-2">
           <span className="shrink-0 text-xs font-medium text-ink-600 dark:text-neutral-300">Group ID</span>
-          <span aria-live="polite" className="min-w-0 break-all border-l border-fog-200 pl-2 font-mono text-[13px] font-semibold tracking-wide dark:border-white/15">
+          <span aria-live="polite" className="min-w-0 break-all border-l border-fog-200 pl-2 font-mono text-[0.8125rem] font-semibold tracking-wide dark:border-white/15">
             {visible ? inviteId : <><span aria-hidden="true" className="text-ink-400 dark:text-neutral-400">••••••••</span><span className="sr-only">Hidden</span></>}
           </span>
         </div>

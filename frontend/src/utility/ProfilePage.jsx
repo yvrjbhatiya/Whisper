@@ -207,7 +207,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
         <div className="flex items-center gap-2 pb-4">
           <button
             disabled={busy || avatarPicker.saving || !changed || !valid}
-            className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-iris-500 active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-iris-600 px-4 py-3 text-sm font-semibold text-ink-950 transition hover:bg-iris-500 active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <FiSave /> {busy ? "Saving…" : "Save changes"}
           </button>
