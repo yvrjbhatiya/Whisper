@@ -11,6 +11,7 @@ router.post("/join-private", authenticate, asyncHandler(roomController.joinPriva
 router.post("/:roomName/join", authenticate, asyncHandler(roomController.joinPublicRoom));
 router.post("/direct", authenticate, asyncHandler(roomController.createDirectRoom));
 router.get("/requests", authenticate, asyncHandler(roomController.listMessageRequests));
+router.post("/:roomName/mark-read", authenticate, asyncHandler(roomController.markRoomRead));
 router.post("/:roomName/request/:action", authenticate, asyncHandler(roomController.respondToMessageRequest));
 router.post("/:roomName/clear-history", authenticate, asyncHandler(roomController.clearHistory));
 router.post("/:roomName/delete-for-me", authenticate, asyncHandler(roomController.deleteChatForMe));

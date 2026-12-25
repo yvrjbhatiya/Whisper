@@ -248,32 +248,32 @@ export default function SettingsPage({
     {
       title: "Security",
       items: [
-        [FiKey, "Account", "Email and account management", "account"],
-        [FiShield, "Privacy", "Security and blocked users", "privacy"],
-        [FiMonitor, "Devices", "Manage signed-in devices", "devices"],
+        [FiKey, "Account", "account"],
+        [FiShield, "Privacy", "privacy"],
+        [FiMonitor, "Devices", "devices"],
       ],
     },
     {
       title: "Preferences",
       items: [
-        [FiBell, "Notifications", "Manage message alerts", "notifications"],
-        [FiSun, "Appearance", "Customize your theme", "appearance"],
-        [FiHardDrive, "Storage", "Manage shared files", "storage"],
+        [FiBell, "Notifications", "notifications"],
+        [FiSun, "Appearance", "appearance"],
+        [FiHardDrive, "Storage", "storage"],
       ],
     },
     {
       title: "Support",
       items: [
-        [FiHelpCircle, "Help center", "Frequently asked questions", "help"],
-        [FiInfo, "App info", "Version and updates", "info"],
+        [FiHelpCircle, "Help center", "help"],
+        [FiInfo, "App info", "info"],
       ],
     },
   ];
-  const row = (Icon, label, description, action, danger = false) => (
+  const row = (Icon, label, action, danger = false) => (
     <button
       type="button"
       onClick={action}
-      className={`group flex min-h-[72px] w-full min-w-0 items-center gap-3 rounded-xl px-3 py-3 text-left transition active:scale-[0.99] sm:px-4 ${danger ? "text-red-600 hover:bg-red-500/5 dark:text-red-400" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
+      className={`group flex min-h-[56px] w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition active:scale-[0.99] sm:px-4 ${danger ? "text-red-600 hover:bg-red-500/5 dark:text-red-400" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
     >
       <span
         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${danger ? "bg-red-500/10 text-red-500" : "bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300"}`}
@@ -282,9 +282,6 @@ export default function SettingsPage({
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold">{label}</span>
-        <span className="mt-0.5 block text-xs text-ink-500 dark:text-neutral-400">
-          {description}
-        </span>
       </span>
       <FiChevronRight className="shrink-0 text-ink-400 transition-transform group-hover:translate-x-0.5 dark:text-neutral-500" />
     </button>
@@ -336,19 +333,19 @@ export default function SettingsPage({
                     {title}
                   </h3>
                   <div className={menuCard}>
-                    {items.map(([Icon, label, description, destination], index) => (
+                    {items.map(([Icon, label, destination], index) => (
                       <div key={destination}>
                         {index > 0 && (
                           <div className="mx-3 border-t border-fog-200 dark:border-white/10" />
                         )}
-                        {row(Icon, label, description, () => setSection(destination))}
+                        {row(Icon, label, () => setSection(destination))}
                       </div>
                     ))}
                   </div>
                 </section>
               ))}
               <div className={menuCard}>
-                {row(FiLogOut, "Logout", "Sign out of your account", onLogout, true)}
+                {row(FiLogOut, "Logout", onLogout, true)}
               </div>
             </div>
           </>
@@ -418,14 +415,14 @@ export default function SettingsPage({
             )}
             {section === "appearance" && (
               <>
-                <p className={muted}>Theme and text size for this device.</p>
-                <div className="space-y-1 rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
+                <p className="px-1 text-sm font-semibold">Theme</p>
+                <div className="mt-2 space-y-1 rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
                   {[
-                    ["System", "Use device theme", "system", FiMonitor],
-                    ["Light", "Light theme", "light", FiSun],
-                    ["Dark", "Dark theme", "dark", FiMoon],
-                  ].map(([label, description, mode, Icon]) => {
-                    const dark = mode === "dark";
+                    ["System", "system", FiMonitor],
+                    ["Light", "light", FiSun],
+                    ["Dark", "dark", FiMoon],
+                  ].map(([label, mode, Icon]) => {
+                    const dark = mode === "dark" || (mode === "system" && document.documentElement.classList.contains("dark"));
                     const selected = themeMode === mode;
                     return (
                       <button
@@ -436,14 +433,13 @@ export default function SettingsPage({
                           if (setThemeMode) setThemeMode(mode);
                           else if (!selected && mode !== "system") toggleTheme();
                         }}
-                        className={`flex min-h-[64px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition sm:px-4 ${selected ? "bg-fog-50 dark:bg-white/5" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
+                        className={`flex min-h-[58px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition sm:px-4 ${selected ? "bg-fog-50 dark:bg-white/5" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
                       >
                         <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${dark ? "bg-ink-950 text-white" : "bg-fog-100 text-iris-600"}`}>
                           <Icon size={19} />
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-semibold">{label}</span>
-                          <span className="mt-0.5 block text-xs text-ink-500 dark:text-neutral-400">{description}</span>
                         </span>
                         <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${selected ? "border-iris-600 bg-iris-600 text-ink-950" : "border-fog-300 dark:border-white/20"}`}>
                           {selected && <FiCheck size={13} />}
@@ -452,14 +448,14 @@ export default function SettingsPage({
                     );
                   })}
                 </div>
-                <div className="mt-5 space-y-1 rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
-                  <p className="px-3 pb-1 pt-2 text-sm font-semibold sm:px-4">Font size</p>
+                <p className="mt-5 px-1 text-sm font-semibold">Font size</p>
+                <div className="mt-2 space-y-1 rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
                   {[
-                    ["System Default", "Match your device text setting", "system"],
-                    ["Small", "Compact text", "small"],
-                    ["Medium", "Standard text", "medium"],
-                    ["Large", "Larger, easier-to-read text", "large"],
-                  ].map(([label, description, mode]) => {
+                    ["System Default", "system"],
+                    ["Small", "small"],
+                    ["Medium", "medium"],
+                    ["Large", "large"],
+                  ].map(([label, mode]) => {
                     const selected = fontSizeMode === mode;
                     return (
                       <button
@@ -467,12 +463,12 @@ export default function SettingsPage({
                         type="button"
                         aria-pressed={selected}
                         onClick={() => setFontSizeMode?.(mode)}
-                        className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition sm:px-4 ${selected ? "bg-fog-50 dark:bg-white/5" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
+                        className={`flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition sm:px-4 ${selected ? "bg-fog-50 dark:bg-white/5" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
                       >
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-semibold">{label}</span>
-                          <span className="mt-0.5 block text-xs text-ink-500 dark:text-neutral-400">{description}</span>
                         </span>
+                        <span aria-hidden="true" className="w-8 shrink-0 text-center font-semibold leading-none text-ink-500 dark:text-neutral-400" style={{ fontSize: mode === "small" ? "0.875rem" : mode === "medium" ? "1.0625rem" : mode === "large" ? "1.1875rem" : "1rem" }}>Aa</span>
                         <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${selected ? "border-iris-600 bg-iris-600 text-ink-950" : "border-fog-300 dark:border-white/20"}`}>
                           {selected && <FiCheck size={13} />}
                         </span>

@@ -41,7 +41,7 @@ function initialFontSizeMode() {
   }
 }
 
-const fontSizeRoots = { small: 14, medium: 16, large: 19 };
+const fontSizeRoots = { small: 14, medium: 17, large: 19 };
 
 function App() {
   useViewportHeight();

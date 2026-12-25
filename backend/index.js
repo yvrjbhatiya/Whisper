@@ -76,6 +76,7 @@ const io = require("socket.io")(server, {
   },
 });
 app.set("io", io); // lets controllers broadcast (e.g. profile updates)
+app.set("sendPush", sendPush);
 const onlineUsers = new Map();
 const requestPending = (room) => room?.isDirect && room.requestStatus && room.requestStatus !== "accepted";
 const broadcastPresence = (userId, online, lastSeen) => io.emit("userPresence", { userId: String(userId), online, lastSeen });
@@ -102,8 +103,15 @@ const sendPush = async (room, senderId) => {
         const batch = matching.slice(offset, offset + 500);
         const response = await firebaseMessaging().sendEachForMulticast({
           tokens: batch.map((entry) => entry.token),
-          notification: pushNotification(room, sender, platform),
-          data: { room: room.roomName, kind },
+          ...(platform === "web" && { notification: pushNotification(room, sender, platform) }),
+          data: {
+            room: room.roomName,
+            kind,
+            ...(platform === "android" && {
+              title: pushNotification(room, sender, platform).title,
+              body: "New message",
+            }),
+          },
           android: { priority: "high", notification: { channelId: "messages", sound: "default" } },
         });
         expired.push(...response.responses.flatMap((result, index) => ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(result.error?.code) ? [batch[index].token] : []));

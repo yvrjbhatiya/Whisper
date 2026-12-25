@@ -5,6 +5,28 @@ const Attachment = require("../models/Attachment");
 const User = require("../models/User");
 const mongoose = require("mongoose");
 const { canSendToRoom } = require("../services/roomPermissions");
+const { chatRoom, userRoom } = require("../config/socketRooms");
+
+exports.notificationReply = async (req, res) => {
+  const roomName = String(req.body?.room || "").trim();
+  const text = String(req.body?.text || "").trim();
+  if (!roomName || !text || text.length > 2000) return res.status(400).json({ error: "Enter a message first." });
+  const room = await Room.findOne({ roomName });
+  const uid = String(req.user._id);
+  if (!room || !room.members.some((id) => String(id) === uid) || (room.bannedMembers || []).some((id) => String(id) === uid)) return res.status(403).json({ error: "You don't have access to that chat." });
+  if (!canSendToRoom(room, uid) || (room.isDirect && room.requestStatus && room.requestStatus !== "accepted")) return res.status(403).json({ error: "You cannot send a reply to this chat." });
+  if (room.isDirect) {
+    const peerId = room.members.find((id) => String(id) !== uid);
+    const [peer, sender] = await Promise.all([User.findById(peerId).select("blockedUsers isDeleted"), User.findById(req.user._id).select("blockedUsers")]);
+    if (!peer || peer.isDeleted || (peer.blockedUsers || []).some((id) => String(id) === uid) || (sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return res.status(403).json({ error: "This chat is unavailable." });
+  }
+  const message = await Message.create({ room: roomName, user: req.user.username, userId: req.user._id, text, timestamp: new Date(), readBy: [req.user._id], deliveredTo: [] });
+  const io = req.app.get("io");
+  io?.to(chatRoom(roomName)).emit("message", message);
+  room.members.filter((id) => String(id) !== uid).forEach((id) => io?.to(userRoom(id)).emit("message", message));
+  req.app.get("sendPush")?.(room, req.user._id);
+  res.status(201).json({ message });
+};
 
 exports.forwardMessage = async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id) || typeof req.body?.room !== "string") return res.status(400).json({ error: "Choose a valid message and chat." });

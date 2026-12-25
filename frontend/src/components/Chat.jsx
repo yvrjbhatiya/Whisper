@@ -2865,7 +2865,7 @@ function Chat({
                 </button>
               ) : (
                 <div className="flex shrink-0 items-center gap-2">
-                  <h1 className="font-display text-2xl font-extrabold tracking-tight text-ink-900 dark:text-white">
+                  <h1 className="font-display text-[1.75rem] font-extrabold tracking-tight text-ink-900 dark:text-white sm:text-[1.875rem]">
                     Whisper
                   </h1>
                 </div>
@@ -3020,9 +3020,9 @@ function Chat({
                     onClick={toggleNotifications}
                     aria-label="Notifications"
                     aria-expanded={notificationsOpen}
-                    className="relative grid h-10 w-10 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"
+                    className="relative grid h-11 w-11 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"
                   >
-                    <FiBell size={19} />
+                    <FiBell size={21} />
 
                     {notificationBadgeCount > 0 && (
                       <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[0.5625rem] font-bold text-ink-950">
@@ -3058,7 +3058,7 @@ function Chat({
                     type="button"
                     onClick={() => {
                       setHomeSearchOpen(false);
-                      setAccountOpen(true);
+                      setAccountOpen((open) => !open);
                       setShowProfile(false);
                       setSettingsSection("");
                     }}
@@ -3066,7 +3066,7 @@ function Chat({
                     aria-label="Account menu"
                     className="flex h-10 items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-white/10 sm:px-2"
                   >
-                    <Avatar name={username} avatar={user?.avatar} size={32} />
+                    <Avatar name={username} avatar={user?.avatar} size={36} />
 
                     <span className="hidden max-w-28 truncate text-sm font-semibold sm:block">
                       {displayName}

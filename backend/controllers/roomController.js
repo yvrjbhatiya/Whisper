@@ -11,6 +11,20 @@ const { chatRoom, userRoom } = require("../config/socketRooms");
 const { isRoomAdmin, canSendToRoom } = require("../services/roomPermissions");
 const ROOM_ICONS = require("../config/roomIcons");
 
+exports.markRoomRead = async (req, res) => {
+  const roomName = String(req.params.roomName || "");
+  const room = await Room.findOne({ roomName });
+  const uid = String(req.user._id);
+  if (!room || !room.members.some((id) => String(id) === uid) || (room.bannedMembers || []).some((id) => String(id) === uid)) return res.status(403).json({ error: "Chat unavailable." });
+  const unread = await Message.find({ room: roomName, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id } }).select("_id userId").lean();
+  if (unread.length) {
+    await Message.updateMany({ _id: { $in: unread.map((message) => message._id) } }, { $addToSet: { readBy: req.user._id, deliveredTo: req.user._id } });
+    const io = req.app.get("io");
+    unread.forEach((message) => io?.to(userRoom(message.userId)).emit("messageRead", { messageId: String(message._id), readerId: uid, room: roomName }));
+  }
+  res.json({ success: true, read: unread.length });
+};
+
 const newInviteId = () => crypto.randomBytes(4).toString("hex").toUpperCase();
 const evictMember = async (req, roomName, memberId) => {
   const io = req.app.get("io");

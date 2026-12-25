@@ -8,6 +8,7 @@ const linkPreviewController = require("../controllers/linkPreviewController");
 
 router.get("/search", authenticate, messageController.searchMessages);
 router.post("/link-preview", authenticate, asyncHandler(linkPreviewController.previewLink));
+router.post("/notification-reply", authenticate, asyncHandler(messageController.notificationReply));
 router.get("/storage", authenticate, asyncHandler(messageController.listStorage));
 router.get("/getMessages/:room", authenticate, messageController.getMessages);
 router.get("/voice/:id", authenticate, messageController.getVoice);

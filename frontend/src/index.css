@@ -14,7 +14,7 @@
 
 .dark {
   color-scheme: dark;
-  background-color: #000;
+  background-color: #141414;
 }
 
 html,
@@ -39,6 +39,16 @@ body {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+}
+
+.chat-wallpaper {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180' fill='none' stroke='%235c6c85' stroke-opacity='.12' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 25h38a7 7 0 0 1 7 7v20a7 7 0 0 1-7 7H39l-9 8v-8h-12a7 7 0 0 1-7-7V32a7 7 0 0 1 7-7Z'/%3E%3Cpath d='M119 18c2 7 5 10 12 12-7 2-10 5-12 12-2-7-5-10-12-12 7-2 10-5 12-12Z'/%3E%3Ccircle cx='137' cy='104' r='17'/%3E%3Cpath d='M127 104h20m-10-10v20M28 123h29a6 6 0 0 1 6 6v15a6 6 0 0 1-6 6H45l-7 6v-6h-10a6 6 0 0 1-6-6v-15a6 6 0 0 1 6-6Z'/%3E%3Cpath d='m87 88 3 7 7 3-7 3-3 7-3-7-7-3 7-3 3-7Zm53 38 2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5Z'/%3E%3C/svg%3E");
+  background-position: center top;
+  background-size: 180px 180px;
+}
+
+.dark .chat-wallpaper {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180' fill='none' stroke='%23c9d3df' stroke-opacity='.075' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 25h38a7 7 0 0 1 7 7v20a7 7 0 0 1-7 7H39l-9 8v-8h-12a7 7 0 0 1-7-7V32a7 7 0 0 1 7-7Z'/%3E%3Cpath d='M119 18c2 7 5 10 12 12-7 2-10 5-12 12-2-7-5-10-12-12 7-2 10-5 12-12Z'/%3E%3Ccircle cx='137' cy='104' r='17'/%3E%3Cpath d='M127 104h20m-10-10v20M28 123h29a6 6 0 0 1 6 6v15a6 6 0 0 1-6 6H45l-7 6v-6h-10a6 6 0 0 1-6-6v-15a6 6 0 0 1 6-6Z'/%3E%3Cpath d='m87 88 3 7 7 3-7 3-3 7-3-7-7-3 7-3 3-7Zm53 38 2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5Z'/%3E%3C/svg%3E");
 }
 
 /* Editing, selecting, and pasting text must still work in text fields. */

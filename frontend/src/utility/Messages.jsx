@@ -445,7 +445,7 @@ function Messages({
         onScroll={onScroll}
         onWheel={() => { searchAnchorRef.current = null; }}
         onTouchStart={() => { searchAnchorRef.current = null; }}
-        className="scroll-thin min-h-0 w-full flex-1 overflow-y-auto page-gutter py-4 sm:py-5"
+        className="chat-wallpaper scroll-thin min-h-0 w-full flex-1 overflow-y-auto page-gutter py-4 sm:py-5"
       >
         <div ref={contentRef} className="mx-auto w-full max-w-3xl">
           {/* Loading skeleton */}
@@ -487,7 +487,7 @@ function Messages({
               const replyOriginal = msg.replyTo?.id ? messages.find((item) => String(item._id) === String(msg.replyTo.id)) : null;
               const replyText = msg.replyTo?.text || "";
               const replyHasMedia = Boolean(replyOriginal?.attachment?.id || replyOriginal?.voice?.id || /https?:\/\//i.test(replyOriginal?.text || "")) || ["Photo", "File", "Voice message"].includes(replyText) || /\.[a-z0-9]{2,5}(?:\s|$)/i.test(replyText);
-              const textReplyNeedsRegularInset = Boolean(msg.replyTo?.id) && !mediaMessage && !msg.voice?.id && !replyHasMedia && !/https?:\/\//i.test(msg.text || "");
+              const textReplyNeedsRegularInset = Boolean(msg.replyTo?.id) && !mediaMessage && !msg.voice?.id && !/https?:\/\//i.test(msg.text || "");
               const edgePaddedMessage = mediaMessage || Boolean(msg.voice?.id) || /https?:\/\//i.test(msg.text || "") || replyHasMedia || Boolean(msg.replyTo?.id);
 
               const prev = visibleMessages[i - 1];
@@ -748,7 +748,7 @@ function Messages({
                           )}
 
                           {msg.replyTo?.id && (
-                            <ReplyPreview reply={msg.replyTo} original={replyOriginal} accountId={userId} mine={mine} compact={edgePaddedMessage || Boolean(msg.replyTo?.id)} onJump={() => jumpToMessage(msg.replyTo.id)} />
+                            <ReplyPreview reply={msg.replyTo} original={replyOriginal} accountId={userId} mine={mine} onJump={() => jumpToMessage(msg.replyTo.id)} />
                           )}
 
                           {msg.attachment?.id ? (

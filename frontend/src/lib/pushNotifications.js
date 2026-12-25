@@ -1,10 +1,11 @@
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { apiFetch } from "./api";
 
 const isAndroid = () => Capacitor.getPlatform() === "android";
 const tokenKey = "whisperPushToken";
 const notificationPromptKey = "whisperNotificationPermissionAsked";
+const ChatNotifications = registerPlugin("ChatNotifications");
 let permissionRequest;
 let askedThisLaunch = false;
 
@@ -32,6 +33,7 @@ export async function requestPushPermission() {
 
 export async function startPushNotifications(authToken, onOpenRoom) {
   if (!isAndroid()) return () => {};
+  try { await ChatNotifications.setSession({ token: authToken || "" }); } catch (error) { console.error("Could not prepare notification actions:", error); }
   let stopped = false;
   const listeners = [];
   listeners.push(await PushNotifications.addListener("registration", async ({ value }) => {
@@ -59,5 +61,6 @@ export async function removePushNotifications(authToken) {
   const pushToken = localStorage.getItem(tokenKey);
   if (pushToken && authToken) await apiFetch("/api/users/push-token", { method: "DELETE", token: authToken, body: { token: pushToken } });
   await PushNotifications.unregister();
+  try { await ChatNotifications.setSession({ token: "" }); } catch { /* Session cleanup is best effort. */ }
   localStorage.removeItem(tokenKey);
 }

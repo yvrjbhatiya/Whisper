@@ -13,7 +13,7 @@ export default {
         ink: { 950: "#0a0c17", 900: "#0e1120", 800: "#0e1018", 700: "#2a3157", 600: "#38406b", 500: "#59628a", 400: "#68729a" },
         // Light surfaces / dark-mode text
         fog: { 50: "#f5f7fd", 100: "#ebeefb", 200: "#d6dcf0", 300: "#b6c0e0", 400: "#a3aed3", 500: "#8c98c2" },
-        coal: { DEFAULT: "#000000", header: "#141416", raised: "#1c1c1e", input: "#2c2c2e" },
+        coal: { DEFAULT: "#141414", header: "#1a1a1a", raised: "#222222", input: "#2d2d2d" },
         iris: {
           50: "#7dd3fc", 100: "#7dd3fc", 200: "#7dd3fc",
           300: "rgb(var(--iris-300, 125 211 252) / <alpha-value>)",
