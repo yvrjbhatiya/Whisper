@@ -4,8 +4,10 @@ const router = express.Router();
 const messageController = require("../controllers/messageController");
 const { authenticate } = require("../controllers/userController");
 const asyncHandler = require("../middlewares/asyncHandler");
+const linkPreviewController = require("../controllers/linkPreviewController");
 
 router.get("/search", authenticate, messageController.searchMessages);
+router.post("/link-preview", authenticate, asyncHandler(linkPreviewController.previewLink));
 router.get("/storage", authenticate, asyncHandler(messageController.listStorage));
 router.get("/getMessages/:room", authenticate, messageController.getMessages);
 router.get("/voice/:id", authenticate, messageController.getVoice);

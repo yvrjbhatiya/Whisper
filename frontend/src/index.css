@@ -232,17 +232,6 @@ input, textarea, [contenteditable="true"] {
   }
 }
 
-.reply-swipe-bubble {
-  transition: transform 240ms cubic-bezier(.2, .8, .2, 1), background-color 200ms, border-color 200ms;
-}
-.reply-swipe-bubble.reply-swipe-dragging { transition: none; }
-.reply-swipe-indicator {
-  opacity: 0;
-  transform: translateY(-50%) scale(.65);
-  transition: opacity 180ms ease, transform 180ms ease, background-color 150ms ease, color 150ms ease;
-}
-.reply-swipe-indicator.reply-swipe-dragging { transition: none; }
-
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *,

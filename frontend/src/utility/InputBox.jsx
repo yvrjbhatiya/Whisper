@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2, FiCornerUpLeft, FiPaperclip, FiClipboard } from "react-icons/fi";
+import { FiSend, FiCheck, FiEdit2, FiX, FiSmile, FiMic, FiTrash2, FiCornerUpLeft, FiPaperclip, FiClipboard, FiLink } from "react-icons/fi";
 import socket from "../socket";
 import { notify } from "../lib/notify";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { useConfirm } from "../lib/confirmation";
 import Avatar from "./Avatar";
+import { apiFetch } from "../lib/api";
 
 const MicrophonePermission = registerPlugin("MicrophonePermission");
 
@@ -28,7 +29,7 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onFileConfirmed, mentionMembers = [], inputRef }) {
+function InputBox({ currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onFileConfirmed, mentionMembers = [], inputRef }) {
   const confirm = useConfirm();
   const [message, setMessage] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
@@ -40,6 +41,9 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
   const [fileTransfer, setFileTransfer] = useState(null);
   const [uploadPreview, setUploadPreview] = useState("");
   const [mention, setMention] = useState(null);
+  const [linkPreview, setLinkPreview] = useState(null);
+  const [previewHiddenUrl, setPreviewHiddenUrl] = useState("");
+  const previewRequestRef = useRef(0);
   const updateMention = (value, cursor) => {
     const match = value.slice(0, cursor).match(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/);
     setMention(match && mentionMembers.length ? { query: match[1], start: cursor - match[1].length - 1, end: cursor } : null);
@@ -53,6 +57,22 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
     requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(cursor, cursor); });
   };
   const mentionMatches = mention ? mentionMembers.filter((member) => `${member.username} ${member.displayName || ""}`.toLowerCase().includes(mention.query.toLowerCase())).slice(0, 6) : [];
+
+  useEffect(() => {
+    const requestId = ++previewRequestRef.current;
+    const raw = message.match(/https?:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,!?;:)\]}]+$/, "");
+    if (!raw || editing || fileTransfer || recording) { setLinkPreview(null); return undefined; }
+    let url;
+    try { url = new URL(raw); } catch { setLinkPreview(null); return undefined; }
+    if (!["http:", "https:"].includes(url.protocol) || raw === previewHiddenUrl) { setLinkPreview(null); return undefined; }
+    setLinkPreview({ url: url.href, loading: true });
+    const timer = setTimeout(() => {
+      apiFetch("/api/messages/link-preview", { method: "POST", token, body: { url: url.href }, timeout: 7000 })
+        .then((preview) => { if (previewRequestRef.current === requestId) setLinkPreview({ ...preview, loading: false }); })
+        .catch(() => { if (previewRequestRef.current === requestId) setLinkPreview(null); });
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [message, token, editing, fileTransfer, recording, previewHiddenUrl]);
 
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
@@ -480,6 +500,7 @@ function InputBox({ currentRoom, clipboard, onLeave, editing, onCancelEdit, onSu
         {mention && mentionMatches.length > 0 && <div role="listbox" aria-label="Group members" className="scroll-thin mb-2 max-h-52 overflow-y-auto rounded-2xl border border-fog-200 bg-white p-1 shadow-lg dark:border-white/10 dark:bg-coal-raised">
           {mentionMatches.map((member) => <button type="button" role="option" aria-selected="false" key={member.id || member._id} onMouseDown={(event) => event.preventDefault()} onClick={() => selectMention(member)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-fog-100 dark:hover:bg-white/10"><Avatar avatar={member.avatar} size={32} /><span className="min-w-0"><span className="block truncate text-sm font-semibold">{member.displayName || member.username}</span><span className="block truncate text-xs text-ink-500 dark:text-neutral-400">@{member.username}</span></span></button>)}
         </div>}
+        {linkPreview && !linkPreview.loading && !fileTransfer && !editing && <div className="mb-2 flex min-w-0 items-center gap-3 overflow-hidden rounded-xl border border-fog-200 bg-white px-3 py-2 dark:border-white/10 dark:bg-coal-raised"><FiLink className="shrink-0 text-iris-600 dark:text-iris-300" size={17} />{linkPreview.image && <img src={linkPreview.image} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-11 w-11 shrink-0 rounded-lg object-cover" />}<span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{linkPreview.title || linkPreview.hostname}</span><span className="block truncate text-xs text-ink-500 dark:text-neutral-400">{linkPreview.hostname}{linkPreview.description ? ` · ${linkPreview.description}` : ""}</span></span><button type="button" onMouseDown={keepFocus} onClick={() => { setPreviewHiddenUrl(linkPreview.url); setLinkPreview(null); }} aria-label="Hide link preview" className="grid h-8 w-8 shrink-0 place-items-center rounded-full hover:bg-fog-100 dark:hover:bg-white/10"><FiX size={16} /></button></div>}
         {clipboard.status && <p role="status" className="mb-1 text-center text-xs text-ink-600 dark:text-neutral-300">{clipboard.status}</p>}
         {clipboard.copiedFile && !fileTransfer && !editing && !recording && (
           <div className="mb-2 flex min-w-0 items-center rounded-2xl bg-white px-2 dark:bg-coal-raised">

@@ -191,7 +191,7 @@ exports.searchUsers = async (req, res) => {
   const query = String(req.query.q || "").trim().replace(/^@/, "").slice(0, 40);
   if (!query) return res.json({ users: [] });
   const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const users = await User.find({ _id: { $ne: req.user._id }, isDeleted: { $ne: true }, $or: [{ username: { $regex: pattern, $options: "i" } }, { displayName: { $regex: pattern, $options: "i" } }] }).select("username displayName avatar privacySettings").limit(20).lean();
+  const users = await User.find({ _id: { $ne: req.user._id, $nin: req.user.blockedUsers || [] }, blockedUsers: { $ne: req.user._id }, isDeleted: { $ne: true }, $or: [{ username: { $regex: pattern, $options: "i" } }, { displayName: { $regex: pattern, $options: "i" } }] }).select("username displayName avatar privacySettings").limit(20).lean();
   res.json({ users: users.map((user) => publicProfile(user, req.user._id)) });
   } catch { res.status(500).json({ error: "Couldn't search users." }); }
 };

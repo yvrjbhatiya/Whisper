@@ -87,8 +87,18 @@ exports.searchMessages = async (req, res) => {
     const accessible = rooms.map(({ roomName }) => ({ room: roomName, ...(cleared.has(roomName) ? { timestamp: { $gt: cleared.get(roomName) } } : {}) }));
     if (!accessible.length) return res.json({ messages: [] });
     const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const messages = await Message.find({ $or: accessible, _id: { $nin: req.user.hiddenMessages || [] }, deleted: { $ne: true }, text: { $regex: escaped, $options: "i" } }).select("room user text timestamp").sort({ timestamp: -1 }).limit(50).lean();
-    res.json({ messages });
+    const conditions = [{ $or: accessible }];
+    if (req.query.before) {
+      const [timestamp, id, extra] = String(req.query.before).split("|");
+      const date = new Date(timestamp);
+      if (extra !== undefined || !mongoose.isValidObjectId(id) || !timestamp || Number.isNaN(date.getTime())) return res.status(400).json({ error: "Invalid search cursor." });
+      conditions.push({ $or: [{ timestamp: { $lt: date } }, { timestamp: date, _id: { $lt: new mongoose.Types.ObjectId(id) } }] });
+    }
+    const rows = await Message.find({ $and: conditions, _id: { $nin: req.user.hiddenMessages || [] }, deleted: { $ne: true }, text: { $regex: escaped, $options: "i" } }).select("room user text timestamp").sort({ timestamp: -1, _id: -1 }).limit(51).lean();
+    const messages = rows.slice(0, 50);
+    const last = messages[messages.length - 1];
+    const nextCursor = rows.length > 50 && last?.timestamp ? `${new Date(last.timestamp).toISOString()}|${last._id}` : null;
+    res.json({ messages, nextCursor });
   } catch { res.status(500).json({ error: "Couldn't search messages." }); }
 };
 

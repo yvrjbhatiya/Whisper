@@ -1,14 +1,14 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
 import { Capacitor } from "@capacitor/core";
+import { Keyboard } from "@capacitor/keyboard";
 import logo from "../images/logo.svg";
 import {
-  FiSun,
-  FiMoon,
   FiMessageCircle,
   FiBell,
   FiX,
-  FiPlus,
+  FiUsers,
+  FiLogIn,
   FiArrowLeft,
   FiSearch,
   FiBellOff,
@@ -18,6 +18,7 @@ import {
   FiEdit2,
   FiType,
 } from "react-icons/fi";
+import { BsFillChatLeftDotsFill } from "react-icons/bs";
 import { GoShareAndroid } from "react-icons/go";
 import { LuPin } from "react-icons/lu";
 import { notify, isRetryable } from "../lib/notify";
@@ -25,8 +26,9 @@ import { apiFetch } from "../lib/api";
 import { useConfirm } from "../lib/confirmation";
 import { formatLastSeen, formatTime } from "../lib/config";
 import socket from "../socket";
-import Sidebar from "../utility/Sidebar";
 import ChatSelectionBar from "../utility/ChatSelectionBar";
+import NotificationsPopover from "../utility/NotificationsPopover";
+import HomeSearchPage from "../utility/HomeSearchPage";
 import Messages from "../utility/Messages";
 import InputBox from "../utility/InputBox";
 import CreatePrivateRoomModal from "../utility/CreatePrivateRoomModal";
@@ -34,7 +36,18 @@ import JoinPrivateRoomModal from "../utility/JoinPrivateRoomModal";
 import ProfilePage from "../utility/ProfilePage";
 import SettingsPage from "../utility/SettingsPage";
 import { removeCachedAttachment } from "../lib/attachmentCache";
-import { currentSessionToken, isFirebaseToken, reportUnauthorized, sessionIsInvalid } from "../lib/sessionToken";
+import {
+  currentSessionToken,
+  isFirebaseToken,
+  reportUnauthorized,
+  sessionIsInvalid,
+} from "../lib/sessionToken";
+import {
+  clearCachedHistory,
+  getCachedHistory,
+  removeCachedHistory,
+  saveCachedHistory,
+} from "../lib/historyCache";
 import ContactPage from "../utility/ContactPage";
 import ConfirmationDialog from "../utility/ConfirmationDialog";
 import RoomMemberPage from "../utility/RoomMemberPage";
@@ -42,7 +55,6 @@ import Modal from "../utility/Modal";
 import Avatar from "../utility/Avatar";
 import RoomIcon from "../utility/RoomIcon";
 import DirectMessageModal from "../utility/DirectMessageModal";
-import MessageRequestsModal from "../utility/MessageRequestsModal";
 import ForwardMessageModal from "../utility/ForwardMessageModal";
 import PrivateRoomPage from "../utility/PrivateRoomPage";
 import { startPushNotifications } from "../lib/pushNotifications";
@@ -51,7 +63,14 @@ import { useMessageClipboard } from "../lib/useMessageClipboard";
 
 const APP_TITLE = "Whisper";
 
-const deletedPlaceholder = (message) => ({ _id: message._id, room: message.room, user: message.user, userId: message.userId, timestamp: message.timestamp, deleted: true });
+const deletedPlaceholder = (message) => ({
+  _id: message._id,
+  room: message.room,
+  user: message.user,
+  userId: message.userId,
+  timestamp: message.timestamp,
+  deleted: true,
+});
 
 const isDirectRoom = (room) =>
   Boolean(
@@ -102,22 +121,32 @@ function Chat({
   const [chatSearch, setChatSearch] = useState("");
   const [rooms, setRooms] = useState(() => {
     const cached = readCache("whisperRooms", []);
-    return Array.isArray(cached) ? cached.filter((room) => room.isDirect || room.isPrivate) : [];
+    return Array.isArray(cached)
+      ? cached.filter((room) => room.isDirect || room.isPrivate)
+      : [];
   });
   const [homeFilter, setHomeFilter] = useState("all");
-  const [roomPreviews, setRoomPreviews] = useState(() => Object.fromEntries(rooms.filter((room) => room.preview).map((room) => [room.name, room.preview])));
+  const [homeSearchOpen, setHomeSearchOpen] = useState(false);
+  const [searchMessageTarget, setSearchMessageTarget] = useState(null);
+  const searchKeyboardVisible = useRef(false);
+  const [roomPreviews, setRoomPreviews] = useState(() =>
+    Object.fromEntries(
+      rooms
+        .filter((room) => room.preview)
+        .map((room) => [room.name, room.preview]),
+    ),
+  );
   const [currentRoom, setCurrentRoom] = useState("");
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [showJoinPrivate, setShowJoinPrivate] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState("");
   const [showProfile, setShowProfile] = useState(false);
   const [showDirectMessage, setShowDirectMessage] = useState(false);
+  const [quickActionsOpen, setQuickActionsOpen] = useState(false);
+  const quickActionsRef = useRef(null);
   const [directUsername, setDirectUsername] = useState("");
   const [directLookup, setDirectLookup] = useState(null);
-  const [showRequests, setShowRequests] = useState(false);
-  const [requestsInitialTab, setRequestsInitialTab] = useState("received");
   const [messageRequests, setMessageRequests] = useState([]);
   const [requestsLoading, setRequestsLoading] = useState(false);
   const [requestsError, setRequestsError] = useState("");
@@ -139,11 +168,24 @@ function Chat({
       });
     };
     const onTyping = (event) => {
-      if (!event || event.room !== currentRoom || !event.source || !event.userId || !event.username) return;
+      if (
+        !event ||
+        event.room !== currentRoom ||
+        !event.source ||
+        !event.userId ||
+        !event.username
+      )
+        return;
       if (!event.active) return remove(event.source);
       clearTimeout(timers.get(event.source));
-      setTypingUsers((previous) => ({ ...previous, [event.source]: { userId: event.userId, username: event.username } }));
-      timers.set(event.source, setTimeout(() => remove(event.source), 5000));
+      setTypingUsers((previous) => ({
+        ...previous,
+        [event.source]: { userId: event.userId, username: event.username },
+      }));
+      timers.set(
+        event.source,
+        setTimeout(() => remove(event.source), 5000),
+      );
     };
     const onDisconnect = () => {
       timers.forEach(clearTimeout);
@@ -161,6 +203,7 @@ function Chat({
   }, [currentRoom]);
   const [notifications, setNotifications] = useState([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationTab, setNotificationTab] = useState("activity");
   const [profiles, setProfiles] = useState(() =>
     readCache("whisperProfiles", {}),
   );
@@ -223,26 +266,37 @@ function Chat({
   roomRef.current = currentRoom;
   tokenRef.current = token;
   privateRoomPageRef.current = privateRoomPage;
-  showProfileRef.current = showProfile || accountOpen || Boolean(viewProfileId);
+  showProfileRef.current =
+    showProfile || accountOpen || Boolean(viewProfileId) || homeSearchOpen;
   roomsRef.current = rooms;
   profilesRef.current = profiles;
 
-  const getRoomDetails = useCallback(async function getDetails(name) {
-    const cached = roomDetailsCacheRef.current.get(name);
-    if (cached) return cached;
-    const version = roomDetailsVersionsRef.current.get(name) || 0;
-    const pending = roomDetailsPendingRef.current.get(name);
-    if (pending?.version === version) return pending.promise;
-    const promise = apiFetch(`/api/rooms/${encodeURIComponent(name)}/details`, { token }).then((data) => {
-      if ((roomDetailsVersionsRef.current.get(name) || 0) !== version) return getDetails(name);
-      roomDetailsCacheRef.current.set(name, data.room);
-      return data.room;
-    }).finally(() => {
-      if (roomDetailsPendingRef.current.get(name)?.promise === promise) roomDetailsPendingRef.current.delete(name);
-    });
-    roomDetailsPendingRef.current.set(name, { version, promise });
-    return promise;
-  }, [token]);
+  const getRoomDetails = useCallback(
+    async function getDetails(name) {
+      const cached = roomDetailsCacheRef.current.get(name);
+      if (cached) return cached;
+      const version = roomDetailsVersionsRef.current.get(name) || 0;
+      const pending = roomDetailsPendingRef.current.get(name);
+      if (pending?.version === version) return pending.promise;
+      const promise = apiFetch(
+        `/api/rooms/${encodeURIComponent(name)}/details`,
+        { token },
+      )
+        .then((data) => {
+          if ((roomDetailsVersionsRef.current.get(name) || 0) !== version)
+            return getDetails(name);
+          roomDetailsCacheRef.current.set(name, data.room);
+          return data.room;
+        })
+        .finally(() => {
+          if (roomDetailsPendingRef.current.get(name)?.promise === promise)
+            roomDetailsPendingRef.current.delete(name);
+        });
+      roomDetailsPendingRef.current.set(name, { version, promise });
+      return promise;
+    },
+    [token],
+  );
 
   useEffect(() => {
     roomDetailsCacheRef.current.clear();
@@ -256,9 +310,16 @@ function Chat({
     setRequestsLoading(true);
     try {
       const data = await apiFetch("/api/rooms/requests", { token });
-      if (sequence === requestsSequenceRef.current) { setMessageRequests(data.requests || []); setRequestsError(""); }
-    } catch (error) { if (sequence === requestsSequenceRef.current) setRequestsError(error.message || "Couldn't load requests."); }
-    finally { if (sequence === requestsSequenceRef.current) setRequestsLoading(false); }
+      if (sequence === requestsSequenceRef.current) {
+        setMessageRequests(data.requests || []);
+        setRequestsError("");
+      }
+    } catch (error) {
+      if (sequence === requestsSequenceRef.current)
+        setRequestsError(error.message || "Couldn't load requests.");
+    } finally {
+      if (sequence === requestsSequenceRef.current) setRequestsLoading(false);
+    }
   }, [token]);
   loadRequestsRef.current = loadRequests;
 
@@ -266,51 +327,118 @@ function Chat({
     const version = historyVersionRef.current[room] || 0;
     const sequence = receivedMessagesRef.current.sequence;
     const requestSequence = ++historyLoadSequenceRef.current;
-    apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, { token: tokenRef.current })
+    apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, {
+      token: tokenRef.current,
+    })
       .then((data) => {
-        if (requestSequence === historyLoadSequenceRef.current && roomRef.current === room && (historyVersionRef.current[room] || 0) === version) {
+        if (
+          requestSequence === historyLoadSequenceRef.current &&
+          roomRef.current === room &&
+          (historyVersionRef.current[room] || 0) === version
+        ) {
           clearTimeout(historyRetryTimerRef.current);
           setHistoryLoadError("");
           setLoadingMessages(false);
           setMessages((previous) => {
             const ids = new Set(data.map((message) => String(message._id)));
-            data.forEach((message) => { if (message.clientMessageId && pendingMessagesRef.current.has(message.clientMessageId) && String(message.userId) === String(pendingMessagesRef.current.get(message.clientMessageId).userId)) pendingMessagesRef.current.delete(message.clientMessageId); });
-            const arrivedDuringRequest = previous.filter((message) => !ids.has(String(message._id)) && (receivedMessagesRef.current.versions[String(message._id)] || 0) > sequence);
-            const pending = [...pendingMessagesRef.current.values()].filter((message) => message.room === room && !ids.has(String(message._id)) && !data.some((item) => item.clientMessageId === message.clientMessageId));
-            return [...data, ...arrivedDuringRequest.filter((message) => !pending.some((item) => item.clientMessageId === message.clientMessageId)), ...pending];
+            data.forEach((message) => {
+              if (
+                message.clientMessageId &&
+                pendingMessagesRef.current.has(message.clientMessageId) &&
+                String(message.userId) ===
+                  String(
+                    pendingMessagesRef.current.get(message.clientMessageId)
+                      .userId,
+                  )
+              )
+                pendingMessagesRef.current.delete(message.clientMessageId);
+            });
+            const arrivedDuringRequest = previous.filter(
+              (message) =>
+                !ids.has(String(message._id)) &&
+                (receivedMessagesRef.current.versions[String(message._id)] ||
+                  0) > sequence,
+            );
+            const pending = [...pendingMessagesRef.current.values()].filter(
+              (message) =>
+                message.room === room &&
+                !ids.has(String(message._id)) &&
+                !data.some(
+                  (item) => item.clientMessageId === message.clientMessageId,
+                ),
+            );
+            return [
+              ...data,
+              ...arrivedDuringRequest.filter(
+                (message) =>
+                  !pending.some(
+                    (item) => item.clientMessageId === message.clientMessageId,
+                  ),
+              ),
+              ...pending,
+            ];
           });
         }
-      }).catch((error) => {
-        if (requestSequence !== historyLoadSequenceRef.current || roomRef.current !== room) return;
+      })
+      .catch((error) => {
+        if (
+          requestSequence !== historyLoadSequenceRef.current ||
+          roomRef.current !== room
+        )
+          return;
         setLoadingMessages(false);
         if (error.status === 401) return;
-        setHistoryLoadError(isRetryable(error) ? "Messages couldn't sync. Retrying…" : (error.message || "Couldn't load messages."));
+        setHistoryLoadError(
+          isRetryable(error)
+            ? "Messages couldn't sync. Retrying…"
+            : error.message || "Couldn't load messages.",
+        );
         if (isRetryable(error)) {
           clearTimeout(historyRetryTimerRef.current);
-          historyRetryTimerRef.current = setTimeout(() => retryHistoryRef.current(), 5000);
+          historyRetryTimerRef.current = setTimeout(
+            () => retryHistoryRef.current(),
+            5000,
+          );
         }
       });
   }, []);
 
-  const applySharedHistoryDeleted = useCallback((room) => {
-    if (!room) return;
-    storageCacheRef.current.files = null;
-    storageCacheRef.current.revision++;
-    historyCacheRef.current.delete(room);
-    historyGenerationRef.current++;
-    historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
-    setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
-    setRooms((previous) => previous.map((item) => item.name === room ? { ...item, preview: null, unreadCount: 0 } : item));
-    setNotifications((previous) => previous.filter((item) => item.room !== room));
-    if (roomRef.current === room) {
-      receivedMessagesRef.current.versions = {};
-      setMessages([]);
-      setEditingMessage(null);
-      setReplyingTo(null);
-      refreshOpenHistory(room);
-    }
-    loadRoomsRef.current();
-  }, [refreshOpenHistory]);
+  const applySharedHistoryDeleted = useCallback(
+    (room) => {
+      if (!room) return;
+      storageCacheRef.current.files = null;
+      storageCacheRef.current.revision++;
+      historyCacheRef.current.delete(room);
+      removeCachedHistory(user?.id, room);
+      historyGenerationRef.current++;
+      historyVersionRef.current[room] =
+        (historyVersionRef.current[room] || 0) + 1;
+      setRoomPreviews((previous) => {
+        const next = { ...previous };
+        delete next[room];
+        return next;
+      });
+      setRooms((previous) =>
+        previous.map((item) =>
+          item.name === room
+            ? { ...item, preview: null, unreadCount: 0 }
+            : item,
+        ),
+      );
+      setNotifications((previous) =>
+        previous.filter((item) => item.room !== room),
+      );
+      if (roomRef.current === room) {
+        receivedMessagesRef.current.versions = {};
+        setMessages([]);
+        setEditingMessage(null);
+        setReplyingTo(null);
+        refreshOpenHistory(room);
+      }
+      loadRoomsRef.current();
+    },
+    [refreshOpenHistory, user?.id],
+  );
 
   // Marks the open room as read, but only while the chat is really on screen
   // (tab visible, not on the room-details or profile page).
@@ -352,7 +480,6 @@ function Chat({
 
   useEffect(() => {
     const handlePointerDown = (event) => {
-
       if (
         notificationsRef.current &&
         !notificationsRef.current.contains(event.target)
@@ -365,7 +492,6 @@ function Chat({
       if (event.key === "Escape") {
         setNotificationsOpen(false);
         setAccountOpen(false);
-        setDrawerOpen(false);
       }
     };
 
@@ -416,32 +542,36 @@ function Chat({
       const isAndroidApp = Capacitor.getPlatform() === "android";
       const directNotice = room ? room.isDirect : notice.kind !== "room";
       const title = chatTitle({
-        displayName: room?.displayName || (directNotice ? notice.senderName || notice.title : notice.roomTitle),
+        displayName:
+          room?.displayName ||
+          (directNotice ? notice.senderName || notice.title : notice.roomTitle),
         peerUsername: room?.peerUsername,
         isPrivate: !directNotice,
       });
       const body = notice.text || "Sent you a message";
-      const text = isAndroidApp ? "New message" :
-        notice.senderName && !directNotice
+      const text = isAndroidApp
+        ? "New message"
+        : notice.senderName && !directNotice
           ? `${notice.senderName}: ${body}`
           : body;
 
       // One entry per room, with a running count.
-      if (!muted) setNotifications((previous) => {
-        const existing = previous.find((item) => item.room === notice.room);
+      if (!muted)
+        setNotifications((previous) => {
+          const existing = previous.find((item) => item.room === notice.room);
 
-        return [
-          {
-            id: notice.room,
-            room: notice.room,
-            title,
-            text,
-            count: (existing?.count || 0) + 1,
-            at: Date.now(),
-          },
-          ...previous.filter((item) => item.room !== notice.room),
-        ].slice(0, 20);
-      });
+          return [
+            {
+              id: notice.room,
+              room: notice.room,
+              title,
+              text,
+              count: (existing?.count || 0) + 1,
+              at: Date.now(),
+            },
+            ...previous.filter((item) => item.room !== notice.room),
+          ].slice(0, 20);
+        });
 
       // Instant unread badge in the sidebar; refresh the list if the room is unknown.
       if (!inThisRoom) {
@@ -460,7 +590,6 @@ function Chat({
 
       if (muted) return;
 
-
       notify.message(`${title}: ${text}`.slice(0, 140), {
         toastId: `message-${notice.room}`,
         action: {
@@ -471,7 +600,8 @@ function Chat({
 
       // System notification when the tab is in the background.
       if (
-        !isAndroidApp && document.hidden &&
+        !isAndroidApp &&
+        document.hidden &&
         typeof Notification !== "undefined" &&
         Notification.permission === "granted"
       ) {
@@ -494,18 +624,32 @@ function Chat({
     };
 
     const onMessage = (message) => {
-      if (message?.attachment?.id || message?.voice?.id) { storageCacheRef.current.files = null; storageCacheRef.current.revision++; }
+      if (message?.attachment?.id || message?.voice?.id) {
+        storageCacheRef.current.files = null;
+        storageCacheRef.current.revision++;
+      }
       if (message?.room) historyCacheRef.current.delete(message.room);
       if (!message?._id) return;
 
       if (message.room === roomRef.current) {
         receivedMessagesRef.current.sequence++;
-        receivedMessagesRef.current.versions[String(message._id)] = receivedMessagesRef.current.sequence;
-        if (message.clientMessageId && String(message.userId) === String(user?.id)) pendingMessagesRef.current.delete(message.clientMessageId);
+        receivedMessagesRef.current.versions[String(message._id)] =
+          receivedMessagesRef.current.sequence;
+        if (
+          message.clientMessageId &&
+          String(message.userId) === String(user?.id)
+        )
+          pendingMessagesRef.current.delete(message.clientMessageId);
         setMessages((previous) => {
-          const index = previous.findIndex((item) => item._id === message._id || (item.pendingState && item.clientMessageId === message.clientMessageId && String(message.userId) === String(user?.id)));
+          const index = previous.findIndex(
+            (item) =>
+              item._id === message._id ||
+              (item.pendingState &&
+                item.clientMessageId === message.clientMessageId &&
+                String(message.userId) === String(user?.id)),
+          );
           if (index < 0) return [...previous, message];
-          return previous.map((item, i) => i === index ? message : item);
+          return previous.map((item, i) => (i === index ? message : item));
         });
 
         if (String(message.userId) !== String(user?.id)) {
@@ -531,7 +675,13 @@ function Chat({
         return {
           ...previous,
           [message.room]: {
-            text: message.text || (message.attachment ? (message.attachment.mimeType?.startsWith("image/") ? "📷 Photo" : `📎 ${message.attachment.name}`) : ""),
+            text:
+              message.text ||
+              (message.attachment
+                ? message.attachment.mimeType?.startsWith("image/")
+                  ? "📷 Photo"
+                  : `📎 ${message.attachment.name}`
+                : ""),
             voice: Boolean(message.voice?.id),
             sender: message.user || "",
             senderId: message.userId,
@@ -541,11 +691,13 @@ function Chat({
       });
 
       // A new message revives a chat that this user previously cleared.
-      setRooms((previous) => previous.map((room) =>
-        room.name === message.room && room.historyCleared
-          ? { ...room, historyCleared: false }
-          : room,
-      ));
+      setRooms((previous) =>
+        previous.map((room) =>
+          room.name === message.room && room.historyCleared
+            ? { ...room, historyCleared: false }
+            : room,
+        ),
+      );
 
       // Also covers rooms the server broadcasts to us while we are not looking at them.
       pushNotification({
@@ -557,7 +709,15 @@ function Chat({
           profilesRef.current[String(message.userId)]?.displayName ||
           message.user ||
           "",
-        text: message.text || (message.voice ? "🎤 Voice message" : message.attachment ? (message.attachment.mimeType?.startsWith("image/") ? "📷 Photo" : `📎 ${message.attachment.name}`) : ""),
+        text:
+          message.text ||
+          (message.voice
+            ? "🎤 Voice message"
+            : message.attachment
+              ? message.attachment.mimeType?.startsWith("image/")
+                ? "📷 Photo"
+                : `📎 ${message.attachment.name}`
+              : ""),
       });
     };
 
@@ -566,7 +726,13 @@ function Chat({
       setMessages((previous) =>
         previous.map((item) => {
           if (item._id !== message._id) return item;
-          if ((item.deleted && !message.deleted) || (Number.isInteger(item.__v) && Number.isInteger(message.__v) && item.__v > message.__v)) return item;
+          if (
+            (item.deleted && !message.deleted) ||
+            (Number.isInteger(item.__v) &&
+              Number.isInteger(message.__v) &&
+              item.__v > message.__v)
+          )
+            return item;
           return message;
         }),
       );
@@ -576,11 +742,29 @@ function Chat({
       storageCacheRef.current.files = null;
       storageCacheRef.current.revision++;
       if (message?.room) historyCacheRef.current.delete(message.room);
+      if (message?.room) removeCachedHistory(user?.id, message.room);
       setMessages((previous) =>
-        previous.map((item) => item._id === message._id ? message : String(item.replyTo?.id) === String(message._id) ? { ...item, replyTo: { ...item.replyTo, user: "", text: "Message deleted" } } : item),
+        previous.map((item) =>
+          item._id === message._id
+            ? message
+            : String(item.replyTo?.id) === String(message._id)
+              ? {
+                  ...item,
+                  replyTo: {
+                    ...item.replyTo,
+                    user: "",
+                    text: "Message deleted",
+                  },
+                }
+              : item,
+        ),
       );
       historyGenerationRef.current++;
-      setRoomPreviews((previous) => { const next = { ...previous }; delete next[message.room]; return next; });
+      setRoomPreviews((previous) => {
+        const next = { ...previous };
+        delete next[message.room];
+        return next;
+      });
       loadRoomsRef.current();
     };
 
@@ -617,12 +801,29 @@ function Chat({
       storageCacheRef.current.files = null;
       storageCacheRef.current.revision++;
       if (notice?.room) historyCacheRef.current.delete(notice.room);
-      if (roomsRef.current.find((room) => room.name === notice?.room)?.historyCleared) loadRoomsRef.current();
-      if (notice?.room) setRoomPreviews((previous) => {
-        const timestamp = notice.timestamp || new Date().toISOString();
-        if (previous[notice.room] && new Date(previous[notice.room].timestamp) > new Date(timestamp)) return previous;
-        return { ...previous, [notice.room]: { text: notice.text || "Message", sender: notice.senderName || "", senderId: notice.userId, timestamp } };
-      });
+      if (
+        roomsRef.current.find((room) => room.name === notice?.room)
+          ?.historyCleared
+      )
+        loadRoomsRef.current();
+      if (notice?.room)
+        setRoomPreviews((previous) => {
+          const timestamp = notice.timestamp || new Date().toISOString();
+          if (
+            previous[notice.room] &&
+            new Date(previous[notice.room].timestamp) > new Date(timestamp)
+          )
+            return previous;
+          return {
+            ...previous,
+            [notice.room]: {
+              text: notice.text || "Message",
+              sender: notice.senderName || "",
+              senderId: notice.userId,
+              timestamp,
+            },
+          };
+        });
       pushNotification(notice);
     };
 
@@ -649,67 +850,211 @@ function Chat({
       storageCacheRef.current.files = null;
       storageCacheRef.current.revision++;
       historyCacheRef.current.clear();
-      for (const name of new Set([...roomDetailsCacheRef.current.keys(), ...roomDetailsPendingRef.current.keys()])) roomDetailsVersionsRef.current.set(name, (roomDetailsVersionsRef.current.get(name) || 0) + 1);
+      clearCachedHistory(user?.id);
+      for (const name of new Set([
+        ...roomDetailsCacheRef.current.keys(),
+        ...roomDetailsPendingRef.current.keys(),
+      ]))
+        roomDetailsVersionsRef.current.set(
+          name,
+          (roomDetailsVersionsRef.current.get(name) || 0) + 1,
+        );
       roomDetailsCacheRef.current.clear();
-      setGroupMember((previous) => String(previous?.id) === String(userId) ? null : previous);
-      setProfiles((previous) => { const next = { ...previous }; delete next[String(userId)]; return next; });
-      const removedDirect = roomsRef.current.filter((room) => room.isDirect && String(room.peerId) === String(userId));
+      setGroupMember((previous) =>
+        String(previous?.id) === String(userId) ? null : previous,
+      );
+      setProfiles((previous) => {
+        const next = { ...previous };
+        delete next[String(userId)];
+        return next;
+      });
+      const removedDirect = roomsRef.current.filter(
+        (room) => room.isDirect && String(room.peerId) === String(userId),
+      );
       const removedNames = new Set(removedDirect.map((room) => room.name));
-      setRooms((previous) => previous.filter((room) => !removedNames.has(room.name)));
-      setViewProfileId((previous) => String(previous) === String(userId) ? null : previous);
-      if (removedNames.has(roomRef.current)) { socket.emit("leaveRoom", roomRef.current); setCurrentRoom(""); setPrivateRoomPage(""); setEditingMessage(null); }
+      setRooms((previous) =>
+        previous.filter((room) => !removedNames.has(room.name)),
+      );
+      setViewProfileId((previous) =>
+        String(previous) === String(userId) ? null : previous,
+      );
+      if (removedNames.has(roomRef.current)) {
+        socket.emit("leaveRoom", roomRef.current);
+        setCurrentRoom("");
+        setPrivateRoomPage("");
+        setEditingMessage(null);
+      }
       setMessages((previous) => {
         if (removedNames.has(roomRef.current)) return [];
-        const removedIds = new Set(previous.filter((message) => String(message.userId) === String(userId) || String(message.originUserId) === String(userId) || (message.systemTargets || []).some((id) => String(id) === String(userId))).map((message) => String(message._id)));
-        return previous.filter((message) => !removedIds.has(String(message._id))).map((message) => removedIds.has(String(message.replyTo?.id)) ? { ...message, replyTo: undefined } : message);
+        const removedIds = new Set(
+          previous
+            .filter(
+              (message) =>
+                String(message.userId) === String(userId) ||
+                String(message.originUserId) === String(userId) ||
+                (message.systemTargets || []).some(
+                  (id) => String(id) === String(userId),
+                ),
+            )
+            .map((message) => String(message._id)),
+        );
+        return previous
+          .filter((message) => !removedIds.has(String(message._id)))
+          .map((message) =>
+            removedIds.has(String(message.replyTo?.id))
+              ? { ...message, replyTo: undefined }
+              : message,
+          );
       });
       setRoomPreviews({});
-      setNotifications((previous) => previous.filter((notice) => String(notice.userId) !== String(userId)));
+      setNotifications((previous) =>
+        previous.filter((notice) => String(notice.userId) !== String(userId)),
+      );
       setReplyingTo(null);
       loadRoomsRef.current();
       loadRequestsRef.current();
       const room = roomRef.current;
-      if (room && !removedNames.has(room)) apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, { token: tokenRef.current }).then((data) => { if (roomRef.current === room) setMessages(data); }).catch(() => {});
+      if (room && !removedNames.has(room))
+        apiFetch(`/api/messages/getMessages/${encodeURIComponent(room)}`, {
+          token: tokenRef.current,
+        })
+          .then((data) => {
+            if (roomRef.current === room) setMessages(data);
+          })
+          .catch(() => {});
     };
     const onHistoryDeleted = ({ room }) => applySharedHistoryDeleted(room);
     const onMessageHidden = ({ messageId, room }) => {
       storageCacheRef.current.files = null;
       storageCacheRef.current.revision++;
       historyCacheRef.current.delete(room);
-      historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
+      removeCachedHistory(user?.id, room);
+      historyVersionRef.current[room] =
+        (historyVersionRef.current[room] || 0) + 1;
       historyGenerationRef.current++;
-      if (roomRef.current === room) { setMessages((previous) => previous.map((message) => String(message._id) === messageId ? deletedPlaceholder(message) : String(message.replyTo?.id) === messageId ? { ...message, replyTo: { ...message.replyTo, user: "", text: "Message deleted" } } : message)); refreshOpenHistory(room); }
-      setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
+      if (roomRef.current === room) {
+        setMessages((previous) =>
+          previous.map((message) =>
+            String(message._id) === messageId
+              ? deletedPlaceholder(message)
+              : String(message.replyTo?.id) === messageId
+                ? {
+                    ...message,
+                    replyTo: {
+                      ...message.replyTo,
+                      user: "",
+                      text: "Message deleted",
+                    },
+                  }
+                : message,
+          ),
+        );
+        refreshOpenHistory(room);
+      }
+      setRoomPreviews((previous) => {
+        const next = { ...previous };
+        delete next[room];
+        return next;
+      });
       loadRoomsRef.current();
     };
-    const onChatPreferencesUpdated = ({ room, pinned, muted, deleted, cleared }) => {
-      if (deleted || cleared) { storageCacheRef.current.files = null; storageCacheRef.current.revision++; }
-      if (deleted || cleared) historyCacheRef.current.delete(room);
+    const onChatPreferencesUpdated = ({
+      room,
+      pinned,
+      muted,
+      deleted,
+      cleared,
+    }) => {
+      if (deleted || cleared) {
+        storageCacheRef.current.files = null;
+        storageCacheRef.current.revision++;
+      }
+      if (deleted || cleared) {
+        historyCacheRef.current.delete(room);
+        removeCachedHistory(user?.id, room);
+      }
       historyGenerationRef.current++;
-      const pendingPinned = pendingChatPreferencesRef.current.has(JSON.stringify([room, "pinned"]));
-      const pendingMuted = pendingChatPreferencesRef.current.has(JSON.stringify([room, "muted"]));
+      const pendingPinned = pendingChatPreferencesRef.current.has(
+        JSON.stringify([room, "pinned"]),
+      );
+      const pendingMuted = pendingChatPreferencesRef.current.has(
+        JSON.stringify([room, "muted"]),
+      );
       if (!pendingMuted && muted === true) mutedRoomsRef.current.add(room);
       if (!pendingMuted && muted === false) mutedRoomsRef.current.delete(room);
-      setRooms((previous) => previous.map((item) => item.name === room ? { ...item, ...(!pendingPinned && typeof pinned === "boolean" && { pinned }), ...(!pendingMuted && typeof muted === "boolean" && { muted }), ...(cleared && { historyCleared: false, preview: null, unreadCount: 0 }), ...(deleted && { historyCleared: true, pinned: false, preview: null, unreadCount: 0 }) } : item));
-      if ((!pendingMuted && muted) || deleted || cleared) setNotifications((previous) => previous.filter((item) => item.room !== room));
+      setRooms((previous) =>
+        previous.map((item) =>
+          item.name === room
+            ? {
+                ...item,
+                ...(!pendingPinned &&
+                  typeof pinned === "boolean" && { pinned }),
+                ...(!pendingMuted && typeof muted === "boolean" && { muted }),
+                ...(cleared && {
+                  historyCleared: false,
+                  preview: null,
+                  unreadCount: 0,
+                }),
+                ...(deleted && {
+                  historyCleared: true,
+                  pinned: false,
+                  preview: null,
+                  unreadCount: 0,
+                }),
+              }
+            : item,
+        ),
+      );
+      if ((!pendingMuted && muted) || deleted || cleared)
+        setNotifications((previous) =>
+          previous.filter((item) => item.room !== room),
+        );
       if (cleared) {
-        historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
-        setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
-        if (roomRef.current === room) { setMessages([]); setEditingMessage(null); setReplyingTo(null); refreshOpenHistory(room); }
+        historyVersionRef.current[room] =
+          (historyVersionRef.current[room] || 0) + 1;
+        setRoomPreviews((previous) => {
+          const next = { ...previous };
+          delete next[room];
+          return next;
+        });
+        if (roomRef.current === room) {
+          setMessages([]);
+          setEditingMessage(null);
+          setReplyingTo(null);
+          refreshOpenHistory(room);
+        }
       }
       if (deleted) {
-        historyVersionRef.current[room] = (historyVersionRef.current[room] || 0) + 1;
-        setRoomPreviews((previous) => { const next = { ...previous }; delete next[room]; return next; });
-        if (roomRef.current === room) { socket.emit("leaveRoom", room); setCurrentRoom(""); setMessages([]); setPrivateRoomPage(""); setEditingMessage(null); setReplyingTo(null); }
+        historyVersionRef.current[room] =
+          (historyVersionRef.current[room] || 0) + 1;
+        setRoomPreviews((previous) => {
+          const next = { ...previous };
+          delete next[room];
+          return next;
+        });
+        if (roomRef.current === room) {
+          socket.emit("leaveRoom", room);
+          setCurrentRoom("");
+          setMessages([]);
+          setPrivateRoomPage("");
+          setEditingMessage(null);
+          setReplyingTo(null);
+        }
       }
       loadRoomsRef.current();
     };
-    const onMessageRequestsUpdated = () => { loadRequestsRef.current(); loadRoomsRef.current(); };
+    const onMessageRequestsUpdated = () => {
+      loadRequestsRef.current();
+      loadRoomsRef.current();
+    };
     const onRoomPermissionsUpdated = ({ room } = {}) => {
       if (room) historyCacheRef.current.delete(room);
       if (room) {
         roomDetailsCacheRef.current.delete(room);
-        roomDetailsVersionsRef.current.set(room, (roomDetailsVersionsRef.current.get(room) || 0) + 1);
+        roomDetailsVersionsRef.current.set(
+          room,
+          (roomDetailsVersionsRef.current.get(room) || 0) + 1,
+        );
       }
       loadRoomsRef.current();
     };
@@ -718,15 +1063,29 @@ function Chat({
       storageCacheRef.current.files = null;
       storageCacheRef.current.revision++;
       historyCacheRef.current.delete(room);
-      if (roomRef.current === room) { setCurrentRoom(""); setMessages([]); setPrivateRoomPage(""); setViewProfileId(null); }
+      removeCachedHistory(user?.id, room);
+      if (roomRef.current === room) {
+        setCurrentRoom("");
+        setMessages([]);
+        setPrivateRoomPage("");
+        setViewProfileId(null);
+      }
       loadRoomsRef.current();
-      notify.info("You were removed. Rejoin with the group ID and password.", { title: "Removed from group" });
+      notify.info("You were removed. Rejoin with the group ID and password.", {
+        title: "Removed from group",
+      });
     };
     const onRoomLeft = ({ room }) => {
       storageCacheRef.current.files = null;
       storageCacheRef.current.revision++;
       historyCacheRef.current.delete(room);
-      if (roomRef.current === room) { setCurrentRoom(""); setMessages([]); setPrivateRoomPage(""); setViewProfileId(null); }
+      removeCachedHistory(user?.id, room);
+      if (roomRef.current === room) {
+        setCurrentRoom("");
+        setMessages([]);
+        setPrivateRoomPage("");
+        setViewProfileId(null);
+      }
       setRooms((previous) => previous.filter((item) => item.name !== room));
       loadRoomsRef.current();
     };
@@ -791,24 +1150,38 @@ function Chat({
     const onConnect = () => {
       storageCacheRef.current.files = null;
       storageCacheRef.current.revision++;
-      for (const name of new Set([...roomDetailsCacheRef.current.keys(), ...roomDetailsPendingRef.current.keys()])) {
-        roomDetailsVersionsRef.current.set(name, (roomDetailsVersionsRef.current.get(name) || 0) + 1);
+      for (const name of new Set([
+        ...roomDetailsCacheRef.current.keys(),
+        ...roomDetailsPendingRef.current.keys(),
+      ])) {
+        roomDetailsVersionsRef.current.set(
+          name,
+          (roomDetailsVersionsRef.current.get(name) || 0) + 1,
+        );
       }
       roomDetailsCacheRef.current.clear();
-      historyCacheRef.current.clear();
       authenticationFailures = 0;
       loadRoomsRef.current();
       loadRequestsRef.current();
-      if (roomRef.current) { socket.emit("joinRoom", roomRef.current); refreshOpenHistory(roomRef.current); }
+      if (roomRef.current) {
+        socket.emit("joinRoom", roomRef.current);
+        refreshOpenHistory(roomRef.current);
+      }
     };
 
     const onConnectError = async (error) => {
       if (/authentication/i.test(error?.message || "")) {
         const failedToken = socket.auth?.token;
-        if (!isFirebaseToken(failedToken) || authenticationFailures++ > 0) { reportUnauthorized(failedToken); return; }
+        if (!isFirebaseToken(failedToken) || authenticationFailures++ > 0) {
+          reportUnauthorized(failedToken);
+          return;
+        }
         try {
           const refreshed = await currentSessionToken(failedToken, true);
-          if (!refreshed) { reportUnauthorized(failedToken); return; }
+          if (!refreshed) {
+            reportUnauthorized(failedToken);
+            return;
+          }
           if (socket.auth?.token !== failedToken) return;
           socket.auth = { token: refreshed };
           socket.connect();
@@ -829,7 +1202,10 @@ function Chat({
       });
 
     const reconnect = () => {
-      if (!document.hidden && !socket.connected) { authenticationFailures = 0; socket.connect(); }
+      if (!document.hidden && !socket.connected) {
+        authenticationFailures = 0;
+        socket.connect();
+      }
     };
     document.addEventListener("visibilitychange", reconnect);
     window.addEventListener("online", reconnect);
@@ -855,7 +1231,10 @@ function Chat({
     socket.auth = { token };
     socket.connect();
 
-    return () => { socket.off("sessionRevoked", onSessionRevoked); socket.disconnect(); };
+    return () => {
+      socket.off("sessionRevoked", onSessionRevoked);
+      socket.disconnect();
+    };
   }, [token]);
 
   const loadRooms = useCallback(
@@ -864,22 +1243,48 @@ function Chat({
       const requestSequence = ++roomsLoadSequenceRef.current;
       const generation = historyGenerationRef.current;
       return apiFetch("/api/rooms", { token })
-        .then((data) => { if (requestSequence === roomsLoadSequenceRef.current && historyGenerationRef.current === generation) {
-          const merged = data.map((room) => {
-            const pinned = pendingChatPreferencesRef.current.get(JSON.stringify([room.name, "pinned"]));
-            const muted = pendingChatPreferencesRef.current.get(JSON.stringify([room.name, "muted"]));
-            return { ...room, ...(pinned && { pinned: pinned.value }), ...(muted && { muted: muted.value }) };
-          });
-          mutedRoomsRef.current = new Set(merged.filter((room) => room.muted).map((room) => room.name));
-          setRooms(merged);
-          roomsRetryCountRef.current = 0;
-          setRoomsLoadError("");
-        } })
+        .then((data) => {
+          if (
+            requestSequence === roomsLoadSequenceRef.current &&
+            historyGenerationRef.current === generation
+          ) {
+            const merged = data.map((room) => {
+              const pinned = pendingChatPreferencesRef.current.get(
+                JSON.stringify([room.name, "pinned"]),
+              );
+              const muted = pendingChatPreferencesRef.current.get(
+                JSON.stringify([room.name, "muted"]),
+              );
+              return {
+                ...room,
+                ...(pinned && { pinned: pinned.value }),
+                ...(muted && { muted: muted.value }),
+              };
+            });
+            mutedRoomsRef.current = new Set(
+              merged.filter((room) => room.muted).map((room) => room.name),
+            );
+            setRooms(merged);
+            roomsRetryCountRef.current = 0;
+            setRoomsLoadError("");
+          }
+        })
         .catch((error) => {
-          if (requestSequence !== roomsLoadSequenceRef.current || error.status === 401) return;
-          setRoomsLoadError(isRetryable(error) && roomsRef.current.length ? "" : "Couldn't load chats.");
+          if (
+            requestSequence !== roomsLoadSequenceRef.current ||
+            error.status === 401
+          )
+            return;
+          setRoomsLoadError(
+            isRetryable(error) && roomsRef.current.length
+              ? ""
+              : "Couldn't load chats.",
+          );
           if (isRetryable(error)) {
-            const delay = Math.min(30000, 5000 * 2 ** Math.min(roomsRetryCountRef.current++, 3));
+            const delay = Math.min(
+              30000,
+              5000 * 2 ** Math.min(roomsRetryCountRef.current++, 3),
+            );
             roomsRetryTimerRef.current = setTimeout(load, delay);
           }
         });
@@ -893,10 +1298,15 @@ function Chat({
     const sequenceRef = roomsLoadSequenceRef;
     const retryTimerRef = roomsRetryTimerRef;
     loadRooms();
-    return () => { sequenceRef.current++; clearTimeout(retryTimerRef.current); };
+    return () => {
+      sequenceRef.current++;
+      clearTimeout(retryTimerRef.current);
+    };
   }, [loadRooms]);
 
-  useEffect(() => { loadRequests(); }, [loadRequests]);
+  useEffect(() => {
+    loadRequests();
+  }, [loadRequests]);
 
   useEffect(() => {
     if (!token) return;
@@ -916,19 +1326,28 @@ function Chat({
 
   useEffect(() => {
     const previews = Object.fromEntries(
-      rooms.filter((room) => room.preview).map((room) => [room.name, room.preview]),
+      rooms
+        .filter((room) => room.preview)
+        .map((room) => [room.name, room.preview]),
     );
-    if (Object.keys(previews).length) setRoomPreviews((previous) => {
-      const next = { ...previous };
-      for (const [room, preview] of Object.entries(previews)) if (!next[room] || new Date(preview.timestamp) >= new Date(next[room].timestamp)) next[room] = preview;
-      return next;
-    });
+    if (Object.keys(previews).length)
+      setRoomPreviews((previous) => {
+        const next = { ...previous };
+        for (const [room, preview] of Object.entries(previews))
+          if (
+            !next[room] ||
+            new Date(preview.timestamp) >= new Date(next[room].timestamp)
+          )
+            next[room] = preview;
+        return next;
+      });
   }, [rooms]);
 
   // Total unread in the browser tab title.
   useEffect(() => {
     const total = rooms.reduce((sum, room) => sum + (room.unreadCount || 0), 0);
-    document.title = total > 0 ? `(${total > 99 ? "99+" : total}) ${APP_TITLE}` : APP_TITLE;
+    document.title =
+      total > 0 ? `(${total > 99 ? "99+" : total}) ${APP_TITLE}` : APP_TITLE;
 
     return () => {
       document.title = APP_TITLE;
@@ -951,10 +1370,14 @@ function Chat({
           .then(({ profiles: list }) =>
             setProfiles((previous) => ({
               ...previous,
-              ...Object.fromEntries(list.map((item) => [String(item.id), item])),
+              ...Object.fromEntries(
+                list.map((item) => [String(item.id), item]),
+              ),
             })),
           )
-          .catch(() => batch.forEach((id) => requestedProfiles.current.delete(id)));
+          .catch(() =>
+            batch.forEach((id) => requestedProfiles.current.delete(id)),
+          );
       }
     },
     [token],
@@ -979,9 +1402,21 @@ function Chat({
     const historyVersion = historyVersionRef.current[currentRoom] || 0;
 
     const cached = historyCacheRef.current.get(currentRoom);
-    const canUseCache = cached && Date.now() - cached.savedAt < 30000 && cached.version === historyVersion;
-    const waiting = [...pendingMessagesRef.current.values()].filter((message) => message.room === currentRoom);
-    const initial = canUseCache ? cached.messages.filter((message) => !waiting.some((item) => item.clientMessageId === message.clientMessageId)) : [];
+    const persisted = getCachedHistory(user?.id, currentRoom);
+    const cachedMessages =
+      cached?.version === historyVersion ? cached.messages : persisted;
+    const canUseCache = Array.isArray(cachedMessages);
+    const waiting = [...pendingMessagesRef.current.values()].filter(
+      (message) => message.room === currentRoom,
+    );
+    const initial = canUseCache
+      ? cachedMessages.filter(
+          (message) =>
+            !waiting.some(
+              (item) => item.clientMessageId === message.clientMessageId,
+            ),
+        )
+      : [];
     setLoadingMessages(!canUseCache);
     setHistoryLoadError("");
     setMessages([...initial, ...waiting]);
@@ -991,47 +1426,113 @@ function Chat({
       const requestSequence = ++historyLoadSequenceRef.current;
       const receivedSequence = receivedMessagesRef.current.sequence;
       const generation = historyGenerationRef.current;
-      apiFetch(`/api/messages/getMessages/${encodeURIComponent(currentRoom)}`, { token })
-      .then((data) => {
-        if (!cancelled && requestSequence === historyLoadSequenceRef.current && (historyVersionRef.current[currentRoom] || 0) === historyVersion) {
-          retries = 0;
-          setHistoryLoadError("");
-          const ids = new Set(data.map((message) => message.clientMessageId).filter(Boolean));
-          const pending = [...pendingMessagesRef.current.values()].filter((message) => message.room === currentRoom && !ids.has(message.clientMessageId));
-          data.forEach((message) => { if (message.clientMessageId && String(message.userId) === String(user?.id)) pendingMessagesRef.current.delete(message.clientMessageId); });
-          setMessages((previous) => {
-            const serverIds = new Set(data.map((message) => String(message._id)));
-            const arrived = previous.filter((message) => !serverIds.has(String(message._id)) && (receivedMessagesRef.current.versions[String(message._id)] || 0) > receivedSequence && !pending.some((item) => item.clientMessageId === message.clientMessageId));
-            const next = [...data, ...arrived, ...pending];
-            if (!cancelled && requestSequence === historyLoadSequenceRef.current && historyGenerationRef.current === generation && (historyVersionRef.current[currentRoom] || 0) === historyVersion && next.length <= 500) {
-              historyCacheRef.current.delete(currentRoom);
-              historyCacheRef.current.set(currentRoom, { messages: next, savedAt: Date.now(), version: historyVersion });
-              if (historyCacheRef.current.size > 10) historyCacheRef.current.delete(historyCacheRef.current.keys().next().value);
-            }
-            return next;
-          });
-
-          data
-            .filter((message) => !message.deleted && !message.system && message.userId && String(message.userId) !== String(user?.id) && !(message.deliveredTo || []).some((id) => String(id) === String(user?.id)))
-            .forEach((message) =>
-              socket.emit("messageReceived", {
-                messageId: message._id,
-              }),
+      apiFetch(`/api/messages/getMessages/${encodeURIComponent(currentRoom)}`, {
+        token,
+      })
+        .then((data) => {
+          if (
+            !cancelled &&
+            requestSequence === historyLoadSequenceRef.current &&
+            (historyVersionRef.current[currentRoom] || 0) === historyVersion
+          ) {
+            retries = 0;
+            setHistoryLoadError("");
+            const ids = new Set(
+              data.map((message) => message.clientMessageId).filter(Boolean),
             );
-        }
-      })
-      .catch((error) => {
-        if (!cancelled && requestSequence === historyLoadSequenceRef.current && error.status !== 401) {
-          setHistoryLoadError(isRetryable(error) ? "Messages couldn't sync. Retrying…" : (error.message || "Couldn't load messages."));
-          if (isRetryable(error)) {
-            const delay = Math.min(30000, 5000 * 2 ** Math.min(retries++, 3));
-            historyRetryTimerRef.current = setTimeout(loadHistory, delay);
+            const pending = [...pendingMessagesRef.current.values()].filter(
+              (message) =>
+                message.room === currentRoom &&
+                !ids.has(message.clientMessageId),
+            );
+            data.forEach((message) => {
+              if (
+                message.clientMessageId &&
+                String(message.userId) === String(user?.id)
+              )
+                pendingMessagesRef.current.delete(message.clientMessageId);
+            });
+            setMessages((previous) => {
+              const serverIds = new Set(
+                data.map((message) => String(message._id)),
+              );
+              const arrived = previous.filter(
+                (message) =>
+                  !serverIds.has(String(message._id)) &&
+                  (receivedMessagesRef.current.versions[String(message._id)] ||
+                    0) > receivedSequence &&
+                  !pending.some(
+                    (item) => item.clientMessageId === message.clientMessageId,
+                  ),
+              );
+              const next = [...data, ...arrived, ...pending];
+              if (
+                !cancelled &&
+                requestSequence === historyLoadSequenceRef.current &&
+                historyGenerationRef.current === generation &&
+                (historyVersionRef.current[currentRoom] || 0) ===
+                  historyVersion &&
+                next.length <= 500
+              ) {
+                historyCacheRef.current.delete(currentRoom);
+                historyCacheRef.current.set(currentRoom, {
+                  messages: next,
+                  savedAt: Date.now(),
+                  version: historyVersion,
+                });
+                if (historyCacheRef.current.size > 10)
+                  historyCacheRef.current.delete(
+                    historyCacheRef.current.keys().next().value,
+                  );
+              }
+              return next;
+            });
+
+            data
+              .filter(
+                (message) =>
+                  !message.deleted &&
+                  !message.system &&
+                  message.userId &&
+                  String(message.userId) !== String(user?.id) &&
+                  !(message.deliveredTo || []).some(
+                    (id) => String(id) === String(user?.id),
+                  ),
+              )
+              .forEach((message) =>
+                socket.emit("messageReceived", {
+                  messageId: message._id,
+                }),
+              );
           }
-        }
-      })
-      .finally(() => {
-        if (!cancelled && requestSequence === historyLoadSequenceRef.current) setLoadingMessages(false);
-      });
+        })
+        .catch((error) => {
+          if (
+            !cancelled &&
+            requestSequence === historyLoadSequenceRef.current &&
+            error.status !== 401
+          ) {
+            if ([403, 404, 410].includes(error.status)) {
+              historyCacheRef.current.delete(currentRoom);
+              removeCachedHistory(user?.id, currentRoom);
+              setMessages([]);
+              loadRoomsRef.current();
+            }
+            setHistoryLoadError(
+              isRetryable(error)
+                ? "Messages couldn't sync. Retrying…"
+                : error.message || "Couldn't load messages.",
+            );
+            if (isRetryable(error)) {
+              const delay = Math.min(30000, 5000 * 2 ** Math.min(retries++, 3));
+              historyRetryTimerRef.current = setTimeout(loadHistory, delay);
+            }
+          }
+        })
+        .finally(() => {
+          if (!cancelled && requestSequence === historyLoadSequenceRef.current)
+            setLoadingMessages(false);
+        });
     };
     retryHistoryRef.current = loadHistory;
     loadHistory();
@@ -1043,6 +1544,23 @@ function Chat({
       retryHistoryRef.current = () => {};
     };
   }, [currentRoom, token, user?.id]);
+
+  useEffect(() => {
+    if (!currentRoom || loadingMessages || historyLoadError || !user?.id)
+      return;
+    const valid = messages.filter((message) => message.room === currentRoom);
+    historyCacheRef.current.delete(currentRoom);
+    historyCacheRef.current.set(currentRoom, {
+      messages: valid,
+      savedAt: Date.now(),
+      version: historyVersionRef.current[currentRoom] || 0,
+    });
+    if (historyCacheRef.current.size > 20)
+      historyCacheRef.current.delete(
+        historyCacheRef.current.keys().next().value,
+      );
+    saveCachedHistory(user.id, currentRoom, valid);
+  }, [currentRoom, messages, loadingMessages, historyLoadError, user?.id]);
 
   useEffect(() => {
     const active = rooms.find((room) => room.name === currentRoom);
@@ -1086,41 +1604,59 @@ function Chat({
     showProfile,
     viewProfileId,
     accountOpen,
+    homeSearchOpen,
     messages.length,
     markCurrentRoomRead,
   ]);
 
-  const enterRoom = useCallback((roomName) => {
-    if (!roomName) return;
-    setChatActionTarget(null);
+  const enterRoom = useCallback(
+    (roomName) => {
+      if (!roomName) return;
+      setChatActionTarget(null);
 
-    if (roomRef.current && roomRef.current !== roomName) {
-      socket.emit("leaveRoom", roomRef.current);
-    }
+      if (roomRef.current && roomRef.current !== roomName) {
+        socket.emit("leaveRoom", roomRef.current);
+      }
 
-    socket.emit("joinRoom", roomName);
-    const cached = historyCacheRef.current.get(roomName);
-    const canUseCache = cached && Date.now() - cached.savedAt < 30000 && cached.version === (historyVersionRef.current[roomName] || 0);
-    const waiting = [...pendingMessagesRef.current.values()].filter((message) => message.room === roomName);
-    const initial = canUseCache ? cached.messages.filter((message) => !waiting.some((item) => item.clientMessageId === message.clientMessageId)) : [];
-    setMessages([...initial, ...waiting]);
-    setLoadingMessages(!canUseCache);
-    setCurrentRoom(roomName);
-    setDrawerOpen(false);
-    setShowProfile(false);
-    setPrivateRoomPage("");
+      socket.emit("joinRoom", roomName);
+      const cached = historyCacheRef.current.get(roomName);
+      const persisted = getCachedHistory(user?.id, roomName);
+      const cachedMessages =
+        cached?.version === (historyVersionRef.current[roomName] || 0)
+          ? cached.messages
+          : persisted;
+      const canUseCache = Array.isArray(cachedMessages);
+      const waiting = [...pendingMessagesRef.current.values()].filter(
+        (message) => message.room === roomName,
+      );
+      const initial = canUseCache
+        ? cachedMessages.filter(
+            (message) =>
+              !waiting.some(
+                (item) => item.clientMessageId === message.clientMessageId,
+              ),
+          )
+        : [];
+      setMessages([...initial, ...waiting]);
+      setLoadingMessages(!canUseCache);
+      setHomeSearchOpen(false);
+      setCurrentRoom(roomName);
+      setShowProfile(false);
+      setPrivateRoomPage("");
 
-    // Opening a room clears its notifications and unread badge.
-    setNotifications((previous) =>
-      previous.filter((item) => item.room !== roomName),
-    );
-    setRooms((previous) =>
-      previous.map((item) =>
-        item.name === roomName ? { ...item, unreadCount: 0 } : item,
-      ),
-    );
-    socket.emit("markRead", { room: roomName });
-  }, []);
+      // Opening a room clears its notifications and unread badge.
+      setNotifications((previous) =>
+        previous.filter((item) => item.room !== roomName),
+      );
+      setRooms((previous) =>
+        previous.map((item) =>
+          item.name === roomName ? { ...item, unreadCount: 0 } : item,
+        ),
+      );
+      socket.emit("markRead", { room: roomName });
+    },
+    [user?.id],
+  );
 
   enterRoomRef.current = enterRoom;
 
@@ -1128,20 +1664,40 @@ function Chat({
     if (!token) return undefined;
     let cleanup;
     let cancelled = false;
-    startPushNotifications(token, (room) => enterRoomRef.current(room)).then((dispose) => {
-      if (cancelled) dispose();
-      else cleanup = dispose;
-    }).catch((error) => console.error("Push setup failed:", error));
-    return () => { cancelled = true; cleanup?.(); };
+    startPushNotifications(token, (room) => enterRoomRef.current(room))
+      .then((dispose) => {
+        if (cancelled) dispose();
+        else cleanup = dispose;
+      })
+      .catch((error) => console.error("Push setup failed:", error));
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
   }, [token]);
 
-  // Sidebar: always opens the chat (also for private rooms).
+  // Opening a conversation hides the home screen and its quick action dock.
   const joinRoom = (room) => {
     if (!room?.name) return;
-    if (room.kicked) { notify.info("You were removed. Rejoin with the group ID and password.", { title: "Removed from group" }); return; }
+    if (room.kicked) {
+      notify.info("You were removed. Rejoin with the group ID and password.", {
+        title: "Removed from group",
+      });
+      return;
+    }
+    setSearchMessageTarget(null);
+    setViewProfileId(null);
+    setAccountOpen(false);
+    setSettingsSection("");
+    if (homeSearchOpen) {
+      setHomeSearchOpen(false);
+      setChatSearchOpen(false);
+      setChatSearch("");
+      if (Capacitor.getPlatform() === "android")
+        Keyboard.hide().catch(() => {});
+    }
 
     if (room.name === currentRoom) {
-      setDrawerOpen(false);
       setShowProfile(false);
       setPrivateRoomPage("");
       return;
@@ -1168,87 +1724,111 @@ function Chat({
   // Android sends Back here for both the system button and the back gesture.
   // The order deliberately mirrors a navigation stack: overlay → detail → chat → home.
   const handleAndroidBack = useCallback(() => {
-      if (window.__whisperCloseConfirmation) {
-        window.__whisperCloseConfirmation();
-      } else if (window.__whisperCloseMessageDelete) {
-        window.__whisperCloseMessageDelete();
-      } else if (window.__whisperCloseImagePreview) {
-        window.__whisperCloseImagePreview();
-      } else if (window.__whisperCloseAvatarPicker) {
-        window.__whisperCloseAvatarPicker();
-      } else if (window.__whisperCloseMessageSelection) {
-        window.__whisperCloseMessageSelection();
-      } else if (window.__whisperCloseRoomEditor) {
-        window.__whisperCloseRoomEditor();
-      } else if (roomConfirmation) {
-        if (!confirmingRoomAction) setRoomConfirmation(null);
-      } else if (chatActionTarget) {
-        setChatActionTarget(null);
-      } else if (forwardingMessage) {
-        if (!forwardBusy) setForwardingMessage(null);
-      } else if (deleteHistoryTarget) {
-        if (!deletingHistory) setDeleteHistoryTarget(null);
-      } else if (clearHistoryTarget) {
-        if (!deletingChatForMe) setClearHistoryTarget(null);
-      } else if (showRequests) {
-        setShowRequests(false);
-      } else if (showDirectMessage) {
-        setShowDirectMessage(false);
-      } else if (groupMember) {
-        setGroupMember(null);
-      } else if (viewProfileId) {
-        setViewProfileId(null);
-      } else if (showJoinPrivate) {
-        setShowJoinPrivate(false);
-      } else if (showCreate) {
-        setShowCreate(false);
-      } else if (notificationsOpen) {
-        setNotificationsOpen(false);
-      } else if (showProfile) {
-        setShowProfile(false);
-      } else if (accountOpen) {
-        if (settingsSection) setSettingsSection("");
-        else setAccountOpen(false);
-      } else if (privateRoomPage) {
-        setPrivateRoomPage("");
-      } else if (drawerOpen) {
-        setDrawerOpen(false);
-      } else if (chatSearchOpen) {
-        setChatSearchOpen(false);
-        setChatSearch("");
-      } else if (currentRoom) {
-        socket.emit("leaveRoom", currentRoom);
-        setCurrentRoom("");
-        setMessages([]);
-        setPrivateRoomPage("");
-      }
-      // On the chat home screen we intentionally do nothing: Back should not
-      // close the Android app accidentally.
-    }, [
-      clearHistoryTarget,
-      roomConfirmation,
-      confirmingRoomAction,
-      chatActionTarget,
-      forwardingMessage,
-      forwardBusy,
-      deleteHistoryTarget,
-      deletingHistory,
-      deletingChatForMe,
-      showDirectMessage,
-      showRequests,
-      groupMember,
-      viewProfileId,
-      showJoinPrivate,
-      showCreate,
-      notificationsOpen,
-      accountOpen,
-      settingsSection,
-      showProfile,
-      privateRoomPage,
-      drawerOpen,
-      currentRoom,
-      chatSearchOpen,
-    ]);
+    if (window.__whisperCloseConfirmation) {
+      window.__whisperCloseConfirmation();
+    } else if (window.__whisperCloseMessageDelete) {
+      window.__whisperCloseMessageDelete();
+    } else if (window.__whisperCloseImagePreview) {
+      window.__whisperCloseImagePreview();
+    } else if (window.__whisperCloseAvatarPicker) {
+      window.__whisperCloseAvatarPicker();
+    } else if (window.__whisperCloseMessageSelection) {
+      window.__whisperCloseMessageSelection();
+    } else if (window.__whisperCloseRoomEditor) {
+      window.__whisperCloseRoomEditor();
+    } else if (roomConfirmation) {
+      if (!confirmingRoomAction) setRoomConfirmation(null);
+    } else if (chatActionTarget) {
+      setChatActionTarget(null);
+    } else if (forwardingMessage) {
+      if (!forwardBusy) setForwardingMessage(null);
+    } else if (deleteHistoryTarget) {
+      if (!deletingHistory) setDeleteHistoryTarget(null);
+    } else if (clearHistoryTarget) {
+      if (!deletingChatForMe) setClearHistoryTarget(null);
+    } else if (notificationsOpen) {
+      setNotificationsOpen(false);
+    } else if (quickActionsOpen) {
+      setQuickActionsOpen(false);
+    } else if (showDirectMessage) {
+      setShowDirectMessage(false);
+    } else if (homeSearchOpen) {
+      if (
+        Capacitor.getPlatform() === "android" &&
+        searchKeyboardVisible.current
+      ) {
+        searchKeyboardVisible.current = false;
+        document.activeElement?.blur?.();
+        Keyboard.hide().catch(() => {});
+      } else setHomeSearchOpen(false);
+    } else if (groupMember) {
+      setGroupMember(null);
+    } else if (viewProfileId) {
+      setViewProfileId(null);
+    } else if (showJoinPrivate) {
+      setShowJoinPrivate(false);
+    } else if (showCreate) {
+      setShowCreate(false);
+    } else if (showProfile) {
+      setShowProfile(false);
+    } else if (accountOpen) {
+      if (settingsSection) setSettingsSection("");
+      else setAccountOpen(false);
+    } else if (privateRoomPage) {
+      setPrivateRoomPage("");
+    } else if (chatSearchOpen) {
+      setChatSearchOpen(false);
+      setChatSearch("");
+    } else if (currentRoom) {
+      socket.emit("leaveRoom", currentRoom);
+      setCurrentRoom("");
+      setMessages([]);
+      setPrivateRoomPage("");
+    }
+    // On the chat home screen we intentionally do nothing: Back should not
+    // close the Android app accidentally.
+  }, [
+    clearHistoryTarget,
+    roomConfirmation,
+    confirmingRoomAction,
+    chatActionTarget,
+    forwardingMessage,
+    forwardBusy,
+    deleteHistoryTarget,
+    deletingHistory,
+    deletingChatForMe,
+    quickActionsOpen,
+    showDirectMessage,
+    groupMember,
+    viewProfileId,
+    showJoinPrivate,
+    showCreate,
+    notificationsOpen,
+    accountOpen,
+    settingsSection,
+    showProfile,
+    privateRoomPage,
+    homeSearchOpen,
+    currentRoom,
+    chatSearchOpen,
+  ]);
+
+  useEffect(() => {
+    if (!quickActionsOpen) return undefined;
+    const closeOnOutside = (event) => {
+      if (!quickActionsRef.current?.contains(event.target))
+        setQuickActionsOpen(false);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setQuickActionsOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [quickActionsOpen]);
 
   useEffect(() => {
     // Native Android calls this directly. Keeping the DOM event listener too
@@ -1262,6 +1842,31 @@ function Chat({
       }
     };
   }, [handleAndroidBack]);
+
+  useEffect(() => {
+    if (!homeSearchOpen || Capacitor.getPlatform() !== "android")
+      return undefined;
+    let active = true;
+    let listeners = [];
+    Promise.allSettled([
+      Keyboard.addListener("keyboardDidShow", () => {
+        searchKeyboardVisible.current = true;
+      }),
+      Keyboard.addListener("keyboardDidHide", () => {
+        searchKeyboardVisible.current = false;
+      }),
+    ]).then((results) => {
+      const registered = results
+        .filter((result) => result.status === "fulfilled")
+        .map((result) => result.value);
+      if (active) listeners = registered;
+      else registered.forEach((listener) => listener.remove());
+    });
+    return () => {
+      active = false;
+      listeners.forEach((listener) => listener.remove());
+    };
+  }, [homeSearchOpen]);
 
   const createPrivateRoom = (roomName, isPrivate, password, description) => {
     apiFetch("/api/rooms/createRoom", {
@@ -1300,12 +1905,19 @@ function Chat({
       .then((data) => {
         setShowDirectMessage(false);
         loadRooms();
-        if (data.status === "accepted") { setViewProfileId(null); setGroupMember(null); enterRoom(data.room.name); }
-        else {
+        if (data.status === "accepted") {
+          setViewProfileId(null);
+          setGroupMember(null);
+          enterRoom(data.room.name);
+        } else {
           loadRequests();
-          setRequestsInitialTab(data.status === "incoming" ? "received" : "sent");
-          setShowRequests(true);
-          notify.info(data.status === "incoming" ? "This person has already sent you a request." : "Request sent. You can chat after they accept.");
+          setNotificationTab("requests");
+          setNotificationsOpen(true);
+          notify.info(
+            data.status === "incoming"
+              ? "This person has already sent you a request."
+              : "Request sent. You can chat after they accept.",
+          );
         }
       })
       .catch((error) =>
@@ -1319,25 +1931,47 @@ function Chat({
     if (requestBusy) return;
     setRequestBusy(request.name);
     try {
-      const data = await apiFetch(`/api/rooms/${encodeURIComponent(request.name)}/request/${action}`, { method: "POST", token });
+      const data = await apiFetch(
+        `/api/rooms/${encodeURIComponent(request.name)}/request/${action}`,
+        { method: "POST", token },
+      );
       await loadRequests();
       loadRooms();
-      if (action === "accept") { setShowRequests(false); setViewProfileId(null); setGroupMember(null); enterRoom(data.room); }
-    } catch (error) { notify.fail(error, "Couldn't update the message request."); loadRequests(); }
-    finally { setRequestBusy(""); }
+      if (action === "accept") {
+        setNotificationsOpen(false);
+        setViewProfileId(null);
+        setGroupMember(null);
+        enterRoom(data.room);
+      }
+    } catch (error) {
+      notify.fail(error, "Couldn't update the message request.");
+      loadRequests();
+    } finally {
+      setRequestBusy("");
+    }
   };
 
   const deleteRoom = async (room) => {
     if (deletingRoomRef.current) return;
-    const approved = await confirm({ title: "Delete group?", description: `Permanently delete “${chatTitle(room)}” and its messages and files for everyone?`, confirmLabel: "Delete group" });
+    const approved = await confirm({
+      title: "Delete group?",
+      description: `Permanently delete “${chatTitle(room)}” and its messages and files for everyone?`,
+      confirmLabel: "Delete group",
+    });
     if (!approved || deletingRoomRef.current) return;
     deletingRoomRef.current = true;
     try {
-      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}`, { method: "DELETE", token });
+      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}`, {
+        method: "DELETE",
+        token,
+      });
       if (roomRef.current === room.name) leaveRoom();
       loadRooms();
-    } catch (error) { notify.fail(error, "Couldn't delete that group."); }
-    finally { deletingRoomRef.current = false; }
+    } catch (error) {
+      notify.fail(error, "Couldn't delete that group.");
+    } finally {
+      deletingRoomRef.current = false;
+    }
   };
 
   const requestClearHistory = (room) => {
@@ -1357,26 +1991,76 @@ function Chat({
     setRoomConfirmationError("");
     try {
       if (type === "clear") {
-        await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/clear-history`, { method: "POST", token, body: { keepVisible: true } });
+        await apiFetch(
+          `/api/rooms/${encodeURIComponent(room.name)}/clear-history`,
+          { method: "POST", token, body: { keepVisible: true } },
+        );
+        historyCacheRef.current.delete(room.name);
+        removeCachedHistory(user?.id, room.name);
         storageCacheRef.current.files = null;
         storageCacheRef.current.revision++;
-        historyVersionRef.current[room.name] = (historyVersionRef.current[room.name] || 0) + 1;
-        if (roomRef.current === room.name) { setMessages([]); refreshOpenHistory(room.name); }
-        setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, historyCleared: false, preview: null, unreadCount: 0 } : item));
-        setRoomPreviews((previous) => { const next = { ...previous }; delete next[room.name]; return next; });
-        loadRooms(); setViewProfileId(null); setRoomConfirmation(null);
+        historyVersionRef.current[room.name] =
+          (historyVersionRef.current[room.name] || 0) + 1;
+        if (roomRef.current === room.name) {
+          setMessages([]);
+          refreshOpenHistory(room.name);
+        }
+        setRooms((previous) =>
+          previous.map((item) =>
+            item.name === room.name
+              ? {
+                  ...item,
+                  historyCleared: false,
+                  preview: null,
+                  unreadCount: 0,
+                }
+              : item,
+          ),
+        );
+        setRoomPreviews((previous) => {
+          const next = { ...previous };
+          delete next[room.name];
+          return next;
+        });
+        loadRooms();
+        setViewProfileId(null);
+        setRoomConfirmation(null);
       } else {
-        const fileIds = [...new Set(messages.filter((message) => message.room === room.name).map((message) => message.attachment?.id || message.voice?.id).filter(Boolean))];
-        await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/leave`, { method: "POST", token });
+        const fileIds = [
+          ...new Set(
+            messages
+              .filter((message) => message.room === room.name)
+              .map((message) => message.attachment?.id || message.voice?.id)
+              .filter(Boolean),
+          ),
+        ];
+        await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/leave`, {
+          method: "POST",
+          token,
+        });
+        historyCacheRef.current.delete(room.name);
+        removeCachedHistory(user?.id, room.name);
         storageCacheRef.current.files = null;
         storageCacheRef.current.revision++;
         if (roomRef.current === room.name) leaveRoom();
-        loadRooms(); setRoomConfirmation(null);
-        const removed = await Promise.allSettled(fileIds.map((id) => removeCachedAttachment(user?.id, id)));
-        if (removed.some((result) => result.status === "rejected")) notify.warning("You left, but some downloads couldn't be removed.");
+        loadRooms();
+        setRoomConfirmation(null);
+        const removed = await Promise.allSettled(
+          fileIds.map((id) => removeCachedAttachment(user?.id, id)),
+        );
+        if (removed.some((result) => result.status === "rejected"))
+          notify.warning("You left, but some downloads couldn't be removed.");
       }
-    } catch (error) { setRoomConfirmationError(error.message || (type === "clear" ? "Couldn't clear this chat." : "Couldn't leave this group.")); }
-    finally { setConfirmingRoomAction(false); }
+    } catch (error) {
+      setRoomConfirmationError(
+        error.message ||
+          (type === "clear"
+            ? "Couldn't clear this chat."
+            : "Couldn't leave this group."),
+      );
+    } finally {
+      setConfirmingRoomAction(false);
+    }
   };
 
   const updateChatPreference = async (room, key, value) => {
@@ -1385,22 +2069,49 @@ function Chat({
     if (pendingChatPreferencesRef.current.has(preferenceId)) return;
     const previousValue = Boolean(room[key]);
     pendingChatPreferencesRef.current.set(preferenceId, { value });
-    setPendingChatPreferences((previous) => ({ ...previous, [preferenceId]: true }));
+    setPendingChatPreferences((previous) => ({
+      ...previous,
+      [preferenceId]: true,
+    }));
     historyGenerationRef.current++;
-    if (key === "muted") { if (value) mutedRoomsRef.current.add(room.name); else mutedRoomsRef.current.delete(room.name); }
-    setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, [key]: value } : item));
+    if (key === "muted") {
+      if (value) mutedRoomsRef.current.add(room.name);
+      else mutedRoomsRef.current.delete(room.name);
+    }
+    setRooms((previous) =>
+      previous.map((item) =>
+        item.name === room.name ? { ...item, [key]: value } : item,
+      ),
+    );
     setChatActionTarget(null);
     try {
-      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/preferences`, { method: "PATCH", token, body: { [key]: value } });
-      if (key === "muted" && value) setNotifications((previous) => previous.filter((item) => item.room !== room.name));
+      await apiFetch(
+        `/api/rooms/${encodeURIComponent(room.name)}/preferences`,
+        { method: "PATCH", token, body: { [key]: value } },
+      );
+      if (key === "muted" && value)
+        setNotifications((previous) =>
+          previous.filter((item) => item.room !== room.name),
+        );
     } catch (error) {
       historyGenerationRef.current++;
-      if (key === "muted") { if (previousValue) mutedRoomsRef.current.add(room.name); else mutedRoomsRef.current.delete(room.name); }
-      setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, [key]: previousValue } : item));
+      if (key === "muted") {
+        if (previousValue) mutedRoomsRef.current.add(room.name);
+        else mutedRoomsRef.current.delete(room.name);
+      }
+      setRooms((previous) =>
+        previous.map((item) =>
+          item.name === room.name ? { ...item, [key]: previousValue } : item,
+        ),
+      );
       notify.fail(error, "Couldn't save this chat setting.");
     } finally {
       pendingChatPreferencesRef.current.delete(preferenceId);
-      setPendingChatPreferences((previous) => { const next = { ...previous }; delete next[preferenceId]; return next; });
+      setPendingChatPreferences((previous) => {
+        const next = { ...previous };
+        delete next[preferenceId];
+        return next;
+      });
       loadRoomsRef.current();
     }
   };
@@ -1411,11 +2122,18 @@ function Chat({
     const version = historyVersionRef.current[room.name] || 0;
     setDeletingHistory(true);
     try {
-      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/delete-history`, { method: "POST", token, timeout: 120000 });
-      if ((historyVersionRef.current[room.name] || 0) === version) applySharedHistoryDeleted(room.name);
+      await apiFetch(
+        `/api/rooms/${encodeURIComponent(room.name)}/delete-history`,
+        { method: "POST", token, timeout: 120000 },
+      );
+      if ((historyVersionRef.current[room.name] || 0) === version)
+        applySharedHistoryDeleted(room.name);
       setDeleteHistoryTarget(null);
-    } catch (error) { notify.fail(error, "Couldn't delete chat history."); }
-    finally { setDeletingHistory(false); }
+    } catch (error) {
+      notify.fail(error, "Couldn't delete chat history.");
+    } finally {
+      setDeletingHistory(false);
+    }
   };
 
   const clearHistory = () => {
@@ -1428,6 +2146,8 @@ function Chat({
       token,
     })
       .then(() => {
+        historyCacheRef.current.delete(room.name);
+        removeCachedHistory(user?.id, room.name);
         storageCacheRef.current.files = null;
         storageCacheRef.current.revision++;
         setRoomPreviews((previous) => {
@@ -1435,7 +2155,19 @@ function Chat({
           delete next[room.name];
           return next;
         });
-        setRooms((previous) => previous.map((item) => item.name === room.name ? { ...item, preview: null, unreadCount: 0, pinned: false, historyCleared: true } : item));
+        setRooms((previous) =>
+          previous.map((item) =>
+            item.name === room.name
+              ? {
+                  ...item,
+                  preview: null,
+                  unreadCount: 0,
+                  pinned: false,
+                  historyCleared: true,
+                }
+              : item,
+          ),
+        );
         if (roomRef.current === room.name) leaveRoom();
         setClearHistoryTarget(null);
       })
@@ -1445,7 +2177,10 @@ function Chat({
 
   const beginHomeLongPress = (room, event) => {
     if (event.button !== 0) return;
-    if (room.kicked) { homeLongPress.current.fired = false; return; }
+    if (room.kicked) {
+      homeLongPress.current.fired = false;
+      return;
+    }
     clearTimeout(homeLongPress.current.timer);
     homeLongPress.current.fired = false;
     homeLongPress.current.x = event.clientX;
@@ -1458,25 +2193,48 @@ function Chat({
 
   const endHomeLongPress = () => clearTimeout(homeLongPress.current.timer);
   const moveHomeLongPress = (event) => {
-    if (Math.hypot(event.clientX - homeLongPress.current.x, event.clientY - homeLongPress.current.y) > 10) endHomeLongPress();
+    if (
+      Math.hypot(
+        event.clientX - homeLongPress.current.x,
+        event.clientY - homeLongPress.current.y,
+      ) > 10
+    )
+      endHomeLongPress();
   };
 
   useEffect(() => () => clearTimeout(homeLongPress.current.timer), []);
   useEffect(() => {
     if (!chatActionTarget) return undefined;
-    const closeOnEscape = (event) => { if (event.key === "Escape") setChatActionTarget(null); };
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setChatActionTarget(null);
+    };
     const closeOnOutsideClick = (event) => {
       if (!(event.target instanceof Element)) return;
       if (event.target.closest("[data-chat-selection-toolbar]")) return;
       const row = event.target.closest("[data-chat-selection-row]");
-      if (row?.getAttribute("data-chat-selection-row") !== chatActionTarget.source) setChatActionTarget(null);
+      if (
+        row?.getAttribute("data-chat-selection-row") !== chatActionTarget.source
+      )
+        setChatActionTarget(null);
     };
     window.addEventListener("keydown", closeOnEscape);
     document.addEventListener("click", closeOnOutsideClick, true);
-    return () => { window.removeEventListener("keydown", closeOnEscape); document.removeEventListener("click", closeOnOutsideClick, true); };
+    return () => {
+      window.removeEventListener("keydown", closeOnEscape);
+      document.removeEventListener("click", closeOnOutsideClick, true);
+    };
   }, [chatActionTarget]);
   useEffect(() => {
-    if (chatActionTarget && !rooms.some((room) => room.name === chatActionTarget.name && !room.kicked && !room.historyCleared)) setChatActionTarget(null);
+    if (
+      chatActionTarget &&
+      !rooms.some(
+        (room) =>
+          room.name === chatActionTarget.name &&
+          !room.kicked &&
+          !room.historyCleared,
+      )
+    )
+      setChatActionTarget(null);
   }, [chatActionTarget, rooms]);
 
   const requireConnection = () => {
@@ -1496,70 +2254,238 @@ function Chat({
 
   const deleteMessage = (messageId) => {
     if (!requireConnection()) return;
-    socket.timeout(15000).emit("deleteMessage", { messageId }, (error, result) => {
-      if (error || !result?.ok) notify.error(result?.error || "Couldn't confirm deletion. Please check the chat and try again.");
-    });
+    socket
+      .timeout(15000)
+      .emit("deleteMessage", { messageId }, (error, result) => {
+        if (error || !result?.ok)
+          notify.error(
+            result?.error ||
+              "Couldn't confirm deletion. Please check the chat and try again.",
+          );
+      });
   };
 
   const hideMessage = async (message) => {
     try {
-      await apiFetch(`/api/messages/${encodeURIComponent(message._id)}/hide`, { method: "POST", token });
-      if (message.attachment?.id || message.voice?.id) await removeCachedAttachment(user?.id, message.attachment?.id || message.voice?.id).catch(() => notify.error("Message removed, but its download couldn't be removed."));
-      historyVersionRef.current[message.room] = (historyVersionRef.current[message.room] || 0) + 1;
-      setMessages((previous) => previous.map((item) => item._id === message._id ? deletedPlaceholder(item) : String(item.replyTo?.id) === String(message._id) ? { ...item, replyTo: { ...item.replyTo, user: "", text: "Message deleted" } } : item));
-      setRoomPreviews((previous) => { const next = { ...previous }; delete next[message.room]; return next; });
+      await apiFetch(`/api/messages/${encodeURIComponent(message._id)}/hide`, {
+        method: "POST",
+        token,
+      });
+      if (message.attachment?.id || message.voice?.id)
+        await removeCachedAttachment(
+          user?.id,
+          message.attachment?.id || message.voice?.id,
+        ).catch(() =>
+          notify.error(
+            "Message removed, but its download couldn't be removed.",
+          ),
+        );
+      historyCacheRef.current.delete(message.room);
+      removeCachedHistory(user?.id, message.room);
+      historyVersionRef.current[message.room] =
+        (historyVersionRef.current[message.room] || 0) + 1;
+      setMessages((previous) =>
+        previous.map((item) =>
+          item._id === message._id
+            ? deletedPlaceholder(item)
+            : String(item.replyTo?.id) === String(message._id)
+              ? {
+                  ...item,
+                  replyTo: {
+                    ...item.replyTo,
+                    user: "",
+                    text: "Message deleted",
+                  },
+                }
+              : item,
+        ),
+      );
+      setRoomPreviews((previous) => {
+        const next = { ...previous };
+        delete next[message.room];
+        return next;
+      });
       loadRooms();
-    } catch (error) { notify.fail(error, "Couldn't delete this message."); }
+    } catch (error) {
+      notify.fail(error, "Couldn't delete this message.");
+    }
   };
 
   const forwardMessage = async (room) => {
     if (!forwardingMessage || forwardBusy) return;
+    const sourceMessages = Array.isArray(forwardingMessage)
+      ? forwardingMessage
+      : [forwardingMessage];
+    const destinations = Array.isArray(room) ? room : [room];
+    if (!sourceMessages.length || !destinations.length) return;
     setForwardBusy(true);
     try {
-      if (!forwardIdsRef.current.has(room.name)) forwardIdsRef.current.set(room.name, globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
-      const data = await apiFetch(`/api/messages/${encodeURIComponent(forwardingMessage._id)}/forward`, { method: "POST", token, body: { room: room.name, clientMessageId: forwardIdsRef.current.get(room.name) }, timeout: 120000 });
-      const message = data.message;
-      if (roomRef.current === room.name) setMessages((previous) => previous.some((item) => item._id === message._id) ? previous : [...previous, message]);
-      setRoomPreviews((previous) => ({ ...previous, [room.name]: { text: message.text || "", voice: Boolean(message.voice?.id), attachment: message.attachment ? { name: message.attachment.name, image: message.attachment.mimeType?.startsWith("image/") } : null, sender: message.user, senderId: message.userId, timestamp: message.timestamp } }));
+      for (const destination of destinations) {
+        for (const source of sourceMessages) {
+          const key = `${source._id}:${destination.name}`;
+          if (!forwardIdsRef.current.has(key))
+            forwardIdsRef.current.set(
+              key,
+              globalThis.crypto?.randomUUID?.() ||
+                `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            );
+          const data = await apiFetch(
+            `/api/messages/${encodeURIComponent(source._id)}/forward`,
+            {
+              method: "POST",
+              token,
+              body: {
+                room: destination.name,
+                clientMessageId: forwardIdsRef.current.get(key),
+              },
+              timeout: 120000,
+            },
+          );
+          const message = data.message;
+          if (roomRef.current === destination.name)
+            setMessages((previous) =>
+              previous.some((item) => item._id === message._id)
+                ? previous
+                : [...previous, message],
+            );
+          setRoomPreviews((previous) => ({
+            ...previous,
+            [destination.name]: {
+              text: message.text || "",
+              voice: Boolean(message.voice?.id),
+              attachment: message.attachment
+                ? {
+                    name: message.attachment.name,
+                    image: message.attachment.mimeType?.startsWith("image/"),
+                  }
+                : null,
+              sender: message.user,
+              senderId: message.userId,
+              timestamp: message.timestamp,
+            },
+          }));
+        }
+      }
       setForwardingMessage(null);
       loadRooms();
-    } catch (error) { notify.fail(error, "Couldn't forward this message."); }
-    finally { setForwardBusy(false); }
+    } catch (error) {
+      notify.fail(error, "Couldn't forward this message.");
+    } finally {
+      setForwardBusy(false);
+    }
   };
 
   const reactToMessage = (messageId, emoji, action) =>
-    requireConnection() && socket.emit("reactMessage", { messageId, emoji, action });
+    requireConnection() &&
+    socket.emit("reactMessage", { messageId, emoji, action });
 
   const transmitMessage = (message) => {
     historyCacheRef.current.delete(message.room);
     const id = message.clientMessageId;
     const pending = { ...message, pendingState: "sending" };
     pendingMessagesRef.current.set(id, pending);
-    if (roomRef.current === message.room) setMessages((previous) => previous.some((item) => item.clientMessageId === id) ? previous.map((item) => item.clientMessageId === id ? pending : item) : [...previous, pending]);
-    socket.timeout(10000).emit("sendMessage", { message: { text: message.text, room: message.room, replyToId: message.replyToId, clientMessageId: id } }, (error, result) => {
-      if (result?.ok && result.message) {
-        pendingMessagesRef.current.delete(id);
-        setRoomPreviews((previous) => {
-          const sent = result.message;
-          if (previous[sent.room] && new Date(previous[sent.room].timestamp) > new Date(sent.timestamp)) return previous;
-          return { ...previous, [sent.room]: { text: sent.text || "", sender: sent.user, senderId: sent.userId, timestamp: sent.timestamp } };
-        });
-        if (roomRef.current === message.room) setMessages((previous) => {
-          if (previous.some((item) => item._id === result.message._id)) return previous.filter((item) => !(item.pendingState && item.clientMessageId === id));
-          if (previous.some((item) => item.pendingState && item.clientMessageId === id)) return previous.map((item) => item.pendingState && item.clientMessageId === id ? result.message : item);
-          return [...previous, result.message];
-        });
-      } else if (pendingMessagesRef.current.has(id)) {
-        const failed = { ...pendingMessagesRef.current.get(id), pendingState: "failed" };
-        pendingMessagesRef.current.set(id, failed);
-        if (roomRef.current === message.room) setMessages((previous) => previous.map((item) => item.clientMessageId === id ? failed : item));
-        notify.error(result?.error || "Message not confirmed. Tap it to retry.", { title: "Message not sent" });
-      }
-    });
+    if (roomRef.current === message.room)
+      setMessages((previous) =>
+        previous.some((item) => item.clientMessageId === id)
+          ? previous.map((item) =>
+              item.clientMessageId === id ? pending : item,
+            )
+          : [...previous, pending],
+      );
+    socket.timeout(10000).emit(
+      "sendMessage",
+      {
+        message: {
+          text: message.text,
+          room: message.room,
+          replyToId: message.replyToId,
+          clientMessageId: id,
+        },
+      },
+      (error, result) => {
+        if (result?.ok && result.message) {
+          pendingMessagesRef.current.delete(id);
+          setRoomPreviews((previous) => {
+            const sent = result.message;
+            if (
+              previous[sent.room] &&
+              new Date(previous[sent.room].timestamp) > new Date(sent.timestamp)
+            )
+              return previous;
+            return {
+              ...previous,
+              [sent.room]: {
+                text: sent.text || "",
+                sender: sent.user,
+                senderId: sent.userId,
+                timestamp: sent.timestamp,
+              },
+            };
+          });
+          if (roomRef.current === message.room)
+            setMessages((previous) => {
+              if (previous.some((item) => item._id === result.message._id))
+                return previous.filter(
+                  (item) => !(item.pendingState && item.clientMessageId === id),
+                );
+              if (
+                previous.some(
+                  (item) => item.pendingState && item.clientMessageId === id,
+                )
+              )
+                return previous.map((item) =>
+                  item.pendingState && item.clientMessageId === id
+                    ? result.message
+                    : item,
+                );
+              return [...previous, result.message];
+            });
+        } else if (pendingMessagesRef.current.has(id)) {
+          const failed = {
+            ...pendingMessagesRef.current.get(id),
+            pendingState: "failed",
+          };
+          pendingMessagesRef.current.set(id, failed);
+          if (roomRef.current === message.room)
+            setMessages((previous) =>
+              previous.map((item) =>
+                item.clientMessageId === id ? failed : item,
+              ),
+            );
+          notify.error(
+            result?.error || "Message not confirmed. Tap it to retry.",
+            { title: "Message not sent" },
+          );
+        }
+      },
+    );
   };
 
   const sendImmediateMessage = (payload, reply) => {
-    const message = { ...payload, _id: `pending-${payload.clientMessageId}`, user: username, userId: user.id, timestamp: new Date().toISOString(), readBy: [user.id], deliveredTo: [], ...(reply && { replyTo: { id: reply._id, user: reply.user, text: reply.text || (reply.attachment?.id ? (reply.attachment.mimeType?.startsWith("image/") ? "Photo" : reply.attachment.name || "File") : reply.voice?.id ? "Voice message" : "Message") } }) };
+    const message = {
+      ...payload,
+      _id: `pending-${payload.clientMessageId}`,
+      user: username,
+      userId: user.id,
+      timestamp: new Date().toISOString(),
+      readBy: [user.id],
+      deliveredTo: [],
+      ...(reply && {
+        replyTo: {
+          id: reply._id,
+          user: reply.user,
+          text:
+            reply.text ||
+            (reply.attachment?.id
+              ? reply.attachment.mimeType?.startsWith("image/")
+                ? "Photo"
+                : reply.attachment.name || "File"
+              : reply.voice?.id
+                ? "Voice message"
+                : "Message"),
+        },
+      }),
+    };
     transmitMessage(message);
   };
 
@@ -1572,21 +2498,30 @@ function Chat({
       Notification.requestPermission().catch(() => {});
     }
 
-    setNotificationsOpen((open) => !open);
+    setNotificationsOpen((open) => {
+      if (!open) {
+        setNotificationTab("activity");
+        loadRequests();
+      }
+      return !open;
+    });
   };
 
-  const sidebarOpen = drawerOpen && !currentRoom;
-
   const activeRoom = rooms.find((room) => room.name === currentRoom);
-  const activeRoomIsDirect = activeRoom ? isDirectRoom(activeRoom) : String(currentRoom).startsWith("dm-");
+  const activeRoomIsDirect = activeRoom
+    ? isDirectRoom(activeRoom)
+    : String(currentRoom).startsWith("dm-");
   const activeRoomName = activeRoom?.name;
-  const activeMemberIds = !activeRoomIsDirect ? (activeRoom?.memberIds || []).map(String).join(",") : "";
+  const activeMemberIds = !activeRoomIsDirect
+    ? (activeRoom?.memberIds || []).map(String).join(",")
+    : "";
   useEffect(() => {
     if (activeMemberIds) ensureProfiles(activeMemberIds.split(","));
   }, [activeMemberIds, ensureProfiles]);
 
   useEffect(() => {
-    if (currentRoom && activeRoomName && !activeRoomIsDirect) getRoomDetails(currentRoom).catch(() => {});
+    if (currentRoom && activeRoomName && !activeRoomIsDirect)
+      getRoomDetails(currentRoom).catch(() => {});
   }, [currentRoom, activeRoomName, activeRoomIsDirect, getRoomDetails]);
 
   const activePeerOnline = activeRoom?.peerId
@@ -1598,15 +2533,29 @@ function Chat({
     ? lastSeen[String(activeRoom.peerId)] || activeRoom.peerLastSeen
     : null;
   const peerStatus = activePeerOnline ? "online" : formatLastSeen(peerLastSeen);
-  const typingNames = [...new Set(Object.values(typingUsers).filter((entry) => String(entry.userId) !== String(user?.id)).map((entry) => entry.username))];
+  const typingNames = [
+    ...new Set(
+      Object.values(typingUsers)
+        .filter((entry) => String(entry.userId) !== String(user?.id))
+        .map((entry) => entry.username),
+    ),
+  ];
   const typingStatus = typingNames.length
-    ? activeRoomIsDirect ? "typing…" : typingNames.length === 1 ? `${typingNames[0]} is typing…` : `${typingNames.slice(0, 2).join(", ")} are typing…`
+    ? activeRoomIsDirect
+      ? "typing…"
+      : typingNames.length === 1
+        ? `${typingNames[0]} is typing…`
+        : `${typingNames.slice(0, 2).join(", ")} are typing…`
     : "";
 
   const unreadNotifications = notifications.reduce(
     (sum, item) => sum + (item.count || 1),
     0,
   );
+  const notificationBadgeCount =
+    unreadNotifications +
+    messageRequests.filter((request) => request.direction === "incoming")
+      .length;
 
   const homeFilters = [
     { id: "all", label: "All" },
@@ -1615,19 +2564,21 @@ function Chat({
   ];
 
   const homeRooms = useMemo(
-    () => rooms
-      .filter((room) => {
-        if (room.historyCleared) return false;
-        if (homeFilter === "all") return true;
-        if (homeFilter === "unread") return (room.unreadCount || 0) > 0;
-        return !isDirectRoom(room);
-      })
-      .sort((a, b) => {
-        if (Boolean(a.pinned) !== Boolean(b.pinned)) return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
-        const aAt = new Date(roomPreviews[a.name]?.timestamp || 0).getTime();
-        const bAt = new Date(roomPreviews[b.name]?.timestamp || 0).getTime();
-        return bAt - aAt || (b.unreadCount || 0) - (a.unreadCount || 0);
-      }),
+    () =>
+      rooms
+        .filter((room) => {
+          if (room.historyCleared) return false;
+          if (homeFilter === "all") return true;
+          if (homeFilter === "unread") return (room.unreadCount || 0) > 0;
+          return !isDirectRoom(room);
+        })
+        .sort((a, b) => {
+          if (Boolean(a.pinned) !== Boolean(b.pinned))
+            return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+          const aAt = new Date(roomPreviews[a.name]?.timestamp || 0).getTime();
+          const bAt = new Date(roomPreviews[b.name]?.timestamp || 0).getTime();
+          return bAt - aAt || (b.unreadCount || 0) - (a.unreadCount || 0);
+        }),
     [rooms, roomPreviews, homeFilter],
   );
 
@@ -1640,354 +2591,517 @@ function Chat({
     ...profiles,
     [String(user?.id)]: user,
   };
-  const selectedChat = chatActionTarget && (rooms.find((room) => room.name === chatActionTarget.name) || chatActionTarget);
-  const chatSelectionActions = selectedChat ? {
-    pinPending: Boolean(pendingChatPreferences[JSON.stringify([selectedChat.name, "pinned"])]),
-    mutePending: Boolean(pendingChatPreferences[JSON.stringify([selectedChat.name, "muted"])]),
-    onClose: () => setChatActionTarget(null),
-    onPin: () => updateChatPreference(selectedChat, "pinned", !selectedChat.pinned),
-    onMute: () => updateChatPreference(selectedChat, "muted", !selectedChat.muted),
-    onDelete: () => { setChatActionTarget(null); requestClearHistory(selectedChat); },
-  } : {};
-
-  const sidebarProps = {
-    token,
-    rooms: rooms.filter((room) => !room.historyCleared),
-    currentRoom,
-    joinRoom,
-    createPrivateRoom: () => {
-      setShowCreate(true);
-      setDrawerOpen(false);
-    },
-    joinPrivateRoom: () => {
-      setShowJoinPrivate(true);
-      setDrawerOpen(false);
-    },
-    startDirectMessage: () => {
-      setDirectUsername("");
-      setDirectLookup(null);
-      setShowDirectMessage(true);
-      setDrawerOpen(false);
-    },
-    searchDirectMessage: (username) => { setDirectUsername(username); setDirectLookup(null); setShowDirectMessage(true); setDrawerOpen(false); },
-    openMessageRequests: () => { loadRequests(); setRequestsInitialTab("received"); setShowRequests(true); setDrawerOpen(false); },
-    requestCount: messageRequests.filter((request) => request.direction === "incoming").length,
-    openChatActions: (room, source) => setChatActionTarget(room ? { ...room, source } : null),
-    selectionActions: chatSelectionActions,
-  };
+  const selectedChat =
+    chatActionTarget &&
+    (rooms.find((room) => room.name === chatActionTarget.name) ||
+      chatActionTarget);
+  const chatSelectionActions = selectedChat
+    ? {
+        pinPending: Boolean(
+          pendingChatPreferences[JSON.stringify([selectedChat.name, "pinned"])],
+        ),
+        mutePending: Boolean(
+          pendingChatPreferences[JSON.stringify([selectedChat.name, "muted"])],
+        ),
+        onClose: () => setChatActionTarget(null),
+        onPin: () =>
+          updateChatPreference(selectedChat, "pinned", !selectedChat.pinned),
+        onMute: () =>
+          updateChatPreference(selectedChat, "muted", !selectedChat.muted),
+        onDelete: () => {
+          setChatActionTarget(null);
+          requestClearHistory(selectedChat);
+        },
+      }
+    : {};
 
   return (
     <div className="h-app flex min-h-0 overflow-hidden bg-fog-50 text-ink-900 dark:bg-coal dark:text-neutral-100">
-      {/* Desktop sidebar */}
-      <div className="hidden min-h-0 w-72 shrink-0 border-r border-fog-200 dark:border-white/10 md:block lg:w-80">
-        <Sidebar {...sidebarProps} selectedChat={chatActionTarget?.source === "sidebar" ? selectedChat : null} />
-      </div>
-
-      {/* Mobile sidebar drawer */}
-      <div
-        className={`fixed inset-0 z-40 transition-[visibility] duration-300 md:hidden ${
-          sidebarOpen ? "visible" : "invisible"
-        }`}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Groups"
-        aria-hidden={!sidebarOpen}
-      >
-        <button
-          type="button"
-          tabIndex={sidebarOpen ? 0 : -1}
-          aria-label="Close groups menu"
-          className={`absolute inset-0 h-full w-full cursor-default bg-black/60 transition-opacity duration-300  ${
-            sidebarOpen ? "opacity-100" : "opacity-0"
-          }`}
-          onClick={() => { setChatActionTarget(null); setDrawerOpen(false); }}
-        />
-
-        <div
-          className={`absolute inset-y-0 left-0 w-[88%] max-w-[360px] shadow-2xl transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-            sidebarOpen ? "translate-x-0" : "-translate-x-full"
-          }`}
-        >
-          <Sidebar
-            {...sidebarProps}
-            selectedChat={chatActionTarget?.source === "drawer" ? selectedChat : null}
-            mobile
-            onClose={() => { setChatActionTarget(null); setDrawerOpen(false); }}
-          />
-        </div>
-      </div>
-
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <section className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden">
         {/* STICKY NAVIGATION HEADER */}
-        <header className={`safe-t sticky top-0 ${messageSelection ? "z-[60]" : "z-30"} flex min-h-[calc(60px+var(--safe-top))] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 page-gutter backdrop-blur-xl dark:border-white/10 dark:bg-coal-header sm:gap-3`}>
-          {chatActionTarget?.source === "home" && selectedChat ? <ChatSelectionBar room={selectedChat} {...chatSelectionActions} /> : messageSelection ? <>
-            <button type="button" aria-label="Close message selection" title="Back" onClick={() => messageActionsRef.current?.("close")} className="-ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-700 hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"><FiArrowLeft size={22} /></button>
-            <span className="min-w-0 flex-1 text-sm font-semibold" aria-label="One message selected">1</span>
-            <div className="flex shrink-0 items-center gap-0.5 max-[359px]:gap-0 max-[359px]:[&>button]:w-9 max-[320px]:[&>button]:w-8 sm:gap-1">
-              <button type="button" aria-label="Reply" title="Reply" onClick={() => messageActionsRef.current?.("reply")} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"><FiCornerUpLeft size={20} /></button>
-              {messageSelection.canEdit && <button type="button" aria-label="Edit message" title="Edit" onClick={() => messageActionsRef.current?.("edit")} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"><FiEdit2 size={19} /></button>}
-              <button type="button" aria-label="Delete message" title="Delete" onClick={() => messageActionsRef.current?.("delete")} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"><FiTrash2 size={20} /></button>
-              <button type="button" aria-label="Copy message" title="Copy" onClick={() => messageActionsRef.current?.("copy")} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"><FiCopy size={19} /></button>
-              {messageSelection.hasCaption && <button type="button" aria-label="Copy caption" title="Copy caption" onClick={() => messageActionsRef.current?.("copyCaption")} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"><FiType size={19} /></button>}
-              <button type="button" aria-label="Forward message" title="Forward" onClick={() => messageActionsRef.current?.("forward")} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"><GoShareAndroid size={20} /></button>
-            </div>
-          </> : <>
-          {viewProfileId || showProfile || accountOpen || privateRoomPage ? (
-            <button
-              type="button"
-              onClick={() => {
-                if (viewProfileId) setViewProfileId(null);
-                else if (showProfile) setShowProfile(false);
-                else if (accountOpen && settingsSection) setSettingsSection("");
-                else if (accountOpen) setAccountOpen(false);
-                else setPrivateRoomPage("");
-              }}
-              aria-label="Back"
-              className="-ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 hover:text-iris-600 active:scale-95 dark:text-neutral-200 dark:hover:bg-white/10 dark:hover:text-iris-300"
-            >
-              <FiArrowLeft size={22} />
-            </button>
-          ) : currentRoom ? (
-            <button type="button" onClick={leaveRoom} aria-label="Back to chats" title="Back to chats" className="-ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"><FiArrowLeft size={22} /></button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              aria-label="Open groups"
-              className="-ml-2 shrink-0 rounded-xl px-2 py-2 font-display text-2xl font-extrabold tracking-tight transition active:scale-95 hover:bg-fog-100 dark:text-white dark:hover:bg-white/10 md:hidden"
-            >
-              Whisper
-            </button>
-          )}
-
-          {/* Room information */}
-          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
-            {viewProfileId ? (
-              <h1 className="truncate text-base font-bold tracking-tight">Profile</h1>
-            ) : showProfile ? (
-              <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">Profile</h1>
-            ) : accountOpen ? (
-              settingsSection ? <h1 className="truncate text-base font-bold">{{ account: "Account", devices: "Devices", notifications: "Notifications", privacy: "Privacy", storage: "Storage", appearance: "Appearance", help: "Help center", info: "App info" }[settingsSection] || ""}</h1> : null
-            ) : privateRoomPage ? (
-              <>
-                <RoomIcon icon={activeRoom?.icon} size={36} />
-                <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">
-                  {chatTitle(activeRoom)}
-                </h1>
-              </>
-            ) : currentRoom ? (
-              activeRoomIsDirect && activeRoom?.peerId ? (
+        <header
+          className={`safe-t sticky top-0 ${messageSelection ? "z-[60]" : "z-30"} flex min-h-[calc(60px+var(--safe-top))] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 page-gutter backdrop-blur-xl dark:border-white/10 dark:bg-coal-header sm:gap-3`}
+        >
+          {chatActionTarget?.source === "home" && selectedChat ? (
+            <ChatSelectionBar room={selectedChat} {...chatSelectionActions} />
+          ) : messageSelection ? (
+            <>
+              <button
+                type="button"
+                aria-label="Close message selection"
+                title="Back"
+                onClick={() => messageActionsRef.current?.("close")}
+                className="-ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-700 hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"
+              >
+                <FiArrowLeft size={22} />
+              </button>
+              <span
+                className="min-w-0 flex-1 text-sm font-semibold"
+                aria-label={`${messageSelection.count || 1} messages selected`}
+              >
+                {messageSelection.count || 1}
+              </span>
+              <div className="flex shrink-0 items-center gap-0.5 max-[359px]:gap-0 max-[359px]:[&>button]:w-9 max-[320px]:[&>button]:w-8 sm:gap-1">
+                {messageSelection.canReply && (
+                  <button
+                    type="button"
+                    aria-label="Reply"
+                    title="Reply"
+                    onClick={() => messageActionsRef.current?.("reply")}
+                    className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"
+                  >
+                    <FiCornerUpLeft size={20} />
+                  </button>
+                )}
+                {messageSelection.canEdit && (
+                  <button
+                    type="button"
+                    aria-label="Edit message"
+                    title="Edit"
+                    onClick={() => messageActionsRef.current?.("edit")}
+                    className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"
+                  >
+                    <FiEdit2 size={19} />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setViewProfileId(activeRoom.peerId)}
-                  title="View profile"
-                  className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
+                  aria-label="Delete message"
+                  title="Delete"
+                  onClick={() => messageActionsRef.current?.("delete")}
+                  className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"
                 >
-                  {/* Avatar */}
-                  <span className="relative flex shrink-0 items-center justify-center">
-                    <Avatar
-                      name={activeRoom.peerUsername || activeRoom.displayName}
-                      avatar={
-                        allProfiles[String(activeRoom.peerId)]?.avatar ??
-                        activeRoom.peerAvatar
-                      }
-                      size={36}
-                    />
-                  </span>
-
-                  {/* Name + Status */}
-                  <span className="flex min-w-0 flex-col justify-center gap-0.5">
-                    <span className="block truncate text-base font-bold capitalize leading-tight tracking-tight text-ink-900 dark:text-white">
-                      {allProfiles[String(activeRoom.peerId)]?.displayName ||
-                        chatTitle(activeRoom)}
-                    </span>
-
-                    {(typingStatus || peerStatus) && (
-                      <span className={`ml-0.5 block truncate text-xs leading-none ${typingStatus || activePeerOnline ? "font-medium text-iris-600 dark:text-iris-300" : "text-ink-800 dark:text-neutral-400"}`}>
-                        {typingStatus || peerStatus}
-                      </span>
-                    )}
-                  </span>
+                  <FiTrash2 size={20} />
                 </button>
-              ) : activeRoom && !activeRoomIsDirect ? (
-                /* Room header opens its member and moderation page. */
                 <button
                   type="button"
-                  onClick={() => openPrivateRoom(activeRoom)}
-                  title="View group details"
-                  className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
+                  aria-label="Copy message"
+                  title="Copy"
+                  onClick={() => messageActionsRef.current?.("copy")}
+                  className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"
                 >
-                  <RoomIcon icon={activeRoom?.icon} size={36} />
-
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-bold tracking-tight text-ink-900 dark:text-white sm:text-base">
-                      {chatTitle(activeRoom)}
-                    </span>
-                    {typingStatus && <span className="block truncate text-xs text-iris-600 dark:text-iris-300">{typingStatus}</span>}
-                  </span>
+                  <FiCopy size={19} />
+                </button>
+                {messageSelection.hasCaption && (
+                  <button
+                    type="button"
+                    aria-label="Copy caption"
+                    title="Copy caption"
+                    onClick={() => messageActionsRef.current?.("copyCaption")}
+                    className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"
+                  >
+                    <FiType size={19} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Forward message"
+                  title="Forward"
+                  onClick={() => messageActionsRef.current?.("forward")}
+                  className="grid h-10 w-10 place-items-center rounded-xl hover:bg-fog-100 dark:hover:bg-white/10"
+                >
+                  <GoShareAndroid size={20} />
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              {viewProfileId ||
+              showProfile ||
+              accountOpen ||
+              privateRoomPage ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (viewProfileId) setViewProfileId(null);
+                    else if (showProfile) setShowProfile(false);
+                    else if (accountOpen && settingsSection)
+                      setSettingsSection("");
+                    else if (accountOpen) setAccountOpen(false);
+                    else setPrivateRoomPage("");
+                  }}
+                  aria-label="Back"
+                  className="-ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 hover:text-iris-600 active:scale-95 dark:text-neutral-200 dark:hover:bg-white/10 dark:hover:text-iris-300"
+                >
+                  <FiArrowLeft size={22} />
+                </button>
+              ) : currentRoom ? (
+                <button
+                  type="button"
+                  onClick={leaveRoom}
+                  aria-label="Back to chats"
+                  title="Back to chats"
+                  className="-ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"
+                >
+                  <FiArrowLeft size={22} />
                 </button>
               ) : (
-                <>
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
-                    <FiMessageCircle size={18} />
-                  </span>
-
-                  <div className="min-w-0">
-                    <h1 className="truncate text-sm font-bold tracking-tight text-ink-900 dark:text-white sm:text-base">
-                      {chatTitle(activeRoom)}
-                    </h1>
-                  </div>
-                </>
-              )
-            ) : null}
-          </div>
-
-          {/* Chat search */}
-          {currentRoom && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage && (
-            <button type="button" onClick={() => { setChatSearchOpen((open) => !open); setChatSearch(""); }} aria-label={chatSearchOpen ? "Close chat search" : "Search this chat"} aria-expanded={chatSearchOpen} title="Search this chat" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"><FiSearch size={19} /></button>
-          )}
-
-          {/* Header actions */}
-          <div
-            className={`shrink-0 items-center gap-1 sm:gap-2 ${
-              viewProfileId || (currentRoom && !showProfile && !accountOpen && !privateRoomPage) ? "hidden" : "flex"
-            }`}
-          >
-            {/* Notifications */}
-            <div ref={notificationsRef} className="sm:relative">
-              <button
-                type="button"
-                onClick={toggleNotifications}
-                aria-label="Notifications"
-                aria-expanded={notificationsOpen}
-                className="relative grid h-10 w-10 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"
-              >
-                <FiBell size={19} />
-
-                {unreadNotifications > 0 && (
-                  <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[9px] font-bold text-white">
-                    {Math.min(unreadNotifications, 99)}
-                  </span>
-                )}
-              </button>
-
-              {notificationsOpen && (
-                <div
-                  role="dialog"
-                  aria-label="Notifications"
-                  className="absolute inset-x-3 top-full z-50 mt-2 max-h-[min(70vh,420px)] overflow-y-auto rounded-2xl border border-fog-200 bg-white p-2 shadow-xl animate-pop dark:border-white/10 dark:bg-coal-raised sm:inset-x-auto sm:right-0 sm:top-12 sm:mt-0 sm:w-80"
-                >
-                  <div className="flex items-center justify-between px-2 py-1.5">
-                    <span className="text-sm font-bold">Notifications</span>
-
-                    {notifications.length > 0 ? (
-                      <button
-                        type="button"
-                        onClick={clearNotifications}
-                        className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-iris-600 transition hover:bg-iris-600/10 dark:text-iris-300"
-                      >
-                        Clear
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setNotificationsOpen(false)}
-                        aria-label="Close notifications"
-                        title="Close"
-                        className="grid h-8 w-8 place-items-center rounded-lg text-ink-600/80 transition hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"
-                      >
-                        <FiX size={16} />
-                      </button>
-                    )}
-                  </div>
-
-                  {notifications.length ? (
-                    notifications.map((item) => {
-                      const conversation = rooms.find((room) => room.name === item.room);
-
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            enterRoom(item.room);
-                            setNotificationsOpen(false);
-                          }}
-                          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition hover:bg-fog-100 dark:hover:bg-white/10"
-                        >
-                          {conversation && !conversation.isDirect ? (
-                            <RoomIcon icon={conversation.icon} size={32} />
-                          ) : (
-                            <Avatar avatar={conversation?.peerAvatar} size={32} />
-                          )}
-
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-bold">
-                              {item.title}
-                            </span>
-
-                            <span className="block truncate text-xs text-ink-500 dark:text-neutral-400">
-                              {item.text}
-                            </span>
-                          </span>
-
-                          {item.count > 1 && (
-                            <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-iris-600 px-1 text-[10px] font-bold text-white">
-                              {item.count > 99 ? "99+" : item.count}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })
-                  ) : (
-                    <p className="px-3 py-6 text-center text-xs text-ink-400">
-                      You're all caught up.
-                    </p>
-                  )}
+                <div className="flex shrink-0 items-center gap-2">
+                  <h1 className="font-display text-2xl font-extrabold tracking-tight text-ink-900 dark:text-white">
+                    Whisper
+                  </h1>
                 </div>
               )}
-            </div>
 
-            {/* Desktop theme toggle */}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={
-                isDarkTheme ? "Switch to light theme" : "Switch to dark theme"
-              }
-              title={isDarkTheme ? "Light theme" : "Dark theme"}
-              className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-ink-700 transition hover:bg-fog-200 dark:bg-white/10 dark:text-neutral-200 dark:hover:bg-white/15 sm:grid"
-            >
-              {isDarkTheme ? <FiSun size={18} /> : <FiMoon size={18} />}
-            </button>
+              {/* Room information */}
+              <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+                {viewProfileId ? (
+                  <h1 className="truncate text-base font-bold tracking-tight">
+                    Profile
+                  </h1>
+                ) : showProfile ? (
+                  <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">
+                    Profile
+                  </h1>
+                ) : accountOpen ? (
+                  settingsSection ? (
+                    <h1 className="truncate text-base font-bold">
+                      {{
+                        account: "Account",
+                        devices: "Devices",
+                        notifications: "Notifications",
+                        privacy: "Privacy",
+                        storage: "Storage",
+                        appearance: "Appearance",
+                        help: "Help center",
+                        info: "App info",
+                      }[settingsSection] || ""}
+                    </h1>
+                  ) : null
+                ) : privateRoomPage ? (
+                  <>
+                    <RoomIcon icon={activeRoom?.icon} size={36} />
+                    <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">
+                      {chatTitle(activeRoom)}
+                    </h1>
+                  </>
+                ) : currentRoom ? (
+                  activeRoomIsDirect && activeRoom?.peerId ? (
+                    <button
+                      type="button"
+                      onClick={() => setViewProfileId(activeRoom.peerId)}
+                      title="View profile"
+                      className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
+                    >
+                      {/* Avatar */}
+                      <span className="relative flex shrink-0 items-center justify-center">
+                        <Avatar
+                          name={
+                            activeRoom.peerUsername || activeRoom.displayName
+                          }
+                          avatar={
+                            allProfiles[String(activeRoom.peerId)]?.avatar ??
+                            activeRoom.peerAvatar
+                          }
+                          size={36}
+                        />
+                      </span>
 
-            {/* Account menu */}
-            <div className="relative shrink-0" ref={accountRef}>
-              <button
-                type="button"
-                onClick={() => { setAccountOpen(true); setShowProfile(false); setSettingsSection(""); setDrawerOpen(false); }}
-                aria-expanded={accountOpen}
-                aria-label="Account menu"
-                className="flex h-10 items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-white/10 sm:px-2"
+                      {/* Name + Status */}
+                      <span className="flex min-w-0 flex-col justify-center gap-0.5">
+                        <span className="block truncate text-base font-bold capitalize leading-tight tracking-tight text-ink-900 dark:text-white">
+                          {allProfiles[String(activeRoom.peerId)]
+                            ?.displayName || chatTitle(activeRoom)}
+                        </span>
+
+                        {(typingStatus || peerStatus) && (
+                          <span
+                            className={`ml-0.5 block truncate text-xs leading-none ${typingStatus || activePeerOnline ? "font-medium text-iris-600 dark:text-iris-300" : "text-ink-800 dark:text-neutral-400"}`}
+                          >
+                            {typingStatus || peerStatus}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  ) : activeRoom && !activeRoomIsDirect ? (
+                    /* Room header opens its member and moderation page. */
+                    <button
+                      type="button"
+                      onClick={() => openPrivateRoom(activeRoom)}
+                      title="View group details"
+                      className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
+                    >
+                      <RoomIcon icon={activeRoom?.icon} size={36} />
+
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-bold tracking-tight text-ink-900 dark:text-white sm:text-base">
+                          {chatTitle(activeRoom)}
+                        </span>
+                        {typingStatus && (
+                          <span className="block truncate text-xs text-iris-600 dark:text-iris-300">
+                            {typingStatus}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  ) : (
+                    <>
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-iris-500/10 text-iris-600 dark:bg-iris-500/15 dark:text-iris-300">
+                        <FiMessageCircle size={18} />
+                      </span>
+
+                      <div className="min-w-0">
+                        <h1 className="truncate text-sm font-bold tracking-tight text-ink-900 dark:text-white sm:text-base">
+                          {chatTitle(activeRoom)}
+                        </h1>
+                      </div>
+                    </>
+                  )
+                ) : null}
+              </div>
+
+              {/* Chat search */}
+              {currentRoom &&
+                !viewProfileId &&
+                !showProfile &&
+                !accountOpen &&
+                !privateRoomPage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChatSearchOpen((open) => !open);
+                      setChatSearch("");
+                    }}
+                    aria-label={
+                      chatSearchOpen ? "Close chat search" : "Search this chat"
+                    }
+                    aria-expanded={chatSearchOpen}
+                    title="Search this chat"
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"
+                  >
+                    <FiSearch size={19} />
+                  </button>
+                )}
+
+              {/* Header actions */}
+              <div
+                className={`shrink-0 items-center gap-1 sm:gap-2 ${
+                  viewProfileId ||
+                  (currentRoom &&
+                    !showProfile &&
+                    !accountOpen &&
+                    !privateRoomPage)
+                    ? "hidden"
+                    : "flex"
+                }`}
               >
-                <Avatar name={username} avatar={user?.avatar} size={32} />
+                {/* Notifications */}
+                <div ref={notificationsRef} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={toggleNotifications}
+                    aria-label="Notifications"
+                    aria-expanded={notificationsOpen}
+                    className="relative grid h-10 w-10 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"
+                  >
+                    <FiBell size={19} />
 
-                <span className="hidden max-w-28 truncate text-sm font-semibold sm:block">
-                  {displayName}
-                </span>
+                    {notificationBadgeCount > 0 && (
+                      <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[9px] font-bold text-white">
+                        {Math.min(notificationBadgeCount, 99)}
+                      </span>
+                    )}
+                  </button>
 
-              </button>
+                  {notificationsOpen && (
+                    <NotificationsPopover
+                      tab={notificationTab}
+                      setTab={setNotificationTab}
+                      activity={notifications}
+                      rooms={rooms}
+                      requests={messageRequests}
+                      loading={requestsLoading}
+                      error={requestsError}
+                      busy={requestBusy}
+                      onRefresh={loadRequests}
+                      onAction={respondToRequest}
+                      onOpenRoom={(roomName) => {
+                        enterRoom(roomName);
+                        setNotificationsOpen(false);
+                      }}
+                      onClear={clearNotifications}
+                    />
+                  )}
+                </div>
 
-            </div>
-          </div>
-          </>}
+                {/* Account menu */}
+                <div className="relative shrink-0" ref={accountRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHomeSearchOpen(false);
+                      setAccountOpen(true);
+                      setShowProfile(false);
+                      setSettingsSection("");
+                    }}
+                    aria-expanded={accountOpen}
+                    aria-label="Account menu"
+                    className="flex h-10 items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-white/10 sm:px-2"
+                  >
+                    <Avatar name={username} avatar={user?.avatar} size={32} />
+
+                    <span className="hidden max-w-28 truncate text-sm font-semibold sm:block">
+                      {displayName}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
         </header>
 
         {/* Main content: only this area changes/scrolls */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {currentRoom && chatSearchOpen && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage && <div className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white page-gutter py-2 dark:border-white/10 dark:bg-coal-raised"><FiSearch size={17} className="text-ink-500 dark:text-neutral-300" /><input autoFocus value={chatSearch} onChange={(event) => setChatSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { setChatSearchOpen(false); setChatSearch(""); } }} placeholder="Search this chat" aria-label="Search this chat" className="min-w-0 flex-1 bg-transparent py-2 text-base text-ink-900 outline-none dark:text-white" /><button type="button" onClick={() => { setChatSearchOpen(false); setChatSearch(""); }} aria-label="Close chat search" className="rounded-lg p-2 text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"><FiX size={18} /></button></div>}
-          {viewProfileId ? (
-            <ContactPage key={viewProfileId} userId={viewProfileId} token={token} viewer={user} cached={allProfiles[String(viewProfileId)]} initialMessages={currentRoom && !loadingMessages && !historyLoadError && rooms.some((room) => room.name === currentRoom && room.isDirect && String(room.peerId) === String(viewProfileId)) ? messages : null} room={rooms.find((room) => isDirectRoom(room) && String(room.peerId) === String(viewProfileId))} rooms={rooms} onViewerChange={onProfileChange} onMute={(room) => updateChatPreference(room, "muted", !room.muted)} onClearChat={clearChatForMe} onOpenGroup={joinRoom} onForward={(message) => { forwardIdsRef.current = new Map(); setForwardingMessage(message); }} onBack={() => setViewProfileId(null)} />
+          {!homeSearchOpen &&
+            currentRoom &&
+            chatSearchOpen &&
+            !viewProfileId &&
+            !showProfile &&
+            !accountOpen &&
+            !privateRoomPage && (
+              <div className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white page-gutter py-2 dark:border-white/10 dark:bg-coal-raised">
+                <FiSearch
+                  size={17}
+                  className="text-ink-500 dark:text-neutral-300"
+                />
+                <input
+                  autoFocus
+                  value={chatSearch}
+                  onChange={(event) => setChatSearch(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setChatSearchOpen(false);
+                      setChatSearch("");
+                    }
+                  }}
+                  placeholder="Search this chat"
+                  aria-label="Search this chat"
+                  className="min-w-0 flex-1 bg-transparent py-2 text-base text-ink-900 outline-none dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatSearchOpen(false);
+                    setChatSearch("");
+                  }}
+                  aria-label="Close chat search"
+                  className="rounded-lg p-2 text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10"
+                >
+                  <FiX size={18} />
+                </button>
+              </div>
+            )}
+          {!currentRoom &&
+            !viewProfileId &&
+            !showProfile &&
+            !accountOpen &&
+            !privateRoomPage &&
+            !homeSearchOpen && (
+              <div className="shrink-0 bg-fog-50 page-gutter pt-3 pb-2 dark:bg-coal">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHomeSearchOpen(true);
+                    searchKeyboardVisible.current =
+                      Capacitor.getPlatform() === "android";
+                  }}
+                  aria-label="Search messages and people"
+                  className="mx-auto flex min-h-12 w-full max-w-[800px] items-center gap-3 rounded-full border border-fog-200 bg-white px-4 text-left text-sm text-ink-500 shadow-sm transition hover:border-iris-300 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-400 sm:text-base"
+                >
+                  <FiSearch size={18} className="shrink-0" />
+                  <span>Search messages and people</span>
+                </button>
+              </div>
+            )}
+          {!currentRoom &&
+          !viewProfileId &&
+          !showProfile &&
+          !accountOpen &&
+          !privateRoomPage &&
+          homeSearchOpen ? (
+            <HomeSearchPage
+              token={token}
+              rooms={rooms}
+              viewer={user}
+              onClose={() => {
+                setHomeSearchOpen(false);
+                if (Capacitor.getPlatform() === "android")
+                  Keyboard.hide().catch(() => {});
+              }}
+              onChat={joinRoom}
+              onPerson={(person) => {
+                setHomeSearchOpen(false);
+                setViewProfileId(null);
+                setAccountOpen(false);
+                setPrivateRoomPage("");
+                setChatSearchOpen(false);
+                setChatSearch("");
+                if (Capacitor.getPlatform() === "android")
+                  Keyboard.hide().catch(() => {});
+                const existing = rooms.find(
+                  (room) =>
+                    room.isDirect &&
+                    !room.kicked &&
+                    String(room.peerId) === String(person.id) &&
+                    !room.historyCleared,
+                );
+                if (existing) joinRoom(existing);
+                else {
+                  setDirectUsername(person.username);
+                  setDirectLookup(null);
+                  setShowDirectMessage(true);
+                }
+              }}
+              onMessage={(message, room) => {
+                if (room?.kicked) {
+                  joinRoom(room);
+                  return;
+                }
+                joinRoom(room || { name: message.room });
+                setSearchMessageTarget({
+                  room: message.room,
+                  id: String(message._id),
+                });
+              }}
+            />
+          ) : viewProfileId ? (
+            <ContactPage
+              key={viewProfileId}
+              userId={viewProfileId}
+              token={token}
+              viewer={user}
+              cached={allProfiles[String(viewProfileId)]}
+              initialMessages={
+                currentRoom &&
+                !loadingMessages &&
+                !historyLoadError &&
+                rooms.some(
+                  (room) =>
+                    room.name === currentRoom &&
+                    room.isDirect &&
+                    String(room.peerId) === String(viewProfileId),
+                )
+                  ? messages
+                  : null
+              }
+              room={rooms.find(
+                (room) =>
+                  isDirectRoom(room) &&
+                  String(room.peerId) === String(viewProfileId),
+              )}
+              rooms={rooms}
+              onViewerChange={onProfileChange}
+              onMute={(room) =>
+                updateChatPreference(room, "muted", !room.muted)
+              }
+              onClearChat={clearChatForMe}
+              onOpenGroup={joinRoom}
+              onForward={(message) => {
+                forwardIdsRef.current = new Map();
+                setForwardingMessage(message);
+              }}
+              onBack={() => setViewProfileId(null)}
+            />
           ) : showProfile ? (
             <ProfilePage
               user={user}
@@ -1996,7 +3110,20 @@ function Chat({
               onBack={() => setShowProfile(false)}
             />
           ) : accountOpen ? (
-            <SettingsPage user={user} token={token} rooms={rooms} storageCacheRef={storageCacheRef} onSave={onProfileChange} onProfile={() => setShowProfile(true)} onLogout={onLogout} isDarkTheme={isDarkTheme} toggleTheme={toggleTheme} onCheckUpdate={onCheckUpdate} section={settingsSection} setSection={setSettingsSection} />
+            <SettingsPage
+              user={user}
+              token={token}
+              rooms={rooms}
+              storageCacheRef={storageCacheRef}
+              onSave={onProfileChange}
+              onProfile={() => setShowProfile(true)}
+              onLogout={onLogout}
+              isDarkTheme={isDarkTheme}
+              toggleTheme={toggleTheme}
+              onCheckUpdate={onCheckUpdate}
+              section={settingsSection}
+              setSection={setSettingsSection}
+            />
           ) : privateRoomPage ? (
             <PrivateRoomPage
               key={privateRoomPage}
@@ -2008,12 +3135,33 @@ function Chat({
               messages={messages}
               loadingMessages={loadingMessages}
               onDeleteRoom={deleteRoom}
-              onLeaveRoom={(isOwner) => { setRoomConfirmationError(""); setRoomConfirmation({ type: "leave", room: rooms.find((item) => item.name === privateRoomPage) || { name: privateRoomPage }, isOwner }); }}
-              onOpenProfile={(id, profile, roomDetails) => setGroupMember({ id, room: privateRoomPage, profile: { ...allProfiles[String(id)], ...profile }, roomDetails })}
+              onLeaveRoom={(isOwner) => {
+                setRoomConfirmationError("");
+                setRoomConfirmation({
+                  type: "leave",
+                  room: rooms.find((item) => item.name === privateRoomPage) || {
+                    name: privateRoomPage,
+                  },
+                  isOwner,
+                });
+              }}
+              onOpenProfile={(id, profile, roomDetails) =>
+                setGroupMember({
+                  id,
+                  room: privateRoomPage,
+                  profile: { ...allProfiles[String(id)], ...profile },
+                  roomDetails,
+                })
+              }
               onChanged={loadRooms}
-              onMute={(room) => updateChatPreference(room, "muted", !room.muted)}
+              onMute={(room) =>
+                updateChatPreference(room, "muted", !room.muted)
+              }
               onClearChat={clearChatForMe}
-              onForward={(message) => { forwardIdsRef.current = new Map(); setForwardingMessage(message); }}
+              onForward={(message) => {
+                forwardIdsRef.current = new Map();
+                setForwardingMessage(message);
+              }}
               onHideMessage={hideMessage}
             />
           ) : currentRoom ? (
@@ -2023,6 +3171,12 @@ function Chat({
                 selectionActionsRef={messageActionsRef}
                 onCopy={clipboard.copy}
                 messages={messages}
+                targetMessageId={
+                  searchMessageTarget?.room === currentRoom
+                    ? searchMessageTarget.id
+                    : null
+                }
+                onTargetReached={() => setSearchMessageTarget(null)}
                 search={chatSearch}
                 user={username}
                 userId={user?.id}
@@ -2032,166 +3186,467 @@ function Chat({
                 onRetryLoad={() => retryHistoryRef.current()}
                 onStartEdit={setEditingMessage}
                 onDeleteMessage={deleteMessage}
-                onReply={(message) => { setReplyingTo(message); composerInputRef.current?.focus(); }}
+                onReply={(message) => {
+                  setReplyingTo(message);
+                  const input = composerInputRef.current;
+                  if (!input) return;
+                  if (
+                    Capacitor.getPlatform() === "android" &&
+                    document.activeElement === input
+                  )
+                    input.blur();
+                  input.focus({ preventScroll: true });
+                  if (Capacitor.getPlatform() === "android")
+                    Keyboard.show().catch(() => {});
+                }}
                 onReact={reactToMessage}
                 onRetryMessage={transmitMessage}
-                onForwardMessage={(message) => { forwardIdsRef.current = new Map(); setForwardingMessage(message); }}
+                onForwardMessage={(message) => {
+                  forwardIdsRef.current = new Map();
+                  setForwardingMessage(message);
+                }}
                 onHideMessage={hideMessage}
                 isDirect={activeRoomIsDirect}
                 profiles={allProfiles}
-                mentionMembers={activeRoomIsDirect ? [] : (activeRoom?.memberIds || []).map((id) => allProfiles[String(id)]).filter((member) => member?.username)}
+                mentionMembers={
+                  activeRoomIsDirect
+                    ? []
+                    : (activeRoom?.memberIds || [])
+                        .map((id) => allProfiles[String(id)])
+                        .filter((member) => member?.username)
+                }
                 onEnsureProfiles={ensureProfiles}
                 onOpenProfile={async (id, profile) => {
-                  if (activeRoomIsDirect) { setViewProfileId(id); return; }
+                  if (activeRoomIsDirect) {
+                    setViewProfileId(id);
+                    return;
+                  }
                   const roomName = currentRoom;
                   const sequence = ++memberOpenSequenceRef.current;
                   const memberId = String(id);
                   try {
-                    const roomDetails = roomDetailsCacheRef.current.get(roomName) || (!(roomDetailsVersionsRef.current.get(roomName) || 0) && Array.isArray(activeRoom?.memberIds) && Array.isArray(activeRoom?.adminIds) ? {
-                      ownerId: activeRoom.ownerId,
-                      isAdmin: activeRoom.isAdmin,
-                      members: activeRoom.memberIds.includes(memberId) ? [{ id: memberId, isAdmin: activeRoom.adminIds.includes(memberId) }] : [],
-                    } : await getRoomDetails(roomName));
-                    if (sequence !== memberOpenSequenceRef.current || roomRef.current !== roomName || privateRoomPageRef.current || showProfileRef.current) return;
-                    const member = roomDetails.members?.find((item) => String(item.id) === memberId);
-                    setGroupMember({ id, room: roomName, profile: { ...member, ...profile }, roomDetails });
-                  } catch (error) { if (sequence === memberOpenSequenceRef.current && roomRef.current === roomName) notify.fail(error, "Couldn't open this member. Try again."); }
+                    const roomDetails =
+                      roomDetailsCacheRef.current.get(roomName) ||
+                      (!(roomDetailsVersionsRef.current.get(roomName) || 0) &&
+                      Array.isArray(activeRoom?.memberIds) &&
+                      Array.isArray(activeRoom?.adminIds)
+                        ? {
+                            ownerId: activeRoom.ownerId,
+                            isAdmin: activeRoom.isAdmin,
+                            members: activeRoom.memberIds.includes(memberId)
+                              ? [
+                                  {
+                                    id: memberId,
+                                    isAdmin:
+                                      activeRoom.adminIds.includes(memberId),
+                                  },
+                                ]
+                              : [],
+                          }
+                        : await getRoomDetails(roomName));
+                    if (
+                      sequence !== memberOpenSequenceRef.current ||
+                      roomRef.current !== roomName ||
+                      privateRoomPageRef.current ||
+                      showProfileRef.current
+                    )
+                      return;
+                    const member = roomDetails.members?.find(
+                      (item) => String(item.id) === memberId,
+                    );
+                    setGroupMember({
+                      id,
+                      room: roomName,
+                      profile: { ...member, ...profile },
+                      roomDetails,
+                    });
+                  } catch (error) {
+                    if (
+                      sequence === memberOpenSequenceRef.current &&
+                      roomRef.current === roomName
+                    )
+                      notify.fail(
+                        error,
+                        "Couldn't open this member. Try again.",
+                      );
+                  }
                 }}
                 token={token}
               />
 
-              {activeRoom?.blockedByYou || activeRoom?.blockedByPeer || activeRoom?.canSend === false ? <div role="status" className="border-t border-fog-200 bg-white page-content text-center text-sm text-ink-500 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-400">{activeRoom?.blockedByYou ? "You blocked this user. Unblock them to send messages." : activeRoom?.blockedByPeer ? "This user blocked you. You can't send messages." : "You cannot send messages in this group."}</div> : <InputBox
-                key={currentRoom}
-                currentRoom={currentRoom}
-                inputRef={composerInputRef}
-                mentionMembers={activeRoomIsDirect ? [] : (activeRoom?.memberIds || []).map((id) => allProfiles[String(id)]).filter((member) => member?.username && String(member.id || member._id) !== String(user?.id))}
-                clipboard={clipboard}
-                onLeave={leaveRoom}
-                editing={editingMessage}
-                onCancelEdit={() => setEditingMessage(null)}
-                onSubmitEdit={editMessage}
-                onSendMessage={sendImmediateMessage}
-                onFileConfirmed={(message) => {
-                  if (!message) return;
-                  if (message.room === roomRef.current) setMessages((previous) => previous.some((item) => item._id === message._id) ? previous : [...previous, message]);
-                  setRoomPreviews((previous) => ({ ...previous, [message.room]: { text: message.text || "", attachment: { name: message.attachment?.name, image: message.attachment?.mimeType?.startsWith("image/") }, sender: message.user, senderId: message.userId, timestamp: message.timestamp } }));
-                }}
-                replying={replyingTo}
-                onCancelReply={() => setReplyingTo(null)}
-              />}
+              {activeRoom?.blockedByYou ||
+              activeRoom?.blockedByPeer ||
+              activeRoom?.canSend === false ? (
+                <div
+                  role="status"
+                  className="border-t border-fog-200 bg-white page-content text-center text-sm text-ink-500 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-400"
+                >
+                  {activeRoom?.blockedByYou
+                    ? "You blocked this user. Unblock them to send messages."
+                    : activeRoom?.blockedByPeer
+                      ? "This user blocked you. You can't send messages."
+                      : "You cannot send messages in this group."}
+                </div>
+              ) : (
+                <InputBox
+                  key={currentRoom}
+                  currentRoom={currentRoom}
+                  token={token}
+                  inputRef={composerInputRef}
+                  mentionMembers={
+                    activeRoomIsDirect
+                      ? []
+                      : (activeRoom?.memberIds || [])
+                          .map((id) => allProfiles[String(id)])
+                          .filter(
+                            (member) =>
+                              member?.username &&
+                              String(member.id || member._id) !==
+                                String(user?.id),
+                          )
+                  }
+                  clipboard={clipboard}
+                  onLeave={leaveRoom}
+                  editing={editingMessage}
+                  onCancelEdit={() => setEditingMessage(null)}
+                  onSubmitEdit={editMessage}
+                  onSendMessage={sendImmediateMessage}
+                  onFileConfirmed={(message) => {
+                    if (!message) return;
+                    if (message.room === roomRef.current)
+                      setMessages((previous) =>
+                        previous.some((item) => item._id === message._id)
+                          ? previous
+                          : [...previous, message],
+                      );
+                    setRoomPreviews((previous) => ({
+                      ...previous,
+                      [message.room]: {
+                        text: message.text || "",
+                        attachment: {
+                          name: message.attachment?.name,
+                          image:
+                            message.attachment?.mimeType?.startsWith("image/"),
+                        },
+                        sender: message.user,
+                        senderId: message.userId,
+                        timestamp: message.timestamp,
+                      },
+                    }));
+                  }}
+                  replying={replyingTo}
+                  onCancelReply={() => setReplyingTo(null)}
+                />
+              )}
             </>
           ) : (
-            <main className="min-h-0 flex-1 overflow-y-auto bg-fog-50 page-content dark:bg-coal">
-              <div className="mx-auto max-w-3xl">
-                <div className="mb-3 flex gap-1 rounded-xl bg-fog-100 p-1.5 sm:gap-2 dark:bg-coal-raised" role="tablist" aria-label="Chat filters">
-                  {homeFilters.map(({ id, label }) => {
-                    const unread = id === "unread"
-                      ? rooms.reduce((sum, room) => sum + (room.unreadCount || 0), 0)
-                      : 0;
-                    const selected = homeFilter === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        onClick={() => setHomeFilter(id)}
-                        className={`relative flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-1 py-2.5 text-[13px] font-semibold transition-all sm:gap-1.5 sm:px-2 sm:text-sm ${
-                          selected
-                            ? "bg-white text-iris-600 shadow-sm dark:bg-coal-input dark:text-iris-400"
-                            : "text-ink-600/75 hover:text-ink-800 dark:text-neutral-300/80"
-                        }`}
+            <div className="relative flex min-h-0 flex-1">
+              <main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 page-content pb-[calc(var(--safe-bottom)+6.5rem)] dark:bg-coal">
+                <div className="mx-auto max-w-[800px]">
+                  <div
+                    className="mb-5 flex items-center gap-1.5 sm:gap-2"
+                    role="tablist"
+                    aria-label="Chat filters"
+                  >
+                    {homeFilters.map(({ id, label }) => {
+                      const unread =
+                        id === "unread"
+                          ? rooms.reduce(
+                              (sum, room) => sum + (room.unreadCount || 0),
+                              0,
+                            )
+                          : 0;
+                      const selected = homeFilter === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={selected}
+                          onClick={() => setHomeFilter(id)}
+                          className={`relative inline-flex min-h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full border px-2.5 py-2 text-[13px] font-semibold transition-all sm:px-4 sm:text-sm ${
+                            selected
+                              ? "border-iris-500 bg-iris-500/10 text-iris-700 dark:text-iris-300"
+                              : "border-fog-200 bg-white text-ink-600 hover:border-iris-300 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-300"
+                          }`}
+                        >
+                          {label}
+                          {unread > 0 && (
+                            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[10px] font-bold text-white">
+                              {unread > 99 ? "99+" : unread}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <section aria-label="Conversations">
+                    {roomsLoadError && (
+                      <p
+                        role="status"
+                        className="py-4 text-center text-sm text-ink-600 dark:text-neutral-300"
                       >
-                        {label}
-                        {unread > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[10px] font-bold text-white">{unread > 99 ? "99+" : unread}</span>}
-                      </button>
-                    );
-                  })}
-                  <button type="button" onClick={() => { setDirectUsername(""); setDirectLookup(null); setShowDirectMessage(true); }} aria-label="Start a new direct chat" title="New direct chat" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-iris-600 text-white shadow-sm transition hover:bg-iris-500 active:scale-95"><FiPlus size={19} /></button>
-                </div>
-
-                {messageRequests.some((request) => request.direction === "incoming") && <button type="button" onClick={() => { loadRequests(); setRequestsInitialTab("received"); setShowRequests(true); }} className="mb-3 flex w-full items-center justify-between rounded-xl border border-iris-400/30 bg-iris-50 px-4 py-3 text-left text-sm font-semibold text-iris-700 dark:bg-white/10 dark:text-iris-300"><span>Message requests</span><span>{messageRequests.filter((request) => request.direction === "incoming").length}</span></button>}
-                <section aria-label="Conversations">
-                  {roomsLoadError && <p role="status" className="py-4 text-center text-sm text-ink-600 dark:text-neutral-300">
-                    {roomsLoadError} <button type="button" onClick={() => { loadRooms(); if (!socket.connected) socket.connect(); }} className="ml-1 font-semibold text-iris-600 dark:text-iris-300">Retry</button>
-                  </p>}
-                  {homeRooms.length ? <ul className="space-y-2">{homeRooms.map((room) => {
-                    const direct = isDirectRoom(room);
-                    const preview = roomPreviews[room.name];
-                    const subtitle = room.kicked ? "You were removed from this group" : preview
-                      ? (preview.text || (preview.voice ? "🎤 Voice message" : preview.attachment ? (preview.attachment.image ? "📷 Photo" : `📎 ${preview.attachment.name}`) : "Message"))
-                      : "";
-
-                    return (
-                      <li key={room.name}>
+                        {roomsLoadError}{" "}
                         <button
                           type="button"
-                          data-chat-selection-row="home"
                           onClick={() => {
-                            if (homeLongPress.current.fired) { homeLongPress.current.fired = false; return; }
-                            if (chatActionTarget) { setChatActionTarget(null); return; }
-                            joinRoom(room);
+                            loadRooms();
+                            if (!socket.connected) socket.connect();
                           }}
-                          onPointerDown={(event) => beginHomeLongPress(room, event)}
-                          onPointerMove={moveHomeLongPress}
-                          onPointerUp={endHomeLongPress}
-                          onPointerLeave={endHomeLongPress}
-                          onPointerCancel={endHomeLongPress}
-                          onContextMenu={(event) => { event.preventDefault(); endHomeLongPress(); if (!room.kicked) { homeLongPress.current.fired = true; setChatActionTarget({ ...room, source: "home" }); } }}
-                          className={`group flex w-full items-center gap-2.5 rounded-xl bg-ink-900/[0.025] px-2.5 py-2.5 text-left transition-all duration-200 hover:bg-ink-900/[0.05] active:scale-[0.99] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] ${chatActionTarget?.source === "home" && chatActionTarget.name === room.name ? "ring-2 ring-iris-500" : ""}`}
+                          className="ml-1 font-semibold text-iris-600 dark:text-iris-300"
                         >
-                        <span className="relative flex shrink-0">
-                          {direct ? (
-                            <Avatar
-                              name={room.peerUsername || room.displayName}
-                              avatar={room.peerAvatar}
-                              size={38}
-                            />
-                          ) : (
-                            <RoomIcon icon={room.icon} size={38} />
-                          )}
-                        </span>
-
-                        <span className="min-w-0 flex-1">
-                          <span className="flex min-w-0 items-center gap-2">
-                            <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{chatTitle(room)}</span>
-                            {preview?.timestamp && <span className={`shrink-0 text-[11px] ${room.unreadCount > 0 ? "font-semibold text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-500"}`}>{formatTime(preview.timestamp)}</span>}
-                          </span>
-                          <span className="mt-0.5 flex min-w-0 items-center gap-2">
-                            <span className="min-w-0 flex-1 truncate text-[13px] leading-5 text-ink-600/80 dark:text-neutral-400">
-                              {subtitle}
-                            </span>
-                            {(room.pinned || room.muted) && <span className="inline-flex shrink-0 items-center gap-1 text-ink-500 dark:text-neutral-400">
-                              {room.pinned && <LuPin size={13} aria-label="Pinned chat" title="Pinned chat" />}
-                              {room.muted && <FiBellOff size={13} aria-label="Muted notifications" title="Muted notifications" />}
-                            </span>}
-                            {(room.unreadCount || 0) > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-iris-600 px-1 text-[11px] font-bold text-white">{room.unreadCount > 99 ? "99+" : room.unreadCount}</span>}
-                          </span>
-                        </span>
+                          Retry
                         </button>
-                      </li>
-                    );
-                  })}</ul> : !roomsLoadError && (
-                    <div className="px-6 py-14 text-center">
-                      <p className="text-sm text-ink-600 dark:text-neutral-400">
-                        {homeFilter === "groups" ? "No groups yet" : homeFilter === "unread" ? "No unread chats" : "No chats yet"}
                       </p>
-                    </div>
+                    )}
+                    {homeRooms.length ? (
+                      <ul className="space-y-2">
+                        {homeRooms.map((room) => {
+                          const direct = isDirectRoom(room);
+                          const preview = roomPreviews[room.name];
+                          const subtitle = room.kicked
+                            ? "You were removed from this group"
+                            : preview
+                              ? preview.text ||
+                                (preview.voice
+                                  ? "🎤 Voice message"
+                                  : preview.attachment
+                                    ? preview.attachment.image
+                                      ? "📷 Photo"
+                                      : `📎 ${preview.attachment.name}`
+                                    : "Message")
+                              : "";
+
+                          return (
+                            <li key={room.name}>
+                              <button
+                                type="button"
+                                data-chat-selection-row="home"
+                                onClick={() => {
+                                  if (homeLongPress.current.fired) {
+                                    homeLongPress.current.fired = false;
+                                    return;
+                                  }
+                                  if (chatActionTarget) {
+                                    setChatActionTarget(null);
+                                    return;
+                                  }
+                                  joinRoom(room);
+                                }}
+                                onPointerDown={(event) =>
+                                  beginHomeLongPress(room, event)
+                                }
+                                onPointerMove={moveHomeLongPress}
+                                onPointerUp={endHomeLongPress}
+                                onPointerLeave={endHomeLongPress}
+                                onPointerCancel={endHomeLongPress}
+                                onContextMenu={(event) => {
+                                  event.preventDefault();
+                                  endHomeLongPress();
+                                  if (!room.kicked) {
+                                    homeLongPress.current.fired = true;
+                                    setChatActionTarget({
+                                      ...room,
+                                      source: "home",
+                                    });
+                                  }
+                                }}
+                                className={`group flex min-h-[68px] w-full items-center gap-2.5 rounded-xl bg-ink-900/[0.025] px-2.5 py-2.5 text-left transition-all duration-200 hover:bg-ink-900/[0.05] active:scale-[0.99] dark:bg-white/[0.03] dark:hover:bg-white/[0.1] ${chatActionTarget?.source === "home" && chatActionTarget.name === room.name ? "ring-2 ring-iris-500" : ""}`}
+                              >
+                                <span className="relative flex shrink-0">
+                                  {direct ? (
+                                    <Avatar
+                                      name={
+                                        room.peerUsername || room.displayName
+                                      }
+                                      avatar={room.peerAvatar}
+                                      size={44}
+                                    />
+                                  ) : (
+                                    <RoomIcon icon={room.icon} size={44} />
+                                  )}
+                                </span>
+
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">
+                                      {chatTitle(room)}
+                                    </span>
+                                    {preview?.timestamp && (
+                                      <span
+                                        className={`shrink-0 text-[11px] ${room.unreadCount > 0 ? "font-semibold text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-500"}`}
+                                      >
+                                        {formatTime(preview.timestamp)}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="mt-0.5 flex min-w-0 items-center gap-2">
+                                    <span className="min-w-0 flex-1 truncate text-[13px] leading-5 text-ink-600/80 dark:text-neutral-400">
+                                      {subtitle}
+                                    </span>
+                                    {(room.pinned || room.muted) && (
+                                      <span className="inline-flex shrink-0 items-center gap-1 text-ink-500 dark:text-neutral-400">
+                                        {room.pinned && (
+                                          <LuPin
+                                            size={13}
+                                            aria-label="Pinned chat"
+                                            title="Pinned chat"
+                                          />
+                                        )}
+                                        {room.muted && (
+                                          <FiBellOff
+                                            size={13}
+                                            aria-label="Muted notifications"
+                                            title="Muted notifications"
+                                          />
+                                        )}
+                                      </span>
+                                    )}
+                                    {(room.unreadCount || 0) > 0 && (
+                                      <span className="grid h-5 min-w-5 place-items-center rounded-full bg-iris-600 px-1 text-[11px] font-bold text-white">
+                                        {room.unreadCount > 99
+                                          ? "99+"
+                                          : room.unreadCount}
+                                      </span>
+                                    )}
+                                  </span>
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      !roomsLoadError && (
+                        <div className="px-6 py-14 text-center">
+                          <p className="text-sm text-ink-600 dark:text-neutral-400">
+                            {homeFilter === "groups"
+                              ? "No groups yet"
+                              : homeFilter === "unread"
+                                ? "No unread chats"
+                                : "No chats yet"}
+                          </p>
+                        </div>
+                      )
+                    )}
+                  </section>
+                </div>
+              </main>
+              <nav
+                ref={quickActionsRef}
+                aria-label="Quick actions"
+                className="absolute bottom-[calc(var(--safe-bottom)+3rem)] right-5 z-20 sm:right-6"
+              >
+                {quickActionsOpen && (
+                  <div className="absolute bottom-full right-0 mb-3 flex flex-col items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDirectUsername("");
+                        setDirectLookup(null);
+                        setShowDirectMessage(true);
+                        setQuickActionsOpen(false);
+                      }}
+                      aria-label="New direct chat"
+                      title="New direct chat"
+                      className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#7DD3FC] to-[#6A8DFF] text-[#102747] shadow-[0_6px_18px_rgba(40,99,184,0.28)] transition hover:brightness-105 active:scale-95 sm:h-[52px] sm:w-[52px]"
+                    >
+                      <FiMessageCircle size={21} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCreate(true);
+                        setQuickActionsOpen(false);
+                      }}
+                      aria-label="Create group"
+                      title="Create group"
+                      className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#7DD3FC] to-[#6A8DFF] text-[#102747] shadow-[0_6px_18px_rgba(40,99,184,0.28)] transition hover:brightness-105 active:scale-95 sm:h-[52px] sm:w-[52px]"
+                    >
+                      <FiUsers size={21} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowJoinPrivate(true);
+                        setQuickActionsOpen(false);
+                      }}
+                      aria-label="Join group with ID"
+                      title="Join group with ID"
+                      className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-[#7DD3FC] to-[#6A8DFF] text-[#102747] shadow-[0_6px_18px_rgba(40,99,184,0.28)] transition hover:brightness-105 active:scale-95 sm:h-[52px] sm:w-[52px]"
+                    >
+                      <FiLogIn size={21} />
+                    </button>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setQuickActionsOpen((open) => !open)}
+                  aria-label={
+                    quickActionsOpen
+                      ? "Close quick actions"
+                      : "Open quick actions"
+                  }
+                  aria-expanded={quickActionsOpen}
+                  title="New chat or group"
+                  className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-[#7DD3FC] to-[#6A8DFF] text-[#102747] shadow-[0_10px_26px_rgba(40,99,184,0.3)] transition hover:brightness-105 active:scale-95"
+                >
+                  {quickActionsOpen ? (
+                    <FiX size={22} />
+                  ) : (
+                    <BsFillChatLeftDotsFill size={25} />
                   )}
-                </section>
-              </div>
-            </main>
+                </button>
+              </nav>
+            </div>
           )}
         </div>
       </section>
 
       {/* Modals */}
-      {groupMember && <Modal hideHeader hideCloseButton title="Member profile" onClose={() => setGroupMember(null)}><RoomMemberPage key={`${groupMember.room}:${groupMember.id}`} compact initialProfile={groupMember.profile} initialRoom={groupMember.roomDetails} initialViewerAdmin={rooms.find((room) => room.name === groupMember.room)?.isAdmin} userId={groupMember.id} roomName={groupMember.room} viewerId={user?.id} token={token} onBack={() => setGroupMember(null)} onChanged={loadRooms} onDirectMessage={async (profile) => {
-        const data = await apiFetch(`/api/users/lookup?username=${encodeURIComponent(profile.username)}`, { token });
-        if (String(data.user?.id) !== String(profile.id)) throw new Error("This username changed. Please open the member profile again.");
-        if (data.status === "accepted") await startDirectMessage(data.user.username, data.user.id);
-        else { setGroupMember(null); setDirectUsername(data.user.username); setDirectLookup(data); setShowDirectMessage(true); }
-      }} /></Modal>}
+      {groupMember && (
+        <Modal
+          hideHeader
+          hideCloseButton
+          title="Member profile"
+          onClose={() => setGroupMember(null)}
+        >
+          <RoomMemberPage
+            key={`${groupMember.room}:${groupMember.id}`}
+            compact
+            initialProfile={groupMember.profile}
+            initialRoom={groupMember.roomDetails}
+            initialViewerAdmin={
+              rooms.find((room) => room.name === groupMember.room)?.isAdmin
+            }
+            userId={groupMember.id}
+            roomName={groupMember.room}
+            viewerId={user?.id}
+            token={token}
+            onBack={() => setGroupMember(null)}
+            onChanged={loadRooms}
+            onDirectMessage={async (profile) => {
+              const data = await apiFetch(
+                `/api/users/lookup?username=${encodeURIComponent(profile.username)}`,
+                { token },
+              );
+              if (String(data.user?.id) !== String(profile.id))
+                throw new Error(
+                  "This username changed. Please open the member profile again.",
+                );
+              if (data.status === "accepted")
+                await startDirectMessage(data.user.username, data.user.id);
+              else {
+                setGroupMember(null);
+                setDirectUsername(data.user.username);
+                setDirectLookup(data);
+                setShowDirectMessage(true);
+              }
+            }}
+          />
+        </Modal>
+      )}
       {showCreate && (
         <CreatePrivateRoomModal
           createPrivateRoom={createPrivateRoom}
@@ -2207,7 +3662,6 @@ function Chat({
         />
       )}
 
-
       {showDirectMessage && (
         <DirectMessageModal
           token={token}
@@ -2217,38 +3671,146 @@ function Chat({
           onClose={() => setShowDirectMessage(false)}
         />
       )}
-      {showRequests && <MessageRequestsModal requests={messageRequests} loading={requestsLoading} error={requestsError} busy={requestBusy} initialTab={requestsInitialTab} onRetry={loadRequests} onAction={respondToRequest} onClose={() => setShowRequests(false)} />}
-      {forwardingMessage && <ForwardMessageModal rooms={rooms} busy={forwardBusy} onForward={forwardMessage} onClose={() => { if (!forwardBusy) setForwardingMessage(null); }} />}
+      {forwardingMessage && (
+        <ForwardMessageModal
+          rooms={rooms}
+          busy={forwardBusy}
+          onForward={forwardMessage}
+          onClose={() => {
+            if (!forwardBusy) setForwardingMessage(null);
+          }}
+        />
+      )}
 
-
-
-      {roomConfirmation && <ConfirmationDialog title={roomConfirmation.type === "clear" ? "Clear chat?" : "Leave group?"} confirmLabel={roomConfirmation.type === "clear" ? "Clear chat" : "Leave group"} busyLabel={roomConfirmation.type === "clear" ? "Clearing…" : "Leaving…"} busy={confirmingRoomAction} error={roomConfirmationError} icon={roomConfirmation.type} onConfirm={confirmRoomAction} onClose={() => { if (!confirmingRoomAction) setRoomConfirmation(null); }}>
-        {roomConfirmation.type === "clear" ? <p>Clear your messages in <strong>{chatTitle(roomConfirmation.room)}</strong>? The chat stays. Others keep their messages.</p> : <><p>Leave <strong>{chatTitle(roomConfirmation.room)}</strong>? Your history will be cleared. Others keep theirs.</p>{roomConfirmation.isOwner && <p className="mt-2">Ownership passes to another admin or member.</p>}</>}
-      </ConfirmationDialog>}
+      {roomConfirmation && (
+        <ConfirmationDialog
+          title={
+            roomConfirmation.type === "clear" ? "Clear chat?" : "Leave group?"
+          }
+          confirmLabel={
+            roomConfirmation.type === "clear" ? "Clear chat" : "Leave group"
+          }
+          busyLabel={
+            roomConfirmation.type === "clear" ? "Clearing…" : "Leaving…"
+          }
+          busy={confirmingRoomAction}
+          error={roomConfirmationError}
+          icon={roomConfirmation.type}
+          onConfirm={confirmRoomAction}
+          onClose={() => {
+            if (!confirmingRoomAction) setRoomConfirmation(null);
+          }}
+        >
+          {roomConfirmation.type === "clear" ? (
+            <p>
+              Clear your messages in{" "}
+              <strong>{chatTitle(roomConfirmation.room)}</strong>? The chat
+              stays. Others keep their messages.
+            </p>
+          ) : (
+            <>
+              <p>
+                Leave <strong>{chatTitle(roomConfirmation.room)}</strong>? Your
+                history will be cleared. Others keep theirs.
+              </p>
+              {roomConfirmation.isOwner && (
+                <p className="mt-2">
+                  Ownership passes to another admin or member.
+                </p>
+              )}
+            </>
+          )}
+        </ConfirmationDialog>
+      )}
 
       {clearHistoryTarget && (
-        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 dialog-inset sm:items-center" role="dialog" aria-modal="true" aria-labelledby="clear-history-title">
-          <button type="button" disabled={deletingChatForMe} className="absolute inset-0" aria-label="Cancel deleting chat" onClick={() => setClearHistoryTarget(null)} />
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 dialog-inset sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-history-title"
+        >
+          <button
+            type="button"
+            disabled={deletingChatForMe}
+            className="absolute inset-0"
+            aria-label="Cancel deleting chat"
+            onClick={() => setClearHistoryTarget(null)}
+          />
           <section className="relative max-h-full w-full max-w-sm overflow-y-auto rounded-3xl border border-fog-200 bg-white p-4 shadow-2xl sm:p-6 dark:border-white/10 dark:bg-coal-raised">
-            <h2 id="clear-history-title" className="font-display text-lg font-bold text-ink-900 dark:text-white">Delete this chat?</h2>
+            <h2
+              id="clear-history-title"
+              className="font-display text-lg font-bold text-ink-900 dark:text-white"
+            >
+              Delete this chat?
+            </h2>
             <p className="mt-2 text-sm leading-6 text-ink-600 dark:text-neutral-300">
-              Delete <span className="font-semibold text-ink-800 dark:text-white">{chatTitle(clearHistoryTarget)}</span> for you? Others keep their messages. New messages bring the chat back.
+              Delete{" "}
+              <span className="font-semibold text-ink-800 dark:text-white">
+                {chatTitle(clearHistoryTarget)}
+              </span>{" "}
+              for you? Others keep their messages. New messages bring the chat
+              back.
             </p>
             <div className="mt-6 flex items-center justify-end gap-3">
-              <button type="button" disabled={deletingChatForMe} onClick={() => setClearHistoryTarget(null)} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 transition hover:bg-fog-100 disabled:opacity-50 dark:text-neutral-200 dark:hover:bg-white/10">Cancel</button>
-              <button type="button" disabled={deletingChatForMe} onClick={clearHistory} className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-50">{deletingChatForMe ? "Deleting…" : "Delete chat"}</button>
+              <button
+                type="button"
+                disabled={deletingChatForMe}
+                onClick={() => setClearHistoryTarget(null)}
+                className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 transition hover:bg-fog-100 disabled:opacity-50 dark:text-neutral-200 dark:hover:bg-white/10"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingChatForMe}
+                onClick={clearHistory}
+                className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-50"
+              >
+                {deletingChatForMe ? "Deleting…" : "Delete chat"}
+              </button>
             </div>
           </section>
         </div>
       )}
       {deleteHistoryTarget && (
-        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 dialog-inset sm:items-center" role="dialog" aria-modal="true" aria-labelledby="delete-history-title">
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 dialog-inset sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-history-title"
+        >
           <section className="relative max-h-full w-full max-w-sm overflow-y-auto rounded-3xl border border-fog-200 bg-white p-4 shadow-2xl sm:p-6 dark:border-white/10 dark:bg-coal-raised">
-            <h2 id="delete-history-title" className="font-display text-lg font-bold text-ink-900 dark:text-white">Delete chat history for everyone?</h2>
-            <p className="mt-2 text-sm leading-6 text-ink-600 dark:text-neutral-300">Permanently delete all messages and files in <span className="font-semibold text-ink-800 dark:text-white">{chatTitle(deleteHistoryTarget)}</span> for everyone? The chat stays. This cannot be undone.</p>
+            <h2
+              id="delete-history-title"
+              className="font-display text-lg font-bold text-ink-900 dark:text-white"
+            >
+              Delete chat history for everyone?
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-ink-600 dark:text-neutral-300">
+              Permanently delete all messages and files in{" "}
+              <span className="font-semibold text-ink-800 dark:text-white">
+                {chatTitle(deleteHistoryTarget)}
+              </span>{" "}
+              for everyone? The chat stays. This cannot be undone.
+            </p>
             <div className="mt-6 flex items-center justify-end gap-3">
-              <button type="button" disabled={deletingHistory} onClick={() => setDeleteHistoryTarget(null)} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 hover:bg-fog-100 disabled:opacity-50 dark:text-neutral-200 dark:hover:bg-white/10">Cancel</button>
-              <button type="button" disabled={deletingHistory} onClick={deleteHistoryForEveryone} className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">{deletingHistory ? "Deleting…" : "Delete for everyone"}</button>
+              <button
+                type="button"
+                disabled={deletingHistory}
+                onClick={() => setDeleteHistoryTarget(null)}
+                className="rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-700 hover:bg-fog-100 disabled:opacity-50 dark:text-neutral-200 dark:hover:bg-white/10"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingHistory}
+                onClick={deleteHistoryForEveryone}
+                className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deletingHistory ? "Deleting…" : "Delete for everyone"}
+              </button>
             </div>
           </section>
         </div>

@@ -1,9 +1,7 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useCallback, useRef } from "react";
 import { Capacitor, SystemBars, SystemBarsStyle } from "@capacitor/core";
 import { FiArrowDown, FiDownload } from "react-icons/fi";
 import logo from "./images/logo.svg";
-import Chat from "./components/Chat";
-import LoginForm from "./components/LoginForm";
 import LoadingScreen from "./components/LoadingScreen";
 import ConfirmationProvider from "./utility/ConfirmationProvider";
 import { notify, Toaster, isRetryable } from "./lib/notify";
@@ -12,12 +10,17 @@ import { apiFetch } from "./lib/api";
 import { firebaseAuth } from "./lib/firebaseAuth";
 import { onIdTokenChanged, signOut } from "firebase/auth";
 import { removePushNotifications, requestPushPermission } from "./lib/pushNotifications";
-import { currentSessionToken, isFirebaseToken } from "./lib/sessionToken";
+import { isFirebaseToken } from "./lib/sessionToken";
+import { clearCachedHistory } from "./lib/historyCache";
 import {
   addUpdateProgressListener,
   checkForAndroidUpdate,
   downloadAndInstallAndroidUpdate,
 } from "./lib/appUpdater";
+
+const loadChat = () => import("./components/Chat");
+const Chat = lazy(loadChat);
+const LoginForm = lazy(() => import("./components/LoginForm"));
 
 function initialTheme() {
   const saved = localStorage.getItem("whisperTheme");
@@ -40,6 +43,9 @@ function App() {
       return null;
     }
   });
+  useEffect(() => {
+    if (session?.token) loadChat().catch(() => { /* Suspense will retry if the chunk is unavailable. */ });
+  }, [session?.token]);
   const [androidUpdate, setAndroidUpdate] = useState(null);
   const [restoringSession, setRestoringSession] = useState(() => isFirebaseToken(session?.token));
   const authEpoch = useRef(0);
@@ -50,6 +56,7 @@ function App() {
     const logoutEpoch = authEpoch.current;
     const token = session?.token;
     const firebaseUser = firebaseAuth.currentUser;
+    clearCachedHistory(session?.user?.id);
     localStorage.removeItem("whisperSession");
     localStorage.removeItem("whisperProfiles"); // cached avatars/rooms belong to the signed-out user
     localStorage.removeItem("whisperRooms");
@@ -58,7 +65,7 @@ function App() {
     const finishLogout = () => { if (authEpoch.current === logoutEpoch && firebaseAuth.currentUser === firebaseUser) signOut(firebaseAuth).catch(() => {}); };
     if (token) removePushNotifications(token).catch((error) => console.error("Push logout cleanup failed:", error)).finally(() => apiFetch("/api/users/logout", { method: "POST", token }).catch(() => {})).finally(finishLogout);
     else finishLogout();
-  }, [session?.token]);
+  }, [session?.token, session?.user?.id]);
 
   const handleLogin = (data) => {
     authEpoch.current++;
@@ -118,9 +125,8 @@ function App() {
   useEffect(() => {
     if (!restoringSession) return undefined;
     let active = true;
-    const savedToken = session?.token;
-    const timer = setTimeout(() => { if (active) setRestoringSession(false); }, 8000);
-    currentSessionToken(savedToken).catch(() => { /* A connection failure must not discard the saved login. */ }).finally(() => { if (active) setRestoringSession(false); });
+    const timer = setTimeout(() => { if (active) setRestoringSession(false); }, 1200);
+    firebaseAuth.authStateReady().catch(() => { /* Keep the saved session if local restoration fails. */ }).finally(() => { if (active) setRestoringSession(false); });
     return () => { active = false; clearTimeout(timer); };
   }, [restoringSession, session?.token]);
   useEffect(() => {
@@ -240,7 +246,7 @@ function App() {
 
   return (
     <ConfirmationProvider>
-      {screen}
+      <Suspense fallback={<LoadingScreen />}>{screen}</Suspense>
       {androidUpdate && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-ink-950/45 dialog-inset backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="update-title">
           <section className="scroll-thin max-h-full w-full max-w-sm overflow-y-auto rounded-3xl border border-fog-200 bg-white p-5 text-ink-900 shadow-2xl dark:border-white/10 dark:bg-coal-raised dark:text-white sm:p-6">

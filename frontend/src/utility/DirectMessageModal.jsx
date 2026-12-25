@@ -13,6 +13,18 @@ export default function DirectMessageModal({ token, initialUsername = "", initia
   const [busy, setBusy] = useState(false);
   const sequence = useRef(0);
   useEffect(() => () => { sequence.current++; }, []);
+  useEffect(() => {
+    const name = initialUsername.trim().replace(/^@/, "").toLowerCase();
+    if (initialResult || !/^[a-z0-9_]{3,24}$/.test(name)) return undefined;
+    const sequenceRef = sequence;
+    const request = ++sequence.current;
+    setBusy(true);
+    apiFetch(`/api/users/lookup?username=${encodeURIComponent(name)}`, { token })
+      .then((data) => { if (request === sequence.current) setResult(data); })
+      .catch((err) => { if (request === sequence.current) setError(err.message || "Couldn't find this user."); })
+      .finally(() => { if (request === sequence.current) setBusy(false); });
+    return () => { sequenceRef.current++; };
+  }, [initialUsername, initialResult, token]);
 
   const findUser = async () => {
     const name = username.trim().replace(/^@/, "").toLowerCase();

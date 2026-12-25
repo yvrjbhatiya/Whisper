@@ -1,0 +1,37 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const mongoose = require("mongoose");
+const Room = require("../models/Room");
+const Message = require("../models/Message");
+const { searchMessages } = require("../controllers/messageController");
+
+test("message search respects accessible rooms, hidden history and stable pagination", async (t) => {
+  const originalRoomFind = Room.find;
+  const originalMessageFind = Message.find;
+  t.after(() => { Room.find = originalRoomFind; Message.find = originalMessageFind; });
+  let roomQuery, messageQuery, order, limit;
+  Room.find = (query) => { roomQuery = query; return { select() { return this; }, lean: async () => [{ roomName: "dm-allowed" }] }; };
+  const rows = Array.from({ length: 51 }, (_, index) => ({ _id: new mongoose.Types.ObjectId(), room: "dm-allowed", text: "hlo", timestamp: new Date(1700000000000 - index * 1000) }));
+  Message.find = (query) => { messageQuery = query; return { select() { return this; }, sort(value) { order = value; return this; }, limit(value) { limit = value; return this; }, lean: async () => rows }; };
+  const userId = new mongoose.Types.ObjectId();
+  const hidden = new mongoose.Types.ObjectId();
+  const clearedAt = new Date("2024-01-01T00:00:00Z");
+  const req = { query: { q: "hlo.*" }, user: { _id: userId, hiddenMessages: [hidden], clearedRooms: [{ room: "dm-allowed", clearedAt }] } };
+  const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(value) { this.value = value; return this; } };
+  await searchMessages(req, res);
+  assert.equal(String(roomQuery.members), String(userId));
+  assert.deepEqual(messageQuery.$and[0].$or[0], { room: "dm-allowed", timestamp: { $gt: clearedAt } });
+  assert.deepEqual(messageQuery._id.$nin, [hidden]);
+  assert.equal(messageQuery.text.$regex, "hlo\\.\\*");
+  assert.deepEqual(order, { timestamp: -1, _id: -1 });
+  assert.equal(limit, 51);
+  assert.equal(res.value.messages.length, 50);
+  assert.equal(res.value.nextCursor, `${rows[49].timestamp.toISOString()}|${rows[49]._id}`);
+  req.query.before = res.value.nextCursor;
+  await searchMessages(req, res);
+  assert.equal(messageQuery.$and[1].$or[0].timestamp.$lt.getTime(), rows[49].timestamp.getTime());
+  assert.equal(String(messageQuery.$and[1].$or[1]._id.$lt), String(rows[49]._id));
+  req.query.before = "invalid";
+  await searchMessages(req, res);
+  assert.equal(res.statusCode, 400);
+});
