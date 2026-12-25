@@ -101,8 +101,9 @@ function Chat({
   user,
   token,
   onProfileChange,
-  isDarkTheme,
   toggleTheme,
+  themeMode,
+  setThemeMode,
   onCheckUpdate,
   onLogout,
 }) {
@@ -2620,7 +2621,7 @@ function Chat({
       <section className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden">
         {/* STICKY NAVIGATION HEADER */}
         <header
-          className={`safe-t sticky top-0 ${messageSelection ? "z-[60]" : "z-30"} flex min-h-[calc(60px+var(--safe-top))] shrink-0 items-center justify-between gap-2 border-b border-fog-200 bg-white/95 page-gutter backdrop-blur-xl dark:border-white/10 dark:bg-coal-header sm:gap-3`}
+          className={`safe-t sticky top-0 ${messageSelection ? "z-[60]" : "z-30"} flex min-h-[calc(60px+var(--safe-top))] shrink-0 items-center justify-between gap-2 page-gutter sm:gap-3 ${!currentRoom && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage ? "border-b border-transparent bg-transparent backdrop-blur-none dark:border-transparent dark:bg-transparent" : "border-b border-fog-200 bg-white/95 backdrop-blur-xl dark:border-white/10 dark:bg-coal-header"}`}
         >
           {chatActionTarget?.source === "home" && selectedChat ? (
             <ChatSelectionBar room={selectedChat} {...chatSelectionActions} />
@@ -3118,8 +3119,9 @@ function Chat({
               onSave={onProfileChange}
               onProfile={() => setShowProfile(true)}
               onLogout={onLogout}
-              isDarkTheme={isDarkTheme}
               toggleTheme={toggleTheme}
+              themeMode={themeMode}
+              setThemeMode={setThemeMode}
               onCheckUpdate={onCheckUpdate}
               section={settingsSection}
               setSection={setSettingsSection}
@@ -3364,7 +3366,7 @@ function Chat({
                           role="tab"
                           aria-selected={selected}
                           onClick={() => setHomeFilter(id)}
-                          className={`relative inline-flex min-h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full border px-2.5 py-2 text-[13px] font-semibold transition-all sm:px-4 sm:text-sm ${
+                          className={`relative inline-flex min-h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full border px-2 py-1.5 text-xs font-semibold transition-all sm:px-3 sm:text-[13px] ${
                             selected
                               ? "border-iris-500 bg-iris-500/10 text-iris-700 dark:text-iris-300"
                               : "border-fog-200 bg-white text-ink-600 hover:border-iris-300 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-300"
@@ -3401,7 +3403,7 @@ function Chat({
                       </p>
                     )}
                     {homeRooms.length ? (
-                      <ul className="space-y-2">
+                      <ul className="space-y-1.5">
                         {homeRooms.map((room) => {
                           const direct = isDirectRoom(room);
                           const preview = roomPreviews[room.name];
@@ -3536,7 +3538,7 @@ function Chat({
               <nav
                 ref={quickActionsRef}
                 aria-label="Quick actions"
-                className="absolute bottom-[calc(var(--safe-bottom)+3rem)] right-5 z-20 sm:right-6"
+                className="absolute bottom-[calc(var(--safe-bottom)+5rem)] right-7 z-20 sm:right-6"
               >
                 {quickActionsOpen && (
                   <div className="absolute bottom-full right-0 mb-3 flex flex-col items-center gap-2.5">
@@ -3823,8 +3825,9 @@ Chat.propTypes = {
   user: PropTypes.object,
   token: PropTypes.string,
   onProfileChange: PropTypes.func,
-  isDarkTheme: PropTypes.bool,
   toggleTheme: PropTypes.func,
+  themeMode: PropTypes.string,
+  setThemeMode: PropTypes.func,
   onCheckUpdate: PropTypes.func,
   onLogout: PropTypes.func,
 };

@@ -22,9 +22,12 @@ const loadChat = () => import("./components/Chat");
 const Chat = lazy(loadChat);
 const LoginForm = lazy(() => import("./components/LoginForm"));
 
-function initialTheme() {
-  const saved = localStorage.getItem("whisperTheme");
-  if (saved === "dark" || saved === "light") return saved === "dark";
+function initialThemeMode() {
+  const saved = localStorage.getItem("whisperThemeMode");
+  return saved === "dark" || saved === "light" ? saved : "system";
+}
+
+function systemIsDark() {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches || false;
 }
 
@@ -34,7 +37,11 @@ function App() {
     try { localStorage.removeItem("whisperRememberedUser"); } catch { /* Storage may be unavailable. */ }
     requestPushPermission().catch((error) => console.error("Notification permission unavailable:", error));
   }, []);
-  const [isDarkTheme, setIsDarkTheme] = useState(initialTheme);
+  const [themeMode, setThemeMode] = useState(initialThemeMode);
+  const [isDarkTheme, setIsDarkTheme] = useState(() => {
+    const mode = initialThemeMode();
+    return mode === "dark" ? true : mode === "light" ? false : systemIsDark();
+  });
   const [session, setSession] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("whisperSession"));
@@ -73,9 +80,25 @@ function App() {
     setSession(data);
   };
 
-  const toggleTheme = () => {
-    setIsDarkTheme((prev) => !prev);
-  };
+  const toggleTheme = () => setThemeMode(isDarkTheme ? "light" : "dark");
+
+  useEffect(() => {
+    localStorage.setItem("whisperThemeMode", themeMode);
+    if (themeMode !== "system") {
+      setIsDarkTheme(themeMode === "dark");
+      return undefined;
+    }
+    const query = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!query) return undefined;
+    const syncTheme = () => setIsDarkTheme(query.matches);
+    syncTheme();
+    query.addEventListener?.("change", syncTheme);
+    document.addEventListener("visibilitychange", syncTheme);
+    return () => {
+      query.removeEventListener?.("change", syncTheme);
+      document.removeEventListener("visibilitychange", syncTheme);
+    };
+  }, [themeMode]);
 
   // Firebase renews ID tokens in the background. Keep the token supplied to
   // Whisper's API in sync, and restore a Firebase session after an app restart.
@@ -229,6 +252,8 @@ function App() {
       onProfileChange={handleProfileChange}
       isDarkTheme={isDarkTheme}
       toggleTheme={toggleTheme}
+      themeMode={themeMode}
+      setThemeMode={setThemeMode}
       onCheckUpdate={async () => {
         const update = await checkForAndroidUpdate();
         if (update) setAndroidUpdate(update);

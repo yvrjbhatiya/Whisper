@@ -27,7 +27,7 @@ export default function ReplyPreview({ reply, original, accountId, mine, onJump 
   const Icon = image ? FiImage : file ? FiFileText : voice ? FiMic : null;
   const text = deleted ? "Message deleted" : image ? original.text || "Photo" : file ? original.text || original.attachment.name || "File" : voice ? "Voice message" : reply.text || "Message";
   return <div role="button" tabIndex={0} data-reply-swipe="true" onClick={(event) => { event.stopPropagation(); onJump?.(reply.id); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); onJump?.(reply.id); } }} aria-label={`Jump to quoted message: ${text}`} className={`mb-1 flex w-full min-w-0 max-w-full cursor-pointer overflow-hidden rounded-[10px] border-l-[3px] transition hover:brightness-95 ${mine ? "border-iris-300 bg-black/15" : "border-iris-500 bg-fog-100 dark:bg-black/25"}`}>
-    <div className="min-w-0 flex-1 px-2 py-1 text-xs">
+    <div className="min-w-0 flex-1 px-1 py-1 text-xs">
       {!deleted && reply.user && <span className={`block truncate font-bold ${mine ? "text-white" : "text-iris-600 dark:text-iris-300"}`}>{reply.user}</span>}
       <span className="mt-0.5 flex min-w-0 items-center gap-1 opacity-80">{Icon && <Icon className="shrink-0" size={13} />}<span className="truncate">{text}</span></span>
     </div>

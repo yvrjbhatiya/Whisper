@@ -70,8 +70,9 @@ export default function SettingsPage({
   onSave,
   onProfile,
   onLogout,
-  isDarkTheme,
   toggleTheme,
+  themeMode = "system",
+  setThemeMode,
   onCheckUpdate,
   section,
   setSection,
@@ -418,16 +419,21 @@ export default function SettingsPage({
                 <p className={muted}>Choose a theme.</p>
                 <div className="space-y-1 rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
                   {[
-                    ["Light", "Light theme", false, FiSun],
-                    ["Dark", "Dark theme", true, FiMoon],
-                  ].map(([label, description, dark, Icon]) => {
-                    const selected = isDarkTheme === dark;
+                    ["System", "Use device theme", "system", FiMonitor],
+                    ["Light", "Light theme", "light", FiSun],
+                    ["Dark", "Dark theme", "dark", FiMoon],
+                  ].map(([label, description, mode, Icon]) => {
+                    const dark = mode === "dark";
+                    const selected = themeMode === mode;
                     return (
                       <button
                         key={label}
                         type="button"
                         aria-pressed={selected}
-                        onClick={() => { if (!selected) toggleTheme(); }}
+                        onClick={() => {
+                          if (setThemeMode) setThemeMode(mode);
+                          else if (!selected && mode !== "system") toggleTheme();
+                        }}
                         className={`flex min-h-[64px] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition sm:px-4 ${selected ? "bg-fog-50 dark:bg-white/5" : "hover:bg-fog-100 dark:hover:bg-white/5"}`}
                       >
                         <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${dark ? "bg-ink-950 text-white" : "bg-fog-100 text-iris-600"}`}>

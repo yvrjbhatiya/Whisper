@@ -255,6 +255,16 @@ function Messages({
   }, [selected]);
 
   useEffect(() => {
+    if (selected?.mode !== "reactions") return undefined;
+    const closePickerOutside = (event) => {
+      if (event.target.closest?.("[data-reaction-picker]")) return;
+      setSelected(null);
+    };
+    document.addEventListener("pointerdown", closePickerOutside, true);
+    return () => document.removeEventListener("pointerdown", closePickerOutside, true);
+  }, [selected?.mode]);
+
+  useEffect(() => {
     if (!selectedMessageIds.length) return undefined;
     const close = () => { setSelectedMessageIds([]); setSelected(null); };
     window.__whisperCloseMessageSelection = close;
@@ -300,7 +310,7 @@ function Messages({
       Math.hypot(
         event.clientX - pressRef.current.x,
         event.clientY - pressRef.current.y,
-      ) > 10
+      ) > (event.pointerType === "touch" ? 18 : 10)
     )
       clearTimeout(pressRef.current.timer);
   };
@@ -548,9 +558,15 @@ function Messages({
                   {/* Message row */}
                   <div
                     data-day-label={currentDay}
+                    onClick={(event) => {
+                      const id = String(msg._id);
+                      if (event.target.closest?.("[data-message-bubble]") || !selectedMessageIds.includes(id)) return;
+                      setSelectedMessageIds((previous) => previous.filter((selectedId) => selectedId !== id));
+                      setSelected(null);
+                    }}
                     className={`group flex w-full items-start gap-1.5 sm:gap-2 ${
                       mine ? "justify-end" : "justify-start"
-                    } ${showDay ? "mt-0" : groupedWithPrev ? "mt-1" : "mt-3"}`}
+                    } ${selectedMessageIds.includes(String(msg._id)) ? "rounded-xl bg-[#7DD3FC]/20 dark:bg-[#6A8DFF]/20" : ""} ${showDay ? "mt-0" : groupedWithPrev ? "mt-1" : "mt-3"}`}
                   >
                     {/* Incoming avatar */}
                     {!mine && !isDirect && (
@@ -584,7 +600,8 @@ function Messages({
                       {/* Deleted message */}
                       {msg.deleted ? (
                         <div
-                          className={`flex max-w-full flex-col border border-dashed px-2.5 py-1.5 text-sm ${bubbleShape} ${
+                          data-message-bubble="true"
+                          className={`flex max-w-full flex-col border border-dashed px-1.5 py-1.5 text-sm ${bubbleShape} ${
                             mine
                               ? "border-white/40 bg-iris-600 text-white/90"
                               : "border-fog-300 bg-fog-100/80 text-ink-600/75 dark:border-white/15 dark:bg-white/[0.06] dark:text-neutral-300/80"
@@ -619,6 +636,7 @@ function Messages({
                         <SwipeToReply disabled={Boolean(msg.pendingState || selectedMessageIds.length)} onReply={() => onReply?.(msg)} onSwipeStart={() => clearTimeout(pressRef.current.timer)} canReply={() => !pressRef.current.fired}>
                         <div
                           role="button"
+                          data-message-bubble="true"
                           tabIndex={0}
                           onClickCapture={(event) => {
                             if (pressRef.current.fired) { event.preventDefault(); event.stopPropagation(); pressRef.current.fired = false; }
@@ -664,6 +682,7 @@ function Messages({
                             if (msg.pendingState) return;
                             clearTimeout(pressRef.current.timer);
                             pressRef.current.fired = true;
+                            setSelected({ msg, rect: e.currentTarget.getBoundingClientRect(), mode: "reactions" });
                             setSelectedMessageIds((previous) => previous.includes(String(msg._id)) ? previous : [...previous, String(msg._id)]);
                           }}
                           onClick={() => {
@@ -674,6 +693,7 @@ function Messages({
                             }
                             if (selectedMessageIds.length) {
                               setSelectedMessageIds((previous) => previous.includes(String(msg._id)) ? previous.filter((id) => id !== String(msg._id)) : [...previous, String(msg._id)]);
+                              setSelected(null);
                               return;
                             }
                             if (pressRef.current.fired) {
@@ -682,14 +702,14 @@ function Messages({
                             }
                           }}
                           title="Hold to react and select messages"
-                          className={`animate-pop relative z-[1] flex max-w-full min-w-0 flex-col text-left text-[14px] leading-[1.4] transition-colors duration-200 sm:text-[15px] ${mediaMessage ? `overflow-hidden p-1 ${!msg.attachment.mimeType?.startsWith("image/") ? "w-[260px]" : ""}` : "px-2.5 py-1.5"} ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
+                          className={`animate-pop relative z-[1] flex max-w-full min-w-0 flex-col text-left text-[14px] leading-[1.4] transition-colors duration-200 sm:text-[15px] ${mediaMessage ? `overflow-hidden p-px ${!msg.attachment.mimeType?.startsWith("image/") ? "w-[260px]" : ""}` : "px-1.5 py-1.5"} ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
                             mine
                               ? "border border-transparent bg-iris-600 text-white"
                               : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-100"
-                          } ${selectedMessageIds.includes(String(msg._id)) ? "ring-2 ring-iris-400 ring-offset-1 ring-offset-transparent" : selected && ["reactions", "picker"].includes(selected.mode) && String(selected.msg._id) === String(msg._id) ? "ring-2 ring-iris-400" : ""}`}
+                          } ${selectedMessageIds.includes(String(msg._id)) ? "shadow-[inset_0_0_0_9999px_rgba(125,211,252,0.2)] dark:shadow-[inset_0_0_0_9999px_rgba(106,141,255,0.2)]" : ""}`}
                         >
                           {msg.forwarded && (
-                            <span className={`mb-1 text-xs italic opacity-75 ${mediaMessage ? "px-2 pt-1" : ""}`}>
+                            <span className={`mb-1 text-xs italic opacity-75 ${mediaMessage ? "px-1.5 pt-1" : ""}`}>
                               Forwarded
                             </span>
                           )}
@@ -701,7 +721,7 @@ function Messages({
                                   openProfile();
                                 }
                               }}
-                              className={`mb-0.5 truncate text-xs font-bold tracking-wide ${mediaMessage ? "px-2 pt-1" : ""} ${
+                              className={`mb-0.5 truncate text-xs font-bold tracking-wide ${mediaMessage ? "px-1.5 pt-1" : ""} ${
                                 canOpenProfile
                                   ? "cursor-pointer hover:underline"
                                   : ""
@@ -732,9 +752,9 @@ function Messages({
                                 onCopy={() => onCopy(msg)}
                                 onRequestDelete={() => setDeleteTarget(msg)}
                               />
-                              {msg.text && <span className="mt-1 max-w-full px-3"><MessageText text={msg.text} mine={mine} mentionMembers={mentionMembers} onMention={onOpenProfile} highlight={search} /></span>}
+                              {msg.text && <span className="mt-1 max-w-full px-1.5"><MessageText text={msg.text} mine={mine} mentionMembers={mentionMembers} onMention={onOpenProfile} highlight={search} /></span>}
                               <span
-                                className={`mt-1 inline-flex items-center gap-1 self-end whitespace-nowrap px-3 pb-2 text-[11px] leading-none ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}
+                                className={`mt-1 inline-flex items-center gap-1 self-end whitespace-nowrap px-1.5 pb-2 text-[11px] leading-none ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}
                               >
                                 {formatTime(msg.timestamp)}
                                 {mine && <Ticks msg={msg} />}
@@ -889,7 +909,7 @@ function Messages({
               emoji: reaction.emoji,
             })),
           );
-          const below = rect.top < 110;
+          const below = rect.top < 140;
           const top = Math.max(
             8,
             Math.min(
@@ -917,7 +937,7 @@ function Messages({
 
           return (
             <div
-              className="fixed inset-0 z-50"
+              className={`fixed inset-0 z-50 ${mode === "reactions" ? "pointer-events-none" : ""}`}
               role="dialog"
               aria-modal={mode === "reactionDetails" || mode === "picker" ? "true" : undefined}
               aria-label={
@@ -935,15 +955,13 @@ function Messages({
                 if (e.key === "Escape") setSelected(null);
               }}
               onPointerDown={(e) => {
-                if (e.target === e.currentTarget)
+                if (e.target === e.currentTarget) {
                   reactionPressRef.current.fired = false;
+                  setSelected(null);
+                }
               }}
               onMouseDown={(e) => {
-                if (
-                  e.target === e.currentTarget &&
-                  !reactionPressRef.current.fired
-                )
-                  setSelected(null);
+                if (e.target === e.currentTarget) setSelected(null);
               }}
             >
               {mode === "reactionDetails" ? (
@@ -1080,7 +1098,8 @@ function Messages({
                 </div>
               ) : (
                 <div
-                  className="absolute flex max-w-[calc(100vw-1rem)] animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
+                  data-reaction-picker={mode === "reactions" ? "true" : undefined}
+                  className="pointer-events-auto absolute flex max-w-[calc(100vw-1rem)] animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
                   style={{
                     top,
                     ...(mode === "reactions" ? { left: Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.left)) } : { right }),
