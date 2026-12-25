@@ -76,7 +76,6 @@ const io = require("socket.io")(server, {
   },
 });
 app.set("io", io); // lets controllers broadcast (e.g. profile updates)
-app.set("sendPush", sendPush);
 const onlineUsers = new Map();
 const requestPending = (room) => room?.isDirect && room.requestStatus && room.requestStatus !== "accepted";
 const broadcastPresence = (userId, online, lastSeen) => io.emit("userPresence", { userId: String(userId), online, lastSeen });
@@ -120,6 +119,7 @@ const sendPush = async (room, senderId) => {
     if (expired.length) await DeviceToken.deleteMany({ token: { $in: expired } });
   } catch (error) { console.error("Push notification failed:", error.message); }
 };
+app.set("sendPush", sendPush);
 
 // Notifies every other member of a private room (they are not joined to its socket room).
 const notifyPrivateMembers = (room, message, preview, senderId) => {
