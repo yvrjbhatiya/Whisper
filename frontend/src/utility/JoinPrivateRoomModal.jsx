@@ -36,7 +36,6 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
       onClose={busy ? () => {} : onClose}
     >
       <form onSubmit={handleSubmit} className="w-full space-y-5">
-        {/* Room ID */}
         <div className="space-y-2">
           <label
             htmlFor="inviteId"
@@ -91,7 +90,6 @@ function JoinPrivateRoomModal({ token, onJoin, onClose }) {
         </div>
         </>}
 
-        {/* Actions */}
         <div className="flex gap-2 border-t border-fog-200 pt-4 dark:border-white/10">
           <button
             type="button"

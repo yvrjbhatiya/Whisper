@@ -15,6 +15,7 @@ import {
 } from "react-icons/fi";
 
 import { apiFetch } from "../lib/api";
+import { loadMessageHistory } from "../lib/messageHistory";
 import { notify } from "../lib/notify";
 import { useConfirm } from "../lib/confirmation";
 import { cachedAttachment, removeCachedAttachment } from "../lib/attachmentCache";
@@ -31,7 +32,6 @@ const muted =
 const divider =
   "border-t border-fog-200 dark:border-white/10";
 
-/* Reusable settings row */
 function SettingRow({
   icon: Icon,
   label,
@@ -103,7 +103,6 @@ function SettingRow({
   );
 }
 
-/* Empty state */
 function EmptyState({ text }) {
   return (
     <div className="px-3 py-4 text-center">
@@ -114,7 +113,6 @@ function EmptyState({ text }) {
   );
 }
 
-/* Main contact page */
 export default function ContactPage({
   userId,
   token,
@@ -146,7 +144,8 @@ export default function ContactPage({
 
   const [section, setSection] = useState("media");
   const [storageOpen, setStorageOpen] = useState(false);
-  const liveMessagesVersion = useRef(0);
+  const liveMessages = useRef(initialMessages);
+  liveMessages.current = initialMessages;
   const [, setCacheVersion] = useState(0);
 
   useEffect(() => {
@@ -161,13 +160,15 @@ export default function ContactPage({
 
   useEffect(() => {
     if (!initialMessages) return;
-    liveMessagesVersion.current++;
-    setMessages(initialMessages.filter((message) => String(message.userId) === String(userId) && !message.deleted));
+    setMessages((previous) => {
+      const rows = new Map(previous.map((message) => [String(message._id), message]));
+      for (const message of initialMessages) rows.set(String(message._id), message);
+      return [...rows.values()].filter((message) => String(message.userId) === String(userId) && !message.deleted);
+    });
     setLoading(false);
     setMediaError("");
   }, [initialMessages, userId]);
 
-  /* Load contact information */
   useEffect(() => {
     let active = true;
 
@@ -209,15 +210,15 @@ export default function ContactPage({
       });
 
     if (room?.name) {
-      const requestVersion = liveMessagesVersion.current;
-      apiFetch(
-        `/api/messages/getMessages/${encodeURIComponent(room.name)}`,
-        { token }
-      )
+      loadMessageHistory(room.name, token, { shared: 1 })
         .then((data) => {
-          if (active && liveMessagesVersion.current === requestVersion) {
+          if (active) {
+            const rows = new Map(data.map((message) => [String(message._id), message]));
+            for (const message of liveMessages.current || []) {
+              if (message.room === room.name) rows.set(String(message._id), message);
+            }
             setMessages(
-              data.filter(
+              [...rows.values()].filter(
                 (message) =>
                   String(message.userId) === String(userId) &&
                   !message.deleted
@@ -226,7 +227,7 @@ export default function ContactPage({
           }
         })
         .catch(() => {
-          if (active && liveMessagesVersion.current === requestVersion) {
+          if (active && !liveMessages.current) {
             setMediaError("Couldn't load shared items.");
           }
         })
@@ -240,11 +241,9 @@ export default function ContactPage({
     return () => {
       active = false;
     };
-    // The snapshot is only used for the first render; the request refreshes it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, token, room?.name]);
 
-  /* Shared media */
   const media = useMemo(
     () =>
       messages.filter((item) =>
@@ -253,7 +252,6 @@ export default function ContactPage({
     [messages]
   );
 
-  /* Shared documents */
   const documents = useMemo(
     () =>
       messages.filter(
@@ -264,7 +262,6 @@ export default function ContactPage({
     [messages]
   );
 
-  /* Shared links */
   const links = useMemo(
     () =>
       messages.flatMap((item) =>
@@ -278,7 +275,6 @@ export default function ContactPage({
     [messages]
   );
 
-  /* Stored files */
   const stored = useMemo(
     () =>
       messages.filter(
@@ -287,7 +283,6 @@ export default function ContactPage({
     [messages]
   );
 
-  /* Remove item for current user */
   const removeForMe = async (item) => {
     setBusy(true);
 
@@ -314,7 +309,6 @@ export default function ContactPage({
     }
   };
 
-  /* Block / unblock */
   const toggleBlock = async () => {
     if (!profile || profile.isDeleted) return;
 
@@ -365,20 +359,14 @@ export default function ContactPage({
     >
       <main className="mx-auto w-full max-w-xl page-stack">
 
-        {/* =========================
-            PROFILE CARD
-        ========================== */}
-
         <section className={`${card} card-pad`}>
 
           <div className="identity-row">
 
-            {/* Avatar */}
             <div className="identity-avatar">
               <Avatar avatar={profile?.avatar} size="100%" />
             </div>
 
-            {/* Identity */}
             <div className="min-w-0 flex-1 space-y-1">
               <h2 className="break-words font-display text-xl font-bold leading-tight tracking-tight sm:text-2xl">
                 {profile?.displayName ||
@@ -394,7 +382,6 @@ export default function ContactPage({
             </div>
           </div>
 
-          {/* About */}
           <div className={`${divider} mt-4 pt-4`}>
             <p className="mb-1.5 text-xs font-medium text-ink-500 dark:text-neutral-400">
               Bio
@@ -419,13 +406,8 @@ export default function ContactPage({
           )}
         </section>
 
-        {/* =========================
-            SHARED CONTENT
-        ========================== */}
-
         <section className={`${card} p-3 sm:p-4`}>
 
-          {/* Tabs */}
           <div
             role="tablist"
             aria-label="Shared content"
@@ -469,7 +451,6 @@ export default function ContactPage({
             ))}
           </div>
 
-          {/* Shared content body */}
           <div role="tabpanel" className="mt-3">
 
             {loading ? (
@@ -497,7 +478,6 @@ export default function ContactPage({
               </p>
             ) : section === "media" ? (
 
-              /* Media gallery */
               media.length ? (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {media.map((item) => (
@@ -525,7 +505,6 @@ export default function ContactPage({
 
             ) : section === "docs" ? (
 
-              /* Documents */
               documents.length ? (
                 <div className="space-y-2">
                   {documents.map((item) => (
@@ -550,7 +529,6 @@ export default function ContactPage({
 
             ) : (
 
-              /* Links */
               links.length ? (
                 <ul className="space-y-1">
                   {links.map((item, index) => (
@@ -589,10 +567,6 @@ export default function ContactPage({
               )
             )}
           </div>
-
-          {/* =========================
-              STORAGE MANAGEMENT
-          ========================== */}
 
           <div className={`${divider} mt-3 pt-2`}>
 
@@ -705,10 +679,6 @@ export default function ContactPage({
           </div>
         </section>
 
-        {/* =========================
-            CHAT SETTINGS
-        ========================== */}
-
         <section className="space-y-2">
 
           <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">
@@ -769,10 +739,6 @@ export default function ContactPage({
             )}
           </div>
         </section>
-
-        {/* =========================
-            GROUPS IN COMMON
-        ========================== */}
 
         <section className={`${card} p-3 sm:p-4`}>
 

@@ -11,18 +11,19 @@ const roomSchema = new mongoose.Schema({
   password: { type: String, select: false },
   description: { type: String, trim: true, default: "", maxlength: 280 },
   members: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
-  // The owner is an admin by default. Admins can manage the member list.
   admins: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   adminsOnlyMessages: { type: Boolean, default: false },
   mutedMembers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   removedMembers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
-  // Banned people stay visible to moderators but cannot join or participate.
   bannedMembers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   isDirect: { type: Boolean, default: false },
   directKey: { type: String, unique: true, sparse: true },
-  // Existing direct chats predate requests and remain accepted.
   requestStatus: { type: String, enum: ["pending", "accepted", "declined", "cancelled"], default: "accepted" },
   requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
 }, { timestamps: true });
+
+roomSchema.index({ members: 1, roomName: 1 });
+roomSchema.index({ removedMembers: 1, roomName: 1 });
+roomSchema.index({ members: 1, isDirect: 1, requestStatus: 1, updatedAt: -1 });
 
 module.exports = mongoose.model("Room", roomSchema);

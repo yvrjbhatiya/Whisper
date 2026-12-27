@@ -5,6 +5,7 @@ const bcrypt = require("bcrypt");
 const User = require("../models/User");
 const Room = require("../models/Room");
 const Message = require("../models/Message");
+const MessageCommand = require("../models/MessageCommand");
 const Voice = require("../models/Voice");
 const Attachment = require("../models/Attachment");
 const Session = require("../models/Session");
@@ -27,6 +28,7 @@ test("account cleanup removes direct rooms, their messages, and references in gr
   replace(Room, "find", (query) => query.isDirect === true ? chain([{ roomName: "dm-test" }]) : { session: async () => [group] });
   let batches = 0;
   replace(Message, "exists", () => ({ session: async () => false }));
+  replace(MessageCommand, "deleteMany", async (...args) => { calls.push(["commands", ...args]); });
   replace(Message, "find", (query) => { calls.push(["findMessages", query]); return chain(batches++ ? [] : [{ _id: "message", attachment: { id: "file" }, voice: { id: "voice" } }]); });
   for (const [name, model, method] of [["messages", Message, "deleteMany"], ["rooms", Room, "deleteMany"], ["voices", Voice, "deleteMany"], ["files", Attachment, "deleteMany"], ["sessions", Session, "deleteMany"], ["tokens", DeviceToken, "deleteMany"], ["users", User, "deleteOne"], ["updateMessages", Message, "updateMany"], ["updateUsers", User, "updateMany"], ["tombstone", User, "updateOne"]]) replace(model, method, async (...args) => { calls.push([name, ...args]); });
   const req = { user, body: { password: "password" }, app: { get: () => null } };
@@ -43,4 +45,5 @@ test("account cleanup removes direct rooms, their messages, and references in gr
   assert.deepEqual(group.removedMembers, []);
   assert.equal(group.owner, "other");
   assert(calls.some(([name]) => name === "users"));
+  assert.deepEqual(calls.find(([name]) => name === "commands")[1], { userId: "user" });
 });

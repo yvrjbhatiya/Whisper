@@ -28,7 +28,7 @@ Whisper is a responsive real-time chat application for conversations with friend
 
 ### Prerequisites
 
-- Node.js 18 or later
+- Node.js 22
 - npm
 - A MongoDB connection string (local MongoDB or MongoDB Atlas)
 

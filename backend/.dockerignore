@@ -1,0 +1,14 @@
+.git
+node_modules
+.env*
+**/.env*
+**/*service-account*.json
+**/*firebase-admin*.json
+**/*.pem
+**/*.key
+**/*.keystore
+**/*.jks
+**/*.p12
+**/*.apk
+!releases/whisper-*.apk
+**/*.log

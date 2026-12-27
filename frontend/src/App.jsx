@@ -9,9 +9,12 @@ import useViewportHeight from "./lib/useViewportHeight";
 import { apiFetch } from "./lib/api";
 import { firebaseAuth } from "./lib/firebaseAuth";
 import { onIdTokenChanged, signOut } from "firebase/auth";
-import { removePushNotifications, requestPushPermission } from "./lib/pushNotifications";
-import { isFirebaseToken } from "./lib/sessionToken";
-import { clearCachedHistory } from "./lib/historyCache";
+import { discardNotificationReplies, removePushNotifications } from "./lib/pushNotifications";
+import { currentSessionToken, isFirebaseToken } from "./lib/sessionToken";
+import { closeChatStorage, openChatStorage, purgeChatStorage, retryStorageCleanup } from "./lib/localDb";
+import { setAttachmentAccount } from "./lib/attachmentCache";
+import { API_URL } from "./lib/config";
+import { parseSession, persistSession, readWebSession, restoreNativeSession, sessionKey, usesNativeSession } from "./lib/sessionPersistence";
 import {
   addUpdateProgressListener,
   checkForAndroidUpdate,
@@ -21,10 +24,17 @@ import {
 const loadChat = () => import("./components/Chat");
 const Chat = lazy(loadChat);
 const LoginForm = lazy(() => import("./components/LoginForm"));
+const endChatSession = () => window.dispatchEvent(new Event("whisper:session-ended"));
+const revokeRemoteSession = (token) => {
+  if (!token || !navigator.onLine) return;
+  void fetch(`${API_URL}/api/users/logout`, { method: "POST",
+    headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) }).catch(() => {});
+};
 const systemFontScalePlugin = registerPlugin("SystemFontScale");
 
 function initialThemeMode() {
-  const saved = localStorage.getItem("whisperThemeMode");
+  let saved;
+  try { saved = localStorage.getItem("whisperThemeMode"); } catch { /* empty */ }
   return saved === "dark" || saved === "light" ? saved : "system";
 }
 
@@ -46,8 +56,10 @@ const fontSizeRoots = { small: 14, medium: 17, large: 19 };
 function App() {
   useViewportHeight();
   useEffect(() => {
-    try { localStorage.removeItem("whisperRememberedUser"); } catch { /* Storage may be unavailable. */ }
-    requestPushPermission().catch((error) => console.error("Notification permission unavailable:", error));
+    try {
+      localStorage.removeItem("whisperRememberedUser");
+      localStorage.removeItem("whisperPushToken");
+    } catch { /* empty */ }
   }, []);
   const [themeMode, setThemeMode] = useState(initialThemeMode);
   const [fontSizeMode, setFontSizeMode] = useState(initialFontSizeMode);
@@ -56,42 +68,92 @@ function App() {
     const mode = initialThemeMode();
     return mode === "dark" ? true : mode === "light" ? false : systemIsDark();
   });
-  const [session, setSession] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("whisperSession"));
-      return saved?.token && saved?.user?.username ? saved : null;
-    } catch {
-      return null;
-    }
-  });
-  useEffect(() => {
-    if (session?.token) loadChat().catch(() => { /* Suspense will retry if the chunk is unavailable. */ });
-  }, [session?.token]);
-  const [androidUpdate, setAndroidUpdate] = useState(null);
-  const [restoringSession, setRestoringSession] = useState(() => isFirebaseToken(session?.token));
+  const [session, setSession] = useState(() => usesNativeSession ? null : readWebSession());
+  const sessionRef = useRef(session);
   const authEpoch = useRef(0);
+  const [openingSession, setOpeningSession] = useState(usesNativeSession);
+  const applySession = useCallback((next) => {
+    sessionRef.current = next;
+    setAttachmentAccount(next?.user?.id);
+    setSession(next);
+  }, []);
+  const saveSession = useCallback((next, login = false) => {
+    const previous = sessionRef.current;
+    const canPersist = () => usesNativeSession || login || Boolean(previous && readWebSession()?.token === previous.token);
+    if (!canPersist()) return;
+    applySession(next);
+    Promise.resolve().then(() => {
+      if (sessionRef.current === next && canPersist()) return persistSession(next);
+    }).catch(() => notify.warning("Whisper couldn't save this session on the device.", { toastId: "save-session" }));
+  }, [applySession]);
+  useEffect(() => {
+    let active = true;
+    retryStorageCleanup().catch(() => {});
+    if (!usesNativeSession) {
+      setAttachmentAccount(sessionRef.current?.user?.id);
+      const onStorage = (event) => {
+        if (event.key !== sessionKey && event.key !== null) return;
+        const next = parseSession(event.newValue);
+        const previous = sessionRef.current;
+        if (previous && String(previous.user.id) !== String(next?.user?.id)) {
+          authEpoch.current++;
+          endChatSession();
+          applySession(null);
+          closeChatStorage(previous.user.id)?.catch(() => {});
+        } else if (previous && next) applySession(next);
+      };
+      window.addEventListener("storage", onStorage);
+      return () => window.removeEventListener("storage", onStorage);
+    }
+    const epoch = authEpoch.current;
+    restoreNativeSession().then((saved) => {
+      if (active && epoch === authEpoch.current) applySession(saved);
+    }).catch(() => {
+      if (active) notify.warning("Whisper couldn't open the saved session. Sign in to continue.");
+    }).finally(() => { if (active) setOpeningSession(false); });
+    return () => { active = false; };
+  }, [applySession]);
+  useEffect(() => {
+    if (session?.token) loadChat().catch(() => {});
+  }, [session?.token]);
+  useEffect(() => {
+    if (session?.user?.id) openChatStorage(session.user.id).catch(() => {});
+  }, [session?.user?.id]);
+  const [androidUpdate, setAndroidUpdate] = useState(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateProgress, setUpdateProgress] = useState(null);
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback((options) => {
+    const previous = sessionRef.current;
+    if (options?.accountDeleted === true && options.accountId && String(previous?.user?.id) !== String(options.accountId)) {
+      purgeChatStorage(options.accountId, { discardPending: true }).catch(() => notify.warning("Whisper will retry clearing local chat data."));
+      discardNotificationReplies(options.accountId).catch(() => notify.warning("Android notification cleanup could not finish."));
+      return;
+    }
+    if (!previous) return;
     authEpoch.current++;
-    const logoutEpoch = authEpoch.current;
-    const token = session?.token;
-    const firebaseUser = firebaseAuth.currentUser;
-    clearCachedHistory(session?.user?.id);
-    localStorage.removeItem("whisperSession");
-    localStorage.removeItem("whisperProfiles"); // cached avatars/rooms belong to the signed-out user
-    localStorage.removeItem("whisperRooms");
-    setSession(null);
-    // Revoke on the server too. The local logout must still work offline.
-    const finishLogout = () => { if (authEpoch.current === logoutEpoch && firebaseAuth.currentUser === firebaseUser) signOut(firebaseAuth).catch(() => {}); };
-    if (token) removePushNotifications(token).catch((error) => console.error("Push logout cleanup failed:", error)).finally(() => apiFetch("/api/users/logout", { method: "POST", token }).catch(() => {})).finally(finishLogout);
-    else finishLogout();
-  }, [session?.token, session?.user?.id]);
+    const token = previous.token;
+    const accountDeleted = options?.accountDeleted === true;
+    endChatSession();
+    applySession(null);
+    try {
+      persistSession(null).catch(() => notify.warning("Whisper will retry clearing the saved session on restart."));
+    } catch { /* empty */ }
+    purgeChatStorage(previous.user.id, { discardPending: accountDeleted }).catch(() => notify.warning("Whisper will retry clearing local chat data."));
+    removePushNotifications({ owner: previous.user.id, accountDeleted }).catch(() => notify.warning("Android notification cleanup could not finish."));
+    if (!accountDeleted) revokeRemoteSession(token);
+    void signOut(firebaseAuth).catch(() => notify.warning("Whisper couldn't clear the Firebase sign-in."));
+  }, [applySession]);
 
   const handleLogin = (data) => {
+    const previous = sessionRef.current || (!usesNativeSession && readWebSession());
     authEpoch.current++;
-    localStorage.setItem("whisperSession", JSON.stringify(data));
-    setSession(data);
+    if (previous && String(previous.user.id) !== String(data.user.id)) {
+      endChatSession();
+      revokeRemoteSession(previous.token);
+      removePushNotifications({ owner: previous.user.id }).catch(() => {});
+      purgeChatStorage(previous.user.id).catch(() => {});
+    }
+    saveSession(data, true);
   };
 
   const toggleTheme = () => setThemeMode(isDarkTheme ? "light" : "dark");
@@ -103,13 +165,11 @@ function App() {
       try {
         const { scale } = await systemFontScalePlugin.getScale();
         if (active && Number.isFinite(scale) && scale > 0) setSystemFontScale(scale);
-      } catch (error) {
-        console.warn("Could not read Android font scale; using browser default.", error);
+      } catch {
+        console.warn("Could not read Android font scale.");
       }
     };
     readAndroidFontScale();
-    // Android may recreate the activity when the system font setting changes.
-    // Re-read on resume as a fallback for devices that keep it alive.
     document.addEventListener("visibilitychange", readAndroidFontScale);
     return () => {
       active = false;
@@ -118,7 +178,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    try { localStorage.setItem("whisperFontSize", fontSizeMode); } catch { /* Storage can be unavailable in private contexts. */ }
+    try { localStorage.setItem("whisperFontSize", fontSizeMode); } catch { /* empty */ }
     if (fontSizeMode === "system" && Capacitor.getPlatform() !== "android") {
       document.documentElement.style.fontSize = "100%";
     } else {
@@ -129,7 +189,7 @@ function App() {
   }, [fontSizeMode, systemFontScale]);
 
   useEffect(() => {
-    localStorage.setItem("whisperThemeMode", themeMode);
+    try { localStorage.setItem("whisperThemeMode", themeMode); } catch { /* empty */ }
     if (themeMode !== "system") {
       setIsDarkTheme(themeMode === "dark");
       return undefined;
@@ -146,62 +206,49 @@ function App() {
     };
   }, [themeMode]);
 
-  // Firebase renews ID tokens in the background. Keep the token supplied to
-  // Whisper's API in sync, and restore a Firebase session after an app restart.
   useEffect(() => {
     let cancelled = false;
     const unsubscribe = onIdTokenChanged(firebaseAuth, async (firebaseUser) => {
-      if (!firebaseUser || !localStorage.getItem("whisperSession")) return;
+      const previous = sessionRef.current;
+      if (!firebaseUser || !isFirebaseToken(previous?.token)) return;
       const epoch = authEpoch.current;
       try {
-        const token = await firebaseUser.getIdToken();
-        let data = await apiFetch("/api/users/me", { token });
-        if (firebaseUser.emailVerified && firebaseUser.email && data?.user?.email?.toLowerCase() !== firebaseUser.email.toLowerCase()) {
-          try { data = await apiFetch("/api/users/me/sync-email", { method: "POST", token }); }
-          catch (error) { if (!isRetryable(error) && error.status !== 401) notify.fail(error, "Couldn't sync your email. Try again in Account."); }
+        const token = await currentSessionToken(previous.token);
+        if (!token || epoch !== authEpoch.current) return;
+        if (!firebaseUser.emailVerified || !firebaseUser.email ||
+            previous.user.email?.toLowerCase() === firebaseUser.email.toLowerCase()) return;
+        const data = await apiFetch("/api/users/me/sync-email", { method: "POST", token }).catch((error) => {
+          if (!isRetryable(error) && error.status !== 401) notify.fail(error, "Couldn't sync your email. Try again in Account.");
+        });
+        if (!cancelled && epoch === authEpoch.current && firebaseAuth.currentUser === firebaseUser && String(data?.user?.id) === String(previous.user.id)) {
+          const current = sessionRef.current;
+          saveSession({ token: current.token, user: data.user });
         }
-        if (!cancelled && epoch === authEpoch.current && firebaseAuth.currentUser === firebaseUser && data?.user) {
-          const next = { token, user: data.user };
-          localStorage.setItem("whisperSession", JSON.stringify(next));
-          setSession(next);
-        }
-      } catch {
-        // The backend may still be deploying; leave the existing session alone.
+      } catch (error) {
+        if (!cancelled && epoch === authEpoch.current && error.code === "auth/session-changed") handleLogout();
       }
     });
     return () => {
       cancelled = true;
       unsubscribe();
     };
-  }, []);
+  }, [openingSession, saveSession, handleLogout]);
 
   useEffect(() => {
     const onToken = (event) => {
       const { token, previousToken } = event.detail || {};
       if (!token) return;
-      try {
-        const saved = JSON.parse(localStorage.getItem("whisperSession"));
-        if (!saved || saved.token !== previousToken) return;
-        const next = { ...saved, token };
-        localStorage.setItem("whisperSession", JSON.stringify(next));
-        setSession((current) => current?.token === previousToken ? { ...current, token } : current);
-      } catch { /* Leave the current session unchanged if storage is unavailable. */ }
+      const current = sessionRef.current;
+      if (current?.token === previousToken) saveSession({ ...current, token });
     };
     window.addEventListener("whisper:token-refreshed", onToken);
     return () => window.removeEventListener("whisper:token-refreshed", onToken);
-  }, []);
+  }, [saveSession]);
 
-  useEffect(() => {
-    if (!restoringSession) return undefined;
-    let active = true;
-    const timer = setTimeout(() => { if (active) setRestoringSession(false); }, 1200);
-    firebaseAuth.authStateReady().catch(() => { /* Keep the saved session if local restoration fails. */ }).finally(() => { if (active) setRestoringSession(false); });
-    return () => { active = false; clearTimeout(timer); };
-  }, [restoringSession, session?.token]);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", isDarkTheme);
 
-    localStorage.setItem("whisperTheme", isDarkTheme ? "dark" : "light");
+    try { localStorage.setItem("whisperTheme", isDarkTheme ? "dark" : "light"); } catch { /* empty */ }
 
     document
       .querySelector('meta[name="theme-color"]')
@@ -209,15 +256,13 @@ function App() {
 
     if (Capacitor.getPlatform() === "android") {
       SystemBars.setStyle({ style: isDarkTheme ? SystemBarsStyle.Dark : SystemBarsStyle.Light })
-        .catch((error) => console.error("Couldn't update Android system bar style:", error));
+        .catch(() => console.warn("Couldn't update Android system bar style."));
     }
   }, [isDarkTheme]);
 
-  // Any request (or the socket) can report an expired/invalid session – sign out once, with a clear message.
   useEffect(() => {
     const onUnauthorized = (event) => {
-      let saved;
-      try { saved = JSON.parse(localStorage.getItem("whisperSession")); } catch { return; }
+      const saved = sessionRef.current;
       if (!saved || ![event.detail?.token, event.detail?.previousToken].includes(saved.token)) return;
       handleLogout();
       notify.warning("Your session expired. Please sign in again.", { toastId: "session-expired" });
@@ -226,13 +271,12 @@ function App() {
     return () => window.removeEventListener("whisper:unauthorized", onUnauthorized);
   }, [handleLogout]);
 
-  // Safety net: a rejected promise nobody handled should still tell the user something went wrong.
   useEffect(() => {
     const onRejection = (event) => {
       const reason = event.reason;
       if (reason?.name === "AbortError") return;
-      console.error("Unhandled rejection:", reason);
-      notify.fail(reason, "Something unexpected happened. Please try again.", {
+      console.error("Unhandled application rejection.");
+      notify.warning("Something unexpected happened. Please try again.", {
         toastId: "unhandled-error",
       });
     };
@@ -242,8 +286,6 @@ function App() {
 
   const isSignedIn = Boolean(session?.token && session?.user?.username);
 
-  // Checks on signed-in launch. The server compares this build's version code
-  // and only returns an update when it has a newer, fully configured APK.
   useEffect(() => {
     if (!isSignedIn) return undefined;
     let cancelled = false;
@@ -251,7 +293,7 @@ function App() {
       .then((update) => {
         if (!cancelled && update) setAndroidUpdate(update);
       })
-      .catch(() => {}); // An update check must never block the chat app.
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -283,16 +325,13 @@ function App() {
   };
 
   const handleProfileChange = useCallback((user) => {
-    setSession((previous) => {
-      if (!previous) return previous;
-      const next = { ...previous, user };
-      localStorage.setItem("whisperSession", JSON.stringify(next));
-      return next;
-    });
-  }, []);
+    const previous = sessionRef.current;
+    if (previous && String(previous.user.id) === String(user?.id)) saveSession({ ...previous, user });
+  }, [saveSession]);
 
-  const screen = restoringSession ? <LoadingScreen /> : isSignedIn ? (
+  const screen = openingSession ? <LoadingScreen /> : isSignedIn ? (
     <Chat
+      key={session.user.id}
       user={session.user}
       token={session.token}
       onProfileChange={handleProfileChange}

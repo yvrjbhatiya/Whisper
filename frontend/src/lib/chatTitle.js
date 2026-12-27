@@ -1,4 +1,3 @@
-// Direct chat keys can also appear as display names in older cached results.
 export function chatTitle(room) {
   if (!room) return "Chat";
   const name = room.displayName?.trim();

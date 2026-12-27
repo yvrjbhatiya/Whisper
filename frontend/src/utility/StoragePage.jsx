@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { FiChevronLeft, FiChevronRight, FiFileText, FiHardDrive, FiTrash2, FiArrowUpRight, FiArrowDownLeft, FiMessageCircle, FiRefreshCw } from "react-icons/fi";
 import { apiFetch } from "../lib/api";
-import { clearCachedAttachments, removeCachedAttachment } from "../lib/attachmentCache";
+import { attachmentCacheUsage, ATTACHMENT_CACHE_LIMIT, clearCachedAttachments, removeCachedAttachment } from "../lib/attachmentCache";
 import { notify } from "../lib/notify";
 import { chatTitle } from "../lib/chatTitle";
 import { useConfirm } from "../lib/confirmation";
@@ -49,6 +49,14 @@ export default function StoragePage({ user, token, rooms = [], storageCacheRef }
   const [selected, setSelected] = useState(() => new Set());
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [deviceUsage, setDeviceUsage] = useState(null);
+  useEffect(() => {
+    let active = true;
+    const read = () => attachmentCacheUsage(user.id).then((usage) => { if (active) setDeviceUsage(usage); }).catch(() => {});
+    read();
+    window.addEventListener("whisper-attachment-cache", read);
+    return () => { active = false; window.removeEventListener("whisper-attachment-cache", read); };
+  }, [user.id]);
   useEffect(() => {
     let active = true;
     const cache = storageCacheRef?.current;
@@ -66,7 +74,6 @@ export default function StoragePage({ user, token, rooms = [], storageCacheRef }
       .catch(err => { if (active) setError(err.message || "Couldn't load files."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-    // A cache hit is shown immediately while the server refreshes it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, refresh, user.id, storageCacheRef]);
   const groups = useMemo(() => {
@@ -138,6 +145,11 @@ export default function StoragePage({ user, token, rooms = [], storageCacheRef }
         {groups.length ? <div className="divide-y divide-fog-200 dark:divide-white/10">{groups.map(item => <button key={item.name} type="button" disabled={busy} onClick={() => { setRoomName(item.name); setSelected(new Set()); }} className={`w-full min-w-0 space-y-3 px-3 py-3 text-left transition sm:px-4 ${hover}`}><div className="flex min-w-0 items-center gap-3"><span className={tile}><FiMessageCircle size={18}/></span><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{item.title}</span><span className={`mt-0.5 block ${muted}`}>Sent {sizeLabel(item.sent)} · Received {sizeLabel(item.received)}</span></span><span className="shrink-0 text-xs font-semibold tabular-nums">{sizeLabel(item.sent + item.received)}</span><FiChevronRight size={16} className="shrink-0 text-ink-400"/></div><div className="h-1 overflow-hidden rounded-full bg-fog-100 dark:bg-white/10" role="img" aria-label={`${total ? Math.round((item.sent + item.received) / total * 100) : 0}% of total shared file size`}><div className="h-full rounded-full bg-iris-500" style={{ width: `${total ? (item.sent + item.received) / total * 100 : 0}%` }}/></div></button>)}</div> : <p className={`p-4 ${muted}`}>No shared files yet.</p>}
       </div></section>
     </>}
-    {!roomName && <section className="space-y-2"><p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">Manage downloaded copies on this device.</p><div className={`${card} overflow-hidden`}><button type="button" disabled={busy} onClick={clearDownloads} className={`${row} ${hover}`}><span className={tile}><FiTrash2 size={18}/></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Clear device downloads</span><span className={`mt-0.5 block ${muted}`}>Keep messages and files saved elsewhere.</span></span><FiChevronRight size={16} className="shrink-0 text-ink-400"/></button></div></section>}
+    {!roomName && <section className="space-y-2">
+      <p className="px-1 text-sm leading-relaxed text-ink-500 dark:text-neutral-400">
+        {deviceUsage ? `${sizeLabel(deviceUsage.bytes)} cached on this device · ${sizeLabel(ATTACHMENT_CACHE_LIMIT)} cache limit` : "Manage downloaded copies on this device."}
+      </p>
+      <div className={`${card} overflow-hidden`}><button type="button" disabled={busy} onClick={clearDownloads} className={`${row} ${hover}`}><span className={tile}><FiTrash2 size={18}/></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Clear device downloads</span><span className={`mt-0.5 block ${muted}`}>Keep messages, pending uploads and files saved elsewhere.</span></span><FiChevronRight size={16} className="shrink-0 text-ink-400"/></button></div>
+    </section>}
   </div>;
 }

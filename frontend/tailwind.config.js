@@ -1,4 +1,3 @@
-/** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
   darkMode: "class",
@@ -9,9 +8,7 @@ export default {
         sans: ["DM Sans", "system-ui", "sans-serif"],
       },
       colors: {
-        // Dark surfaces / light-mode text
         ink: { 950: "#0a0c17", 900: "#0e1120", 800: "#0e1018", 700: "#2a3157", 600: "#38406b", 500: "#59628a", 400: "#68729a" },
-        // Light surfaces / dark-mode text
         fog: { 50: "#f5f7fd", 100: "#ebeefb", 200: "#d6dcf0", 300: "#b6c0e0", 400: "#a3aed3", 500: "#8c98c2" },
         coal: { DEFAULT: "#141414", header: "#1a1a1a", raised: "#222222", input: "#2d2d2d" },
         iris: {
@@ -23,7 +20,6 @@ export default {
           700: "rgb(var(--iris-700, 125 211 252) / <alpha-value>)",
           800: "#7dd3fc",
         },
-        // Accent for badges / private rooms (was referenced but never defined)
         ember: { 400: "#ff8a4c", 500: "#e4580f", 600: "#c2410c" },
       },
       keyframes: {

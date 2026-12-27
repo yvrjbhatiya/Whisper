@@ -1,20 +1,11 @@
-# Use the official Node.js 14 image.
-FROM node:14
-
-# Set the working directory.
+FROM node:22-bookworm-slim AS build
 WORKDIR /usr/src/app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+ARG VITE_API_URL
+RUN npm run build
 
-# Copy package.json and package-lock.json
-COPY package*.json ./
-
-# Install production dependencies.
-RUN npm install
-
-# Copy the local code to the container's workspace.
-COPY . ./
-
-# Expose the frontend port
-EXPOSE 3000
-
-# Run the application.
-CMD [ "npm", "start" ]
+FROM nginx:alpine
+COPY --from=build /usr/src/app/dist /usr/share/nginx/html
+EXPOSE 80

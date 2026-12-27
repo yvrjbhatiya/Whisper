@@ -4,78 +4,37 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
-import android.util.Log;
 import androidx.core.app.RemoteInput;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import org.json.JSONObject;
+import java.util.List;
 
 public class NotificationActionReceiver extends BroadcastReceiver {
-    private static final String TAG = "WhisperNotifAction";
-    private static final String API = "https://whisper-593j.onrender.com/api";
-    private static final ExecutorService executor = Executors.newSingleThreadExecutor();
-
     @Override
     public void onReceive(Context context, Intent intent) {
-        String room = intent.getStringExtra("room");
-        if (room == null || room.isEmpty()) return;
         String action = intent.getAction();
-        String text = null;
-        if ("com.whisper.chat.NOTIFICATION_REPLY".equals(action)) {
-            Bundle results = RemoteInput.getResultsFromIntent(intent);
-            if (results != null) text = String.valueOf(results.getCharSequence("reply_text", "")).trim();
-            if (text == null || text.isEmpty()) return;
-        } else if (!"com.whisper.chat.NOTIFICATION_READ".equals(action)) return;
-
-        String replyText = text;
-        BroadcastReceiver.PendingResult pending = goAsync();
-        executor.execute(() -> {
-            try {
-                String token = SessionTokenStore.load(context);
-                if (token.isEmpty()) return;
-                String path = "com.whisper.chat.NOTIFICATION_REPLY".equals(action)
-                    ? "/messages/notification-reply" : "/rooms/" + encode(room) + "/mark-read";
-                JSONObject body = new JSONObject();
-                if ("com.whisper.chat.NOTIFICATION_REPLY".equals(action)) {
-                    body.put("room", room);
-                    body.put("text", replyText);
-                }
-                HttpURLConnection connection = (HttpURLConnection) new URL(API + path).openConnection();
-                connection.setRequestMethod("POST");
-                connection.setConnectTimeout(12000);
-                connection.setReadTimeout(20000);
-                connection.setRequestProperty("Authorization", "Bearer " + token);
-                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                if ("com.whisper.chat.NOTIFICATION_REPLY".equals(action)) {
-                    connection.setDoOutput(true);
-                    try (OutputStream output = connection.getOutputStream()) {
-                        output.write(body.toString().getBytes(StandardCharsets.UTF_8));
-                    }
-                }
-                int status = connection.getResponseCode();
-                if (status >= 200 && status < 300) {
-                    android.app.NotificationManager manager = (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-                    if (manager != null) manager.cancel(room.hashCode());
-                } else if (status == 401) {
-                    Log.w(TAG, "Notification action needs a fresh sign-in.");
-                } else {
-                    Log.w(TAG, "Notification action failed with HTTP " + status);
-                }
-                connection.disconnect();
-            } catch (Exception error) {
-                Log.e(TAG, "Could not complete notification action", error);
-            } finally {
-                pending.finish();
+        if (action == null || intent.getData() == null || !"whisper".equals(intent.getData().getScheme()) ||
+                !"notification".equals(intent.getData().getAuthority())) return;
+        List<String> parts = intent.getData().getPathSegments();
+        if (parts.size() != 4 || !action.equals(parts.get(0))) return;
+        String lease = parts.get(1), room = parts.get(2), messageId = parts.get(3);
+        if (room.isEmpty() || room.length() > 128 || !messageId.matches("[0-9a-f]{24}")) return;
+        try {
+            if (ChatAlerts.DISMISS.equals(action)) {
+                ChatAlerts.dismiss(context, lease, room, messageId);
+                return;
             }
-        });
-    }
-
-    private static String encode(String value) {
-        try { return java.net.URLEncoder.encode(value, "UTF-8"); }
-        catch (Exception ignored) { return value; }
+            boolean reply = ChatAlerts.REPLY.equals(action);
+            if (!reply && !ChatAlerts.READ.equals(action)) return;
+            NotificationSession binding = NotificationSession.load(context);
+            if (binding == null || !binding.lease.equals(lease)) return;
+            Bundle results = reply ? RemoteInput.getResultsFromIntent(intent) : null;
+            CharSequence input = results == null ? null : results.getCharSequence(ChatAlerts.INPUT);
+            String text = input == null ? "" : input.toString().trim();
+            if (reply && (text.isEmpty() || text.length() > 2000)) return;
+            NotificationActionQueue.add(context, binding, reply ? "reply" : "read", room, messageId,
+                intent.getLongExtra("timestamp", 0), text);
+            ChatAlerts.status(context, lease, room, messageId, reply ? "Reply queued" : "Mark as read queued");
+        } catch (Exception error) {
+            ChatAlerts.status(context, lease, room, messageId, "Could not queue. Open Whisper.");
+        }
     }
 }

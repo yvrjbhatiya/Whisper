@@ -1,5 +1,3 @@
-// Selecting an existing reaction removes it; selecting another replaces it.
-// Remove the user from every group to repair older multi-reaction data too.
 function updateReactions(reactions, userId, emoji, action) {
   if (action === "remove") {
     return reactions.map((item) => ({

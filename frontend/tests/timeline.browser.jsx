@@ -1,0 +1,104 @@
+import { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import Messages from "../src/utility/Messages";
+import { attachmentLease, cacheAttachment, setAttachmentAccount } from "../src/lib/attachmentCache";
+import { ConfirmationContext } from "../src/lib/confirmation";
+import "../src/index.css";
+
+function message(index) {
+  return {
+    _id: `m${index}`, room: "fixture", userId: index % 3 ? "peer" : "me",
+    user: index % 3 ? "peer" : "me",
+    timestamp: new Date(2026, 0, 1, 0, index * 3).toISOString(),
+    text: index % 7 ? `Message ${index}` : `Message ${index}. ${"Text with several lines at mobile widths. ".repeat(5)}`,
+    ...(index % 111 === 0 && { system: true }),
+    ...(index % 80 === 4 && { replyTo: { id: `m${index - 3}`, user: "peer", text: "Earlier message" } }),
+  };
+}
+
+function Fixture() {
+  const [rows, setRows] = useState(() => Array.from({ length: 6000 }, (_, index) => message(index + 100)));
+  const [target, setTarget] = useState(null);
+  const [older, setOlder] = useState(true);
+  useEffect(() => {
+    const update = ({ detail }) => {
+      if (detail === "append") setRows((previous) => [...previous, message(6100)]);
+      else setTarget(detail);
+    };
+    window.addEventListener("timeline-fixture", update);
+    return () => window.removeEventListener("timeline-fixture", update);
+  }, []);
+  return (
+    <main style={{ height: "100dvh", display: "flex", flexDirection: "column" }}>
+      <Messages messages={rows} user="me" userId="me" currentRoom="fixture"
+        targetMessageId={target} onTargetReached={() => setTarget(null)}
+        hasOlder={older} onLoadOlder={() => {
+          setRows((previous) => [...Array.from({ length: 100 }, (_, index) => message(index)), ...previous]);
+          setOlder(false);
+        }}
+      />
+    </main>
+  );
+}
+
+async function renderLayoutFixture() {
+  const image = async (key, width, height) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    const gradient = context.createLinearGradient(0, 0, width, height);
+    gradient.addColorStop(0, "#52668b");
+    gradient.addColorStop(1, "#84ac9d");
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, width, height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    await cacheAttachment("me", key, blob, attachmentLease("me"));
+  };
+  setAttachmentAccount("me");
+  await Promise.all([
+    image("portrait:preview", 240, 420),
+    image("landscape:preview", 400, 220),
+    image("fixture-video:preview", 320, 180),
+    image("fixture-pdf:preview", 320, 160),
+  ]);
+  const make = (id, index, text, more = {}) => ({
+    _id: id, user: "Ada", userId: "ada", room: "layout", text,
+    timestamp: new Date(2026, 0, 1, 10, index).toISOString(), ...more,
+  });
+  const abc = "Description with several different words and a final line";
+  const rows = [
+    make("one", 0, "K"),
+    make("short", 1, "Looks good", { user: "me", userId: "me", readBy: ["ada"] }),
+    make("long", 2, abc, { user: "me", userId: "me" }),
+    make("break", 3, "A deliberately long first line with several normal words\nEnd", { edited: true }),
+    make("reaction", 4, "OK", { reactions: [{ emoji: "👍", userIds: ["me", "ada"] }, { emoji: "❤️", userIds: ["taylor"] }] }),
+    make("emoji-one", 5, "👨‍👩‍👧‍👦"),
+    make("emoji-many", 6, "🇮🇳 ❤️"),
+    make("portrait", 7, "", { attachment: { id: "portrait", mimeType: "image/png", name: "Portrait.png" } }),
+    make("landscape", 8, "A short caption", { attachment: { id: "landscape", mimeType: "image/png", name: "Landscape.png" } }),
+    make("photo-reply", 9, "Nice", { replyTo: { id: "portrait", user: "Ada", text: "Photo" } }),
+    make("file", 10, "", { attachment: { id: "fixture-pdf", mimeType: "application/pdf", name: "Very long document name for a file.pdf", size: 320000, pageCount: 2 }, forwarded: true }),
+    make("file-reply", 11, "Thanks", { replyTo: { id: "file", user: "Ada", text: "A file" } }),
+    make("voice", 12, "", { voice: { id: "voice-demo", duration: 12 } }),
+    make("voice-reply", 13, "Agreed", { replyTo: { id: "voice", user: "Ada", text: "Voice message" } }),
+    make("video", 14, "", { attachment: { id: "fixture-video", mimeType: "video/mp4", name: "Walk.mp4", duration: 6 } }),
+    make("link", 15, "Contact demo@example.com or https://example.com/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234567890 for @taylor."),
+    make("deleted", 16, "", { deleted: true }),
+  ];
+  const fixture = {
+    onOpenProfile: () => {},
+    mentionMembers: [{ id: "taylor", username: "taylor" }],
+    onForwardMessage: () => {},
+  };
+  createRoot(document.querySelector("#root")).render(
+    <ConfirmationContext.Provider value={async () => true}>
+      <main style={{ height: "100dvh", display: "flex", flexDirection: "column" }}>
+        <Messages {...fixture} messages={rows} user="me" userId="me" currentRoom="layout" />
+      </main>
+    </ConfirmationContext.Provider>,
+  );
+}
+
+if (new URLSearchParams(location.search).has("layout")) void renderLayoutFixture();
+else createRoot(document.querySelector("#root")).render(<Fixture />);

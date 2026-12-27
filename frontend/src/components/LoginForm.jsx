@@ -53,7 +53,6 @@ function LoginForm({ onLogin }) {
       return;
     }
 
-    // Catch the obvious problems here so the user gets an instant, specific message.
     if (!username) {
       notify.error("Enter your username.", { title: "Username missing" });
       return;
@@ -83,7 +82,6 @@ function LoginForm({ onLogin }) {
           onLogin({ token, user: data.user });
           return;
         } catch (error) {
-          // Do not leave an unusable Firebase-only account after a duplicate username.
           if (credential?.user) await deleteUser(credential.user).catch(() => {});
           throw error;
         }
@@ -108,7 +106,6 @@ function LoginForm({ onLogin }) {
       } else onLogin(data);
     } catch (error) {
       notify.fail(error, isSignup ? "Couldn't create your account." : "Couldn't sign you in.", {
-        // A wrong password is a 401 from the *login* request, not an expired session.
         title: error.status === 401 ? "Sign in failed" : undefined,
       });
     } finally {
@@ -116,7 +113,6 @@ function LoginForm({ onLogin }) {
     }
   };
 
-  // Completely replace login UI while loading
   if (busy) {
     return <LoadingScreen />;
   }

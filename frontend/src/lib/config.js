@@ -3,7 +3,6 @@ export const API_URL =
 
 const PALETTE = ["#7dd3fc", "#e8590c", "#0e9f6e", "#d6336c", "#c28a00", "#7dd3fc", "#8b5cf6"];
 
-// Stable colour per username, so people are easy to tell apart.
 export function colorFor(name = "") {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
@@ -27,7 +26,6 @@ export function dayLabel(ts) {
   return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 }
 
-// WhatsApp-style "last seen" line, e.g. "last seen today at 5:30 PM".
 export function formatLastSeen(ts) {
   if (!ts) return "";
   const d = new Date(ts);

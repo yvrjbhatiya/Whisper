@@ -8,8 +8,6 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Enables the branded Android 12+ splash and its backward-compatible
-        // handoff on older Android versions before the WebView is created.
         SplashScreen.installSplashScreen(this);
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(MicrophonePermissionPlugin.class);
@@ -19,11 +17,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FileOpenPlugin.class);
         registerPlugin(SystemFontScalePlugin.class);
         registerPlugin(ChatNotificationPlugin.class);
+        registerPlugin(LocalStoragePlugin.class);
         super.onCreate(savedInstanceState);
 
-        // OnBackPressedDispatcher handles both the button and gesture Back on
-        // modern Android. The old Activity.onBackPressed() override is skipped
-        // by predictive Back gestures on newer devices.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -32,13 +28,20 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    @Override
+    public void onResume() {
+        super.onResume();
+        ChatNotificationPlugin.activityResumed(true);
+    }
+
+    @Override
+    public void onPause() {
+        ChatNotificationPlugin.activityResumed(false);
+        super.onPause();
+    }
+
     private void dispatchBackToWeb() {
-        // Keep Back navigation inside the app. The web layer decides what to
-        // close (a modal, drawer, open chat, or detail screen) instead of
-        // Android immediately finishing the activity.
         if (getBridge() != null) {
-            // Call Whisper's registered navigation function directly. The DOM
-            // event is a fallback while the WebView is still starting.
             getBridge().eval(
                 "if (window.__whisperHandleBack) { window.__whisperHandleBack(); } " +
                 "else if (window.Capacitor && window.Capacitor.triggerEvent) { " +
@@ -46,13 +49,5 @@ public class MainActivity extends BridgeActivity {
                 null
             );
         }
-    }
-
-    @Override
-    @SuppressWarnings("deprecation")
-    public void onBackPressed() {
-        // Fallback for Android versions/navigation modes that still invoke the
-        // legacy Activity callback instead of the dispatcher.
-        dispatchBackToWeb();
     }
 }

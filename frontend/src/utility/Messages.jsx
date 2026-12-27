@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { estimateMessageHeight, matchesMessage, timelineKey } from "../lib/timelineView";
 import { Capacitor } from "@capacitor/core";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import {
@@ -8,34 +10,43 @@ import {
   FiX,
   FiPlus,
   FiClock,
+  FiAlertCircle,
   FiChevronUp,
   FiChevronDown,
 } from "react-icons/fi";
 import { GoShareAndroid } from "react-icons/go";
+import { MdBlock } from "react-icons/md";
 import Avatar from "./Avatar";
 import VoiceMessage from "./VoiceMessage";
 import AttachmentMessage from "./AttachmentMessage";
 import MessageText from "./MessageText";
 import ReplyPreview from "./ReplyPreview";
 import SwipeToReply from "./SwipeToReply";
-import { colorFor, formatTime, dayLabel } from "../lib/config";
+import { formatTime, dayLabel } from "../lib/config";
 import { groupActivityText } from "../lib/groupActivity";
+import { senderHue, standaloneEmojiCount } from "../lib/messageLayout";
+import "./messageLayout.css";
 
 const EmojiPicker = lazy(() => import("emoji-picker-react"));
 const DEFAULT_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 const MAX_RECENT_REACTIONS = 30;
+const deletedMessageLabel = (message, viewerId, mine) => {
+  const deletedByViewer = message.deletedByUserId && String(message.deletedByUserId) === String(viewerId);
+  if (message.deletedByAdmin && !deletedByViewer)
+    return `The message was deleted by ${message.deletedByUsername || "an admin"}`;
+  if (deletedByViewer || (!message.deletedByUserId && mine)) return "You deleted this message";
+  return "This message was deleted";
+};
 
 const hasOther = (list, senderId) =>
   (list || []).some((id) => String(id) !== String(senderId));
 
 function Ticks({ msg }) {
-  if (msg.pendingState)
-    return (
-      <FiClock
-        size={12}
-        aria-label={msg.pendingState === "failed" ? "Not confirmed" : "Sending"}
-      />
-    );
+  if (msg.pendingState) {
+    const Icon = msg.pendingState === "failed" ? FiAlertCircle : FiClock;
+    const label = { failed: "Failed", uploading: "Uploading", sending: "Sending" }[msg.pendingState] || "Pending";
+    return <Icon size={14} aria-label={label} />;
+  }
   const read = hasOther(msg.readBy, msg.userId);
   const delivered = read || hasOther(msg.deliveredTo, msg.userId);
   const label = read ? "Read" : delivered ? "Delivered" : "Sent";
@@ -47,19 +58,46 @@ function Ticks({ msg }) {
       aria-label={label}
       title={label}
     >
-      <FiCheck size={13} strokeWidth={3} className={color} />
+      <FiCheck size={14} strokeWidth={3} className={color} />
       {delivered && (
-        <FiCheck size={13} strokeWidth={3} className={`-ml-2 ${color}`} />
+        <FiCheck size={14} strokeWidth={3} className={`-ml-2 ${color}`} />
       )}
     </span>
   );
 }
 
+function MessageTimestamp({ msg, mine }) {
+  return <span className="message-metadata">
+    {msg.edited && "Edited · "}{formatTime(msg.timestamp)}{mine && <Ticks msg={msg} />}
+  </span>;
+}
+
+function MessageBody({ timestamp, children }) {
+  return <div className="message-body">
+    {children}
+    {timestamp && <>
+      <wbr />
+      <span className="message-metadata-slot" aria-hidden="true">{timestamp}</span>
+      <span className="message-metadata-position">{timestamp}</span>
+    </>}
+  </div>;
+}
+
+function MessageSender({ name, id, onOpen }) {
+  return <div className="message-sender" style={{ "--sender-color": senderHue(id || name) }}>
+    {onOpen ? (
+      <button type="button" className="max-w-full truncate hover:underline" onClick={(event) => { event.stopPropagation(); onOpen(); }}>{name}</button>
+    ) : name}
+  </div>;
+}
+
 function Messages({
   messages = [],
+  lookupMessages = messages,
   user,
   userId,
   isDirect = false,
+  canModerateMessages = false,
   currentRoom,
   loading,
   loadError,
@@ -69,6 +107,7 @@ function Messages({
   onReply,
   onReact,
   onRetryMessage,
+  onDiscardPending,
   onForwardMessage,
   onCopy,
   onHideMessage,
@@ -80,14 +119,22 @@ function Messages({
   selectionActionsRef,
   targetMessageId,
   onTargetReached,
+  hasOlder,
+  hasNewer,
+  loadingPage,
+  pageError,
+  onLoadOlder,
+  onLoadNewer,
+  onJumpMissing,
   token,
   search = "",
 }) {
   const boxRef = useRef(null);
   const contentRef = useRef(null);
+  const listRef = useRef(null);
+  const [listOffset, setListOffset] = useState(0);
   const atBottomRef = useRef(true);
   const lastMessageIdRef = useRef(null);
-  const searchAnchorRef = useRef(null);
   const stickyTimerRef = useRef(null);
   const onTargetReachedRef = useRef(onTargetReached);
   onTargetReachedRef.current = onTargetReached;
@@ -106,6 +153,11 @@ function Messages({
   const [recentReactions, setRecentReactions] = useState([]);
   const [pickerTheme, setPickerTheme] = useState("light");
   const [reactionFilter, setReactionFilter] = useState("all");
+  const [playingVoice, setPlayingVoice] = useState(null);
+  const [focusedKey, setFocusedKey] = useState(null);
+  const onVoicePlayback = useCallback((id, active) => {
+    setPlayingVoice((previous) => active ? id : previous === id ? null : previous);
+  }, []);
   const selectedMessages = useMemo(() => messages.filter((message) => selectedMessageIds.includes(String(message._id))), [messages, selectedMessageIds]);
   useEffect(() => {
     if (!selectedMessages.length) { onSelectionChange?.(null); return undefined; }
@@ -182,21 +234,37 @@ function Messages({
     try {
       localStorage.setItem(reactionStorageKey, JSON.stringify(next));
     } catch {
-      /* Saving recent reactions is optional. */
+      /* empty */
     }
     onReact?.(messageId, emoji);
     setSelected(null);
   };
-  const visibleMessages = search.trim()
-    ? messages.filter((message) =>
-        `${message.user || ""} ${message.text || ""} ${message.replyTo?.text || ""}`
-          .toLowerCase()
-          .includes(search.trim().toLowerCase()),
-      )
-    : messages;
-  const searchResults = search.trim()
-    ? visibleMessages.filter((message) => !message.system && !message.deleted && `${message.user || ""} ${message.text || ""} ${message.replyTo?.text || ""}`.toLowerCase().includes(search.trim().toLowerCase()))
-    : [];
+  const needle = search.trim().toLowerCase();
+  const visibleMessages = useMemo(() => needle
+    ? messages.filter((message) => matchesMessage(message, needle))
+    : messages, [messages, needle]);
+  const searchResults = needle ? visibleMessages : [];
+  const byId = useMemo(() => new Map((messages === lookupMessages ? messages : [...messages, ...lookupMessages])
+    .map((row) => [String(row._id), row])), [messages, lookupMessages]);
+  const rowIndices = useMemo(() => new Map(visibleMessages.map((row, index) => [String(row._id), index])), [visibleMessages]);
+  const keyIndices = useMemo(() => new Map(visibleMessages.map((row, index) => [timelineKey(row), index])), [visibleMessages]);
+  const voiceIndex = playingVoice ? visibleMessages.findIndex((row) => row.voice?.id === playingVoice) : -1;
+  const focusIndex = keyIndices.get(focusedKey) ?? -1;
+  const virtualizer = useVirtualizer({
+    count: visibleMessages.length,
+    getScrollElement: () => boxRef.current,
+    getItemKey: useCallback((index) => timelineKey(visibleMessages[index]), [visibleMessages]),
+    estimateSize: useCallback((index) => estimateMessageHeight(visibleMessages[index]), [visibleMessages]),
+    initialRect: { width: 360, height: 640 },
+    scrollMargin: listOffset,
+    overscan: 8,
+    anchorTo: "end",
+    followOnAppend: !hasNewer && !needle,
+    scrollEndThreshold: 32,
+    rangeExtractor: useCallback((range) => [...new Set([
+      ...defaultRangeExtractor(range), ...[voiceIndex, focusIndex].filter((index) => index >= 0),
+    ])].sort((a, b) => a - b), [voiceIndex, focusIndex]),
+  });
 
   const scrollToEnd = (smooth = true) => {
     const el = boxRef.current;
@@ -213,7 +281,7 @@ function Messages({
     const el = boxRef.current;
     if (!el) return;
 
-    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 200;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 32;
     setAtBottom(atBottomRef.current);
     if (atBottomRef.current) setUnreadWhileAway(0);
     else {
@@ -301,7 +369,7 @@ function Messages({
       setSelected({ msg, rect, mode: "reactions" });
       setSelectedMessageIds((previous) => previous.includes(String(msg._id)) ? previous : [...previous, String(msg._id)]);
       if (Capacitor.isNativePlatform()) Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
-      else { try { navigator.vibrate?.(12); } catch { /* Haptics are optional. */ } }
+      else { try { navigator.vibrate?.(12); } catch { /* empty */ } }
     }, 550);
   };
 
@@ -365,17 +433,16 @@ function Messages({
   useLayoutEffect(() => {
     atBottomRef.current = true;
     lastMessageIdRef.current = null;
-    searchAnchorRef.current = null;
+    setPlayingVoice(null);
+    setFocusedKey(null);
     setHighlightedMessage(null);
     setAtBottom(true);
     if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
   }, [currentRoom]);
 
-  // When the keyboard opens/closes the list gets shorter/taller; keep the latest message in view.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = boxRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-
     const observer = new ResizeObserver(() => {
       if (atBottomRef.current) scrollToEnd(false);
     });
@@ -386,25 +453,38 @@ function Messages({
   }, []);
 
   useLayoutEffect(() => {
-    const last = messages[messages.length - 1];
-    const lastId = last?._id || last?.clientMessageId || null;
-    const isNewMessage = lastId && lastId !== lastMessageIdRef.current;
+    const box = boxRef.current;
+    const list = listRef.current;
+    if (!box || !list) return;
+    const next = list.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    if (next === listOffset) return;
+    if (!atBottomRef.current && box.scrollTop > 0) box.scrollTop += next - listOffset;
+    setListOffset(next);
+  }, [currentRoom, loading, hasOlder, hasNewer, pageError, loadError, visibleMessages.length, listOffset]);
+
+  useLayoutEffect(() => {
+    const last = visibleMessages.at(-1);
+    const lastId = last ? timelineKey(last) : null;
+    const previousIndex = keyIndices.get(lastMessageIdRef.current);
     lastMessageIdRef.current = lastId;
-    if (isNewMessage && last?.user !== user && !atBottomRef.current) setUnreadWhileAway((count) => count + 1);
-    if (atBottomRef.current || (isNewMessage && last?.user === user)) {
-      if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
+    if (!needle && !atBottomRef.current && previousIndex !== undefined && previousIndex < visibleMessages.length - 1 && !hasNewer) {
+      const additional = visibleMessages.slice(previousIndex + 1).filter((row) =>
+        String(row.userId || row.user) !== String(row.userId ? userId : user)).length;
+      if (additional) setUnreadWhileAway((count) => count + additional);
     }
-  }, [messages, loading, user]);
+  }, [visibleMessages, user, userId, needle, hasNewer, keyIndices]);
 
   useEffect(() => { setSearchIndex(0); }, [search, currentRoom]);
   const jumpToMessage = (messageId) => {
     if (!messageId || !boxRef.current) return;
-    const target = [...boxRef.current.querySelectorAll("[data-message-id]")].find((element) => element.getAttribute("data-message-id") === String(messageId));
-    if (!target) return;
-    const box = boxRef.current;
+    const index = rowIndices.get(String(messageId));
+    if (index === undefined) {
+      onJumpMissing?.(messageId);
+      return;
+    }
     atBottomRef.current = false;
     setAtBottom(false);
-    box.scrollTo({ top: box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3, behavior: "smooth" });
+    virtualizer.scrollToIndex(index, { align: "center" });
     setHighlightedMessage(String(messageId));
   };
   const moveSearchResult = (direction) => {
@@ -415,40 +495,39 @@ function Messages({
   };
 
   useLayoutEffect(() => {
-    const id = targetMessageId || searchAnchorRef.current;
+    const id = targetMessageId;
     if (!id || !boxRef.current) return;
-    const box = boxRef.current;
-    const target = [...box.querySelectorAll("[data-message-id]")].find((element) => element.getAttribute("data-message-id") === String(id));
-    if (!target) return;
+    const index = rowIndices.get(String(id));
+    if (index === undefined) return;
     atBottomRef.current = false;
     setAtBottom(false);
-    box.scrollTop += target.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
+    virtualizer.scrollToIndex(index, { align: "center" });
     if (targetMessageId) {
-      searchAnchorRef.current = String(targetMessageId);
       setHighlightedMessage(String(targetMessageId));
       onTargetReachedRef.current?.();
     }
-  }, [targetMessageId, messages]);
+  }, [targetMessageId, rowIndices, virtualizer]);
   useEffect(() => {
     if (!highlightedMessage) return undefined;
-    const timer = setTimeout(() => { searchAnchorRef.current = null; setHighlightedMessage(null); }, 2200);
+    const timer = setTimeout(() => setHighlightedMessage(null), 2200);
     return () => clearTimeout(timer);
   }, [highlightedMessage]);
 
-  let prevDay = null;
-
   return (
     <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#f2f2f2] dark:bg-coal">
-      {/* Messages scroll area */}
       <div
         ref={boxRef}
+        style={{ overflowAnchor: "none" }}
         onScroll={onScroll}
-        onWheel={() => { searchAnchorRef.current = null; }}
-        onTouchStart={() => { searchAnchorRef.current = null; }}
-        className="chat-wallpaper scroll-thin min-h-0 w-full flex-1 overflow-y-auto page-gutter py-4 sm:py-5"
+        className="chat-wallpaper scrollbar-hidden min-h-0 w-full flex-1 overflow-y-auto message-timeline py-4 sm:py-5"
       >
-        <div ref={contentRef} className="mx-auto w-full max-w-3xl">
-          {/* Loading skeleton */}
+        <div ref={contentRef} className="mx-auto w-full max-w-3xl md:max-w-4xl">
+          {hasOlder && !loading && <button type="button" disabled={loadingPage} className="mx-auto mb-3 block rounded-full bg-white/95 px-3 py-2 text-xs font-semibold shadow-sm dark:bg-coal-raised" onClick={() => {
+            atBottomRef.current = false;
+            onLoadOlder();
+          }}>{loadingPage ? "Loading…" : search.trim() ? "Load older matches" : "Load older messages"}</button>}
+          {hasNewer && !loading && <button type="button" disabled={loadingPage} onClick={onLoadNewer} className="mx-auto mb-3 block rounded-full bg-white/95 px-3 py-2 text-xs font-semibold shadow-sm dark:bg-coal-raised">Load newer messages</button>}
+          {pageError && <p role="status" className="mx-auto mb-3 text-center text-xs">{pageError}</p>}
           {loading && visibleMessages.length === 0 && (
             <div className="space-y-4 py-4" aria-busy="true">
               {[65, 42, 75, 50].map((w, i) => (
@@ -469,35 +548,46 @@ function Messages({
 
           {!loading && loadError && <div role="status" className="mx-auto mb-3 flex max-w-md flex-wrap items-center justify-center gap-2 rounded-xl bg-fog-100 px-3 py-2 text-center text-xs text-ink-600 dark:bg-white/5 dark:text-neutral-300"><span>{loadError}</span><button type="button" onClick={onRetryLoad} className="font-semibold text-iris-600 dark:text-iris-300">Retry</button></div>}
 
-          {/* Empty state */}
           {!loading && !loadError && visibleMessages.length === 0 && (
             <p role="status" className="absolute inset-0 grid place-items-center px-4 text-center text-sm text-ink-600 dark:text-neutral-400">
               {search ? "No matching messages" : "No messages yet"}
             </p>
           )}
 
-          {/* Message list */}
-          {(!loading || visibleMessages.length > 0) &&
-            visibleMessages.map((msg, i) => {
+          <div ref={listRef} className="relative" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualizer.getVirtualItems().map((virtualRow) => {
+              const i = virtualRow.index;
+              const msg = visibleMessages[i];
+              const positioned = (row) => (
+                <div key={virtualRow.key} data-index={i} ref={virtualizer.measureElement}
+                  className="absolute left-0 top-0 flow-root w-full"
+                  onFocusCapture={() => setFocusedKey(virtualRow.key)}
+                  onBlurCapture={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) setFocusedKey((key) => key === virtualRow.key ? null : key);
+                  }}
+                  style={{ transform: `translateY(${virtualRow.start - listOffset}px)` }}>
+                  {row}
+                </div>
+              );
               const mine = msg.userId
                 ? String(msg.userId) === String(userId)
                 : msg.user === user;
               const quickForward = !msg.deleted && !msg.pendingState && onForwardMessage && (msg.attachment?.id || /https?:\/\//i.test(msg.text || ""));
-              const mediaMessage = Boolean(msg.attachment?.id);
-              const replyOriginal = msg.replyTo?.id ? messages.find((item) => String(item._id) === String(msg.replyTo.id)) : null;
-              const replyText = msg.replyTo?.text || "";
-              const replyHasMedia = Boolean(replyOriginal?.attachment?.id || replyOriginal?.voice?.id || /https?:\/\//i.test(replyOriginal?.text || "")) || ["Photo", "File", "Voice message"].includes(replyText) || /\.[a-z0-9]{2,5}(?:\s|$)/i.test(replyText);
-              const textReplyNeedsRegularInset = Boolean(msg.replyTo?.id) && !mediaMessage && !msg.voice?.id && !/https?:\/\//i.test(msg.text || "");
-              const edgePaddedMessage = mediaMessage || Boolean(msg.voice?.id) || /https?:\/\//i.test(msg.text || "") || replyHasMedia || Boolean(msg.replyTo?.id);
+              const attachment = msg.attachment?.id ? msg.attachment : null;
+              const visualMedia = /^(image|video)\//.test(attachment?.mimeType || "");
+              const voice = Boolean(msg.voice?.id);
+              const hasReply = Boolean(msg.replyTo?.id);
+              const emojiCount = !msg.deleted && !hasReply && !attachment && !voice ? standaloneEmojiCount(msg.text) : 0;
+              const bareEmoji = emojiCount === 1 && !msg.forwarded && !msg.pendingError;
+              const replyOriginal = hasReply ? byId.get(String(msg.replyTo.id)) : null;
+              const timestamp = <MessageTimestamp msg={msg} mine={mine} />;
 
               const prev = visibleMessages[i - 1];
 
               const currentDay = dayLabel(msg.timestamp);
-              const showDay = currentDay !== prevDay;
+              const showDay = !prev || currentDay !== dayLabel(prev.timestamp);
 
-              prevDay = currentDay;
-
-              if (msg.system) return (
+              if (msg.system) return positioned(
                 <div key={msg._id || `${msg.timestamp}-${i}`} data-message-id={msg._id} className="w-full">
                   {showDay && <div className="my-4 flex w-full items-center gap-3 sm:gap-4"><span className="h-px flex-1 bg-fog-200 dark:bg-white/10" /><span className="shrink-0 rounded-full border border-fog-200 bg-white px-3 py-1 text-[0.6875rem] font-semibold tracking-wide text-ink-600/75 dark:border-white/10 dark:bg-white/[0.07] dark:text-neutral-300/80">{currentDay}</span><span className="h-px flex-1 bg-fog-200 dark:bg-white/10" /></div>}
                   <div className="my-2 flex justify-center px-5"><p className="max-w-full rounded-xl bg-fog-200/70 px-3 py-1.5 text-center text-xs leading-relaxed text-ink-600 dark:bg-white/10 dark:text-neutral-300">{groupActivityText(msg, userId)}</p></div>
@@ -517,24 +607,16 @@ function Messages({
                 return Boolean(a.user && b.user && a.user === b.user);
               };
 
-              const groupedWithPrev =
+              const sameMediaGroupWithPrev = Boolean(prev?.mediaGroupId && msg.mediaGroupId && prev.mediaGroupId === msg.mediaGroupId);
+              const groupedWithPrev = sameMediaGroupWithPrev || (
                 !showDay &&
                 sameSender(prev, msg) &&
-                new Date(msg.timestamp).getTime() - new Date(prev.timestamp).getTime() < 5 * 60 * 1000;
-              const next = visibleMessages[i + 1];
-              const groupedWithNext =
-                Boolean(next && !next.system) &&
-                dayLabel(next.timestamp) === currentDay &&
-                sameSender(msg, next) &&
-                new Date(next.timestamp).getTime() - new Date(msg.timestamp).getTime() < 5 * 60 * 1000;
-
-              // Consecutive bubbles soften the sender-side corners into a stack.
-              const bubbleShape = mine
-                ? `rounded-[14px] ${groupedWithPrev ? "rounded-tr-[5px]" : ""} ${groupedWithNext ? "rounded-br-[5px]" : "rounded-br-[4px]"}`
-                : `rounded-[14px] ${groupedWithPrev ? "rounded-tl-[5px]" : ""} ${groupedWithNext ? "rounded-bl-[5px]" : "rounded-bl-[4px]"}`;
-
-              const showSenderInsideBubble =
-                !mine && !groupedWithPrev && !isDirect;
+                new Date(msg.timestamp).getTime() - new Date(prev.timestamp).getTime() < 5 * 60 * 1000);
+              const hasGroupAvatar = !mine && !isDirect;
+              const showSenderInsideBubble = hasGroupAvatar && !groupedWithPrev;
+              const sender = showSenderInsideBubble && <MessageSender id={msg.userId} name={senderUsername} onOpen={canOpenProfile ? openProfile : undefined} />;
+              const bubbleClass = `message-bubble ${mine ? "message-bubble--out" : "message-bubble--in"}`;
+              const sizeVariant = visualMedia ? "message-bubble--media" : attachment ? "message-bubble--file" : voice ? "message-bubble--voice" : "";
               const activeReactions = (msg.reactions || []).filter(
                 (reaction) => reaction.userIds?.length,
               );
@@ -546,13 +628,12 @@ function Messages({
                 0,
               );
 
-              return (
+              return positioned(
                 <div
                   key={msg._id || `${msg.timestamp}-${i}`}
                   data-message-id={msg._id}
                   className={`w-full rounded-xl transition-colors duration-500 ${highlightedMessage === String(msg._id) ? "bg-iris-500/15" : ""}`}
                 >
-                  {/* Date separator */}
                   {showDay && (
                     <div className="my-4 flex w-full items-center gap-3 sm:gap-4">
                       <span className="h-px flex-1 bg-fog-200 dark:bg-white/10" />
@@ -565,22 +646,22 @@ function Messages({
                     </div>
                   )}
 
-                  {/* Message row */}
                   <div
                     data-day-label={currentDay}
                     onClick={(event) => {
                       const id = String(msg._id);
-                      if (event.target.closest?.("[data-message-bubble]") || !selectedMessageIds.includes(id)) return;
-                      setSelectedMessageIds((previous) => previous.filter((selectedId) => selectedId !== id));
+                      if (msg.deleted || msg.pendingState || event.target.closest?.("[data-message-bubble]") || !selectedMessageIds.length) return;
+                      setSelectedMessageIds((previous) => previous.includes(id)
+                        ? previous.filter((selectedId) => selectedId !== id)
+                        : [...previous, id]);
                       setSelected(null);
                     }}
-                    className={`group flex w-full items-start gap-1.5 sm:gap-2 ${
+                    className={`group flex w-full items-start gap-1.5 ${
                       mine ? "justify-end" : "justify-start"
-                    } ${selectedMessageIds.includes(String(msg._id)) ? "rounded-xl bg-iris-500/20 dark:bg-iris-500/20" : ""} ${showDay ? "mt-0" : groupedWithPrev ? "mt-1" : "mt-3"}`}
+                    } ${selectedMessageIds.includes(String(msg._id)) ? "bg-iris-500/20 dark:bg-iris-500/20" : ""} ${showDay ? "" : groupedWithPrev ? "message-row--grouped" : "message-row--spaced"}`}
                   >
-                    {/* Incoming avatar */}
-                    {!mine && !isDirect && (
-                      <div className="w-8 shrink-0">
+                    {hasGroupAvatar && (
+                      <div className="w-[28px] shrink-0">
                         {!groupedWithPrev && (
                           <button
                             type="button"
@@ -599,50 +680,18 @@ function Messages({
                       </div>
                     )}
 
-                    {/* Message content */}
                     <div
-                      className={`relative flex min-w-0 flex-col ${!msg.deleted && activeReactions.length ? "mb-7 min-w-[64px]" : ""} ${
-                        quickForward
-                          ? "max-w-[calc(100%-44px)] sm:max-w-[70%]"
-                          : "max-w-[85%] sm:max-w-[75%]"
-                      } ${mine ? "items-end" : "items-start"}`}
+                      style={{ "--message-gutter": `${(hasGroupAvatar ? 34 : 0) + (quickForward ? 40 : 0)}px` }}
+                      className={`message-column ${activeReactions.length && !msg.deleted ? "message-column--reacted" : ""} ${mine ? "items-end" : "items-start"}`}
                     >
-                      {/* Deleted message */}
                       {msg.deleted ? (
-                        <div
-                          data-message-bubble="true"
-                          className={`flex max-w-full flex-col border border-dashed px-1.5 py-1.5 text-sm ${bubbleShape} ${
-                            mine
-                              ? "border-white/40 bg-[#2863b8] text-white"
-                              : "border-fog-300 bg-fog-100/80 text-ink-600/75 dark:border-white/15 dark:bg-white/[0.06] dark:text-neutral-300/80"
-                          }`}
-                        >
-                          {showSenderInsideBubble && (
-                            <span
-                              className="mb-0.5 truncate text-xs font-bold tracking-wide"
-                              style={{ color: colorFor(msg.user) }}
-                            >
-                              {senderUsername}
-                            </span>
-                          )}
-
-                          <div className="flex items-center gap-2">
-                            <FiTrash2
-                              size={14}
-                              className="shrink-0 opacity-70"
-                            />
-
-                            <span className="italic">
-                              This message was deleted
-                            </span>
-
-                          </div>
-                              <span className={`mt-1 self-end whitespace-nowrap text-[0.6875rem] leading-none ${mine ? "text-white/80" : "text-ink-600/75 dark:text-neutral-300/80"}`}>
-                            {formatTime(msg.timestamp)}
-                          </span>
+                        <div data-message-bubble="true" className={bubbleClass}>
+                          {sender}
+                          <MessageBody timestamp={timestamp}>
+                            <span className="message-deleted"><MdBlock size={15} aria-hidden="true" />{deletedMessageLabel(msg, userId, mine)}</span>
+                          </MessageBody>
                         </div>
                       ) : (
-                        /* Normal message bubble */
                         <SwipeToReply disabled={Boolean(msg.pendingState || selectedMessageIds.length)} onReply={() => onReply?.(msg)} onSwipeStart={() => clearTimeout(pressRef.current.timer)} canReply={() => !pressRef.current.fired}>
                         <div
                           role="button"
@@ -712,103 +761,66 @@ function Messages({
                             }
                           }}
                           title="Hold to react and select messages"
-                            className={`animate-pop relative z-[1] flex max-w-full min-w-0 flex-col text-left text-[0.875rem] leading-[1.4] transition-colors duration-200 sm:text-[0.9375rem] ${edgePaddedMessage ? `overflow-hidden p-px ${mediaMessage && !msg.attachment.mimeType?.startsWith("image/") ? "w-[260px]" : ""}` : "px-2.5 py-1.5"} ${activeReactions.length ? "min-w-full" : ""} ${bubbleShape} ${
-                            mine
-                              ? "border border-transparent bg-[#2863b8] text-white"
-                              : "border border-fog-200/80 bg-white text-ink-900 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-100"
-                          } ${selectedMessageIds.includes(String(msg._id)) ? "shadow-[inset_0_0_0_9999px_rgba(125,211,252,0.2)] dark:shadow-[inset_0_0_0_9999px_rgba(125,211,252,0.2)]" : ""}`}
+                          className={`${bubbleClass} ${sizeVariant} ${hasReply ? "message-bubble--reply" : ""} ${bareEmoji ? "message-bubble--bare" : ""} ${selectedMessageIds.includes(String(msg._id)) ? "message-bubble--selected" : ""}`}
                         >
+                          {sender}
                           {msg.forwarded && (
-                            <span className={`mb-1 text-xs italic opacity-75 ${edgePaddedMessage ? "px-px pt-1" : ""}`}>
+                            <div className="message-forwarded">
+                              <GoShareAndroid aria-hidden="true" size={13} />
                               Forwarded
-                            </span>
-                          )}
-                          {showSenderInsideBubble && (
-                            <span
-                              onClick={(e) => {
-                                if (canOpenProfile) {
-                                  e.stopPropagation();
-                                  openProfile();
-                                }
-                              }}
-                              className={`mb-0.5 truncate pt-1 text-xs font-bold tracking-wide ${edgePaddedMessage ? "pl-2" : ""} ${
-                                canOpenProfile
-                                  ? "cursor-pointer hover:underline"
-                                  : ""
-                              }`}
-                              style={{ color: colorFor(msg.user) }}
-                            >
-                              {senderUsername}
-                            </span>
+                            </div>
                           )}
                           {msg.pendingState === "failed" && (
-                            <span className="mb-1 text-xs font-semibold text-white">
-                              Not confirmed · Tap to retry
+                            <span className="message-upload flex flex-wrap items-center gap-2 text-xs font-semibold">
+                              {msg.pendingError || "This action couldn’t be completed."}
+                              <button type="button" className="underline" onClick={(event) => { event.stopPropagation(); onRetryMessage?.(msg); }}>Retry</button>
+                              <button type="button" className="underline" onClick={(event) => { event.stopPropagation(); onDiscardPending?.(msg); }}>Dismiss</button>
                             </span>
                           )}
+                          {msg.pendingState === "uploading" && <span className="message-upload text-xs" role="status">{msg.uploadProgress === 100 ? "Confirming…" : `Uploading${msg.uploadProgress == null ? "…" : ` ${msg.uploadProgress}%`}`}</span>}
 
                           {msg.replyTo?.id && (
                             <ReplyPreview reply={msg.replyTo} original={replyOriginal} accountId={userId} mine={mine} onJump={() => jumpToMessage(msg.replyTo.id)} />
                           )}
 
-                          {msg.attachment?.id ? (
+                          {attachment ? (
                             <>
                               <AttachmentMessage
-                                attachment={msg.attachment}
+                                attachment={attachment}
                                 token={token}
                                 accountId={userId}
                                 mine={mine}
+                                timeline
+                                imageOverlay={visualMedia && !msg.text ? timestamp : null}
                                 onForward={() => onForwardMessage?.(msg)}
                                 onCopy={() => onCopy(msg)}
                                 onRequestDelete={() => setDeleteTarget(msg)}
                               />
-                              {msg.text && <span className="mt-1 max-w-full px-px"><MessageText text={msg.text} mine={mine} mentionMembers={mentionMembers} onMention={onOpenProfile} highlight={search} /></span>}
-                              <span
-                                className={`mt-1 inline-flex items-center gap-1 self-end whitespace-nowrap px-px pb-2 text-[0.6875rem] leading-none ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}
-                              >
-                                {formatTime(msg.timestamp)}
-                                {mine && <Ticks msg={msg} />}
-                              </span>
+                              {msg.text && <MessageBody timestamp={visualMedia ? timestamp : null}>
+                                <MessageText text={msg.text} mine={mine} mentionMembers={mentionMembers} onMention={onOpenProfile} highlight={search} />
+                              </MessageBody>}
+                              {!visualMedia && <div className="message-file-footer">{timestamp}</div>}
                             </>
-                          ) : msg.voice?.id ? (
-                            <>
-                              <div className="w-full px-1.5 py-1"><VoiceMessage
-                                id={msg.voice.id}
-                                duration={msg.voice.duration}
-                                token={token}
-                                accountId={userId}
-                                mine={mine}
-                                avatar={profile?.avatar}
-                              /></div>
-                              <span
-                                className={`mt-0.5 inline-flex items-center gap-1 self-end whitespace-nowrap px-1.5 pb-1 text-[0.6875rem] leading-none ${
-                                  mine
-                                    ? "text-white/85"
-                                    : "text-ink-600/75 dark:text-neutral-300/80"
-                                }`}
-                              >
-                                {formatTime(msg.timestamp)}
-                                {mine && <Ticks msg={msg} />}
-                              </span>
-                            </>
-                          ) : (
-                            <div className={`relative min-w-0 whitespace-pre-wrap break-words ${textReplyNeedsRegularInset ? "px-2" : ""}`}>
-                              <MessageText text={msg.text} mine={mine} preview mentionMembers={mentionMembers} onMention={onOpenProfile} highlight={search} />
-                              <span aria-hidden="true" className={`invisible ml-2 inline-flex items-center gap-0.5 whitespace-nowrap align-baseline text-[0.6875rem] leading-none ${edgePaddedMessage ? "mr-1" : ""}`}>
-                                {msg.edited && "edited · "}{formatTime(msg.timestamp)}{mine && <Ticks msg={msg} />}
-                              </span>
-                              <span
-                                className={`absolute ${edgePaddedMessage ? "bottom-1 right-1" : "bottom-0 right-0"} inline-flex items-center gap-0.5 whitespace-nowrap text-[0.6875rem] leading-none ${
-                                  mine
-                                    ? "text-white/85"
-                                    : "text-ink-600/75 dark:text-neutral-300/80"
-                                }`}
-                              >
-                                {msg.edited && "edited · "}
-                                {formatTime(msg.timestamp)}
-                                {mine && <Ticks msg={msg} />}
-                              </span>
+                          ) : voice ? (
+                            <VoiceMessage
+                              id={msg.voice.id}
+                              onPlaybackChange={onVoicePlayback}
+                              duration={msg.voice.duration}
+                              token={token}
+                              accountId={userId}
+                              mine={mine}
+                              avatar={profile?.avatar}
+                              metadata={timestamp}
+                            />
+                          ) : bareEmoji ? (
+                            <div className="message-single-emoji">
+                              <span>{msg.text.trim()}</span>
+                              <div className="message-emoji-pill">{timestamp}</div>
                             </div>
+                          ) : (
+                            <MessageBody timestamp={timestamp}>
+                              <MessageText text={msg.text} mine={mine} preview mentionMembers={mentionMembers} onMention={onOpenProfile} highlight={search} emojiCount={emojiCount} />
+                            </MessageBody>
                           )}
                         </div>
                         </SwipeToReply>
@@ -865,12 +877,12 @@ function Messages({
                               mode: "reactionDetails",
                             });
                           }}
-                          className={`absolute -bottom-6 ${mine ? "right-1" : "left-1"} z-10 inline-flex min-h-7 max-w-[min(70vw,280px)] items-center gap-0.5 overflow-hidden rounded-full border border-fog-200 bg-white px-2 py-0.5 text-sm leading-none shadow-sm dark:border-white/10 dark:bg-coal-raised`}
+                          className={`message-reactions ${mine ? "right-1" : "left-1"}`}
                         >
                           {activeReactions.slice(0, 3).map((reaction) => (
-                            <span key={reaction.emoji}>{reaction.emoji}</span>
+                            <span key={reaction.emoji} className="text-xs leading-none">{reaction.emoji}</span>
                           ))}
-                          {!isDirect && (
+                          {reactionCount > 1 && (
                             <span className="ml-1 text-xs text-ink-600 dark:text-neutral-300">
                               {reactionCount}
                             </span>
@@ -878,7 +890,7 @@ function Messages({
                         </button>
                       )}
                       {quickForward && (
-                        <button type="button" aria-label="Forward message" title="Forward" onClick={(event) => { event.stopPropagation(); onForwardMessage(msg); }} className={`absolute top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-fog-100 text-ink-600 shadow-sm dark:bg-coal-raised dark:text-neutral-200 ${mine ? "-left-10" : "-right-10"}`}>
+                        <button type="button" aria-label="Forward message" title="Forward" onClick={(event) => { event.stopPropagation(); onForwardMessage(msg); }} className={`absolute top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-fog-100 text-ink-600 dark:bg-coal-raised dark:text-neutral-200 ${mine ? "-left-10" : "-right-10"}`}>
                           <GoShareAndroid size={19} />
                         </button>
                       )}
@@ -887,13 +899,13 @@ function Messages({
                 </div>
               );
             })}
+          </div>
         </div>
       </div>
 
       {search.trim() && <div className="pointer-events-auto absolute right-3 top-3 z-10 flex items-center gap-1 rounded-full border border-fog-200 bg-white/95 px-2 py-1 text-xs shadow-sm backdrop-blur dark:border-white/10 dark:bg-coal-raised/95"><span className="min-w-8 text-center font-medium tabular-nums">{searchResults.length ? `${searchIndex + 1}/${searchResults.length}` : "0/0"}</span><button type="button" disabled={!searchResults.length} onClick={() => moveSearchResult(-1)} aria-label="Previous match" className="grid h-7 w-7 place-items-center rounded-full hover:bg-fog-100 disabled:opacity-40 dark:hover:bg-white/10"><FiChevronUp size={16} /></button><button type="button" disabled={!searchResults.length} onClick={() => moveSearchResult(1)} aria-label="Next match" className="grid h-7 w-7 place-items-center rounded-full hover:bg-fog-100 disabled:opacity-40 dark:hover:bg-white/10"><FiChevronDown size={16} /></button></div>}
       {stickyDate && <div className={`pointer-events-none absolute left-1/2 top-2 z-[5] -translate-x-1/2 rounded-full border border-fog-200 bg-white/90 px-3 py-1 text-[0.6875rem] font-semibold text-ink-600 shadow-sm backdrop-blur transition-opacity duration-300 dark:border-white/10 dark:bg-coal-raised/90 dark:text-neutral-200 ${stickyDateVisible ? "opacity-100" : "opacity-0"}`}>{stickyDate}</div>}
 
-      {/* Jump to latest */}
       {!atBottom && (
         <button
           type="button"
@@ -906,7 +918,6 @@ function Messages({
         </button>
       )}
 
-      {/* Message options */}
       {selected &&
         (() => {
           const { msg: target, rect, mode } = selected;
@@ -1176,7 +1187,7 @@ function Messages({
       {deleteTarget && <div role="dialog" aria-modal="true" aria-labelledby="delete-message-title" className="fixed inset-0 z-[100] flex items-end justify-center bg-black/55 dialog-inset sm:items-center" onPointerDown={(event) => { if (event.target === event.currentTarget) setDeleteTarget(null); }}>
         <section className="max-h-full w-full max-w-sm overflow-y-auto rounded-3xl bg-white p-4 shadow-2xl sm:p-6 dark:bg-coal-raised"><h2 id="delete-message-title" className="text-lg font-bold">Delete {deleteTarget.bulk ? `${deleteTarget.messages.length} messages` : "message"}?</h2><p className="mt-2 text-sm text-ink-600 dark:text-neutral-300">Choose who these messages are deleted for.</p><div className="mt-4 space-y-2">
           <button type="button" onClick={() => { (deleteTarget.bulk ? deleteTarget.messages : [deleteTarget]).forEach((message) => onHideMessage?.(message)); setDeleteTarget(null); }} className="w-full rounded-xl border border-fog-200 px-4 py-3 text-left text-sm font-semibold hover:bg-fog-100 dark:border-white/10 dark:hover:bg-white/10">Delete for me</button>
-          {(!deleteTarget.bulk ? deleteTarget.userId && String(deleteTarget.userId) === String(userId) : deleteTarget.messages.every((message) => message.userId && String(message.userId) === String(userId))) && <button type="button" onClick={() => { (deleteTarget.bulk ? deleteTarget.messages : [deleteTarget]).forEach((message) => onDeleteMessage(message._id)); setDeleteTarget(null); }} className="w-full rounded-xl bg-red-600 px-4 py-3 text-left text-sm font-semibold text-white hover:bg-red-700">Delete for everyone</button>}
+          {(canModerateMessages || (!deleteTarget.bulk ? deleteTarget.userId && String(deleteTarget.userId) === String(userId) : deleteTarget.messages.every((message) => message.userId && String(message.userId) === String(userId)))) && <button type="button" onClick={() => { (deleteTarget.bulk ? deleteTarget.messages : [deleteTarget]).forEach((message) => onDeleteMessage(message._id)); setDeleteTarget(null); }} className="w-full rounded-xl bg-red-600 px-4 py-3 text-left text-sm font-semibold text-white hover:bg-red-700">Delete for everyone</button>}
           <button type="button" onClick={() => setDeleteTarget(null)} className="w-full rounded-xl px-4 py-3 text-left text-sm font-semibold text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10">Cancel</button>
         </div></section>
       </div>}

@@ -3,7 +3,6 @@
     android:height="24dp"
     android:viewportWidth="128"
     android:viewportHeight="128">
-    <!-- Notification icons use a single opaque color and transparent cutouts. -->
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="evenOdd"

@@ -3,10 +3,9 @@ import { FiBellOff, FiChevronRight, FiMessageCircle, FiShield, FiTrash2 } from "
 import { apiFetch } from "../lib/api";
 import { notify } from "../lib/notify";
 import { useConfirm } from "../lib/confirmation";
-import socket from "../socket";
 import Avatar from "./Avatar";
 
-export default function RoomMemberPage({ userId, roomName, viewerId, token, onDirectMessage, onBack, onChanged, compact = false, initialProfile, initialRoom, initialViewerAdmin = false }) {
+export default function RoomMemberPage({ userId, roomName, viewerId, token, onDirectMessage, onBack, onChanged, compact = false, initialProfile, initialRoom, initialViewerAdmin = false, detailsRevision, loadDetails }) {
   const confirm = useConfirm();
   const [profile, setProfile] = useState(initialProfile || { id: userId });
   const [room, setRoom] = useState(initialRoom || null);
@@ -14,20 +13,24 @@ export default function RoomMemberPage({ userId, roomName, viewerId, token, onDi
   const [roomError, setRoomError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const loadRoom = useCallback(async () => {
-    const data = await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/details`, { token });
-    return data.room;
-  }, [roomName, token]);
+  const loadRoom = useCallback((force = false) => loadDetails(roomName, force), [loadDetails, roomName]);
 
   useEffect(() => {
     let active = true;
-    const refreshRoom = () => loadRoom().then((data) => { if (active) { setRoom(data); setRoomError(""); } }).catch((err) => { if (active) setRoomError(err.message || "Couldn't load group permissions."); });
+    loadRoom().then((data) => { if (active) { setRoom(data); setRoomError(""); } }).catch((err) => { if (active) setRoomError(err.message || "Couldn't load group permissions."); });
+    return () => { active = false; };
+  }, [loadRoom, detailsRevision]);
+
+  useEffect(() => {
+    if (initialProfile?.username) {
+      setProfile(initialProfile);
+      setProfileError("");
+      return undefined;
+    }
+    let active = true;
     apiFetch(`/api/users/profile/${encodeURIComponent(userId)}`, { token }).then((data) => { if (active) { setProfile(data.profile); setProfileError(""); } }).catch((err) => { if (active) setProfileError(err.message || "Couldn't load member details."); });
-    refreshRoom();
-    const onRoomChange = (event) => { if (event?.room === roomName) refreshRoom(); };
-    socket.on("roomPermissionsUpdated", onRoomChange);
-    return () => { active = false; socket.off("roomPermissionsUpdated", onRoomChange); };
-  }, [loadRoom, roomName, token, userId]);
+    return () => { active = false; };
+  }, [initialProfile, token, userId]);
 
   const member = room?.members?.find((item) => String(item.id) === String(userId));
   const isSelf = String(viewerId) === String(userId);
@@ -39,7 +42,7 @@ export default function RoomMemberPage({ userId, roomName, viewerId, token, onDi
     setBusy(true);
     try {
       await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/members/${encodeURIComponent(userId)}/admin`, { method: "PATCH", token, body: { isAdmin: !member.isAdmin } });
-      const data = await loadRoom(); setRoom(data); onChanged?.();
+      const data = await loadRoom(true); setRoom(data); onChanged?.();
     } catch (err) { notify.fail(err, "Couldn't update admin access."); }
     finally { setBusy(false); }
   };

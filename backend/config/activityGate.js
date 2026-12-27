@@ -1,10 +1,8 @@
-// Serialize account cleanup against in-flight requests and socket handlers.
 let active = 0;
 let exclusive = Promise.resolve();
 let releaseWaiters = [];
 
 exports.enter = async () => {
-  // Check again after the await: another exclusive operation may have queued.
   for (;;) {
     const barrier = exclusive;
     await barrier;
@@ -17,6 +15,22 @@ exports.enter = async () => {
     done = true;
     if (--active === 0) releaseWaiters.splice(0).forEach((resolve) => resolve());
   };
+};
+
+exports.enterHttp = async (res, next) => {
+  const leave = await exports.enter();
+  if (res.destroyed || res.closed || res.writableEnded) {
+    leave();
+    return;
+  }
+  const release = () => {
+    res.off("finish", release);
+    res.off("close", release);
+    leave();
+  };
+  res.once("finish", release);
+  res.once("close", release);
+  next();
 };
 
 exports.runExclusive = async (operation) => {

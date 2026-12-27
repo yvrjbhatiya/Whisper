@@ -13,26 +13,11 @@ import {
   FiX,
 } from "react-icons/fi";
 
-/*
- * One place for every toast in the app.
- *
- *   notify.success("Saved.")                                  one-liner
- *   notify.error("Wrong password.", { title: "Sign in failed" })
- *   notify.fail(error, "Couldn't load rooms.")                turns ANY error (ApiError, network,
- *                                                             timeout, HTTP status…) into a clear toast
- *   notify.fail(error, "…", { action: { label: "Retry", onClick } })
- *   const id = notify.loading("Uploading…");  …  notify.dismiss(id);
- *
- * Options: title, icon, action, toastId, autoClose (ms, or false to keep it until dismissed).
- * The same toastId never stacks twice – showing it again refreshes the existing toast.
- */
-
 const ICONS = {
   success: FiCheck,
   error: FiAlertOctagon,
   warning: FiAlertTriangle,
   info: FiInfo,
-  // optional named icons: notify.info("…", { icon: "offline" })
   offline: FiWifiOff,
   slow: FiClock,
   server: FiServer,
@@ -41,7 +26,6 @@ const ICONS = {
   message: FiMessageCircle,
 };
 
-// Errors and warnings stay long enough to be read; confirmations don't linger.
 const DURATION = { success: 3200, info: 4500, warning: 6500, error: 7000 };
 
 const transition = cssTransition({ enter: "wt-enter", exit: "wt-exit" });
@@ -105,7 +89,6 @@ function show(variant, message, options = {}) {
   };
   const content = <ToastBody variant={variant} title={title} message={message} icon={icon} action={action} />;
 
-  // Already on screen? Refresh it (and restart its timer) instead of stacking a duplicate.
   if (toast.isActive(id)) {
     toast.update(id, { ...config, render: content });
   } else {
@@ -113,8 +96,6 @@ function show(variant, message, options = {}) {
   }
   return id;
 }
-
-/* ---------- error → human message ---------- */
 
 const TITLE_BY_STATUS = {
   400: "Invalid request",
@@ -126,7 +107,6 @@ const TITLE_BY_STATUS = {
   429: "Slow down a little",
 };
 
-/** Errors worth offering a "Retry" button for. */
 export const isRetryable = (error) =>
   ["network", "offline", "timeout"].includes(error?.code) || error?.status >= 500;
 
@@ -166,7 +146,6 @@ export const notify = {
   warning: (message, options) => show("warning", message, options),
   error: (message, options) => show("error", message, options),
 
-  /** Any thrown value → the right toast. `fallback` is used when the error has no message of its own. */
   fail(error, fallback = "Something went wrong. Please try again.", options = {}) {
     const info = describe(error, fallback);
     const { title, ...rest } = options;
@@ -177,17 +156,14 @@ export const notify = {
     });
   },
 
-  /** Spinner toast for work in progress. Returns an id – pass it to notify.dismiss when done. */
   loading: (message, options) => show("loading", message, options),
 
-  /** Incoming direct message. */
   message: (from, options) =>
     show("info", `From ${from}`, { title: "New message", icon: "message", autoClose: 3500, ...options }),
 
   dismiss: (id) => toast.dismiss(id),
 };
 
-/** Mounted once in App.jsx. */
 export function Toaster() {
   return (
     <ToastContainer

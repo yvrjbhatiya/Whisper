@@ -6,14 +6,16 @@ const mongoose = require("mongoose");
 const AVATARS = require("../config/avatars");
 const { verifyFirebaseToken, firebaseAuth } = require("../config/firebaseAdmin");
 const DeviceToken = require("../models/DeviceToken");
-const { userRoom } = require("../config/socketRooms");
+const { userRoom, memberRooms, chatSyncActiveRoom } = require("../config/socketRooms");
+const profileCache = require("../services/redisRuntime");
+const { logError } = require("../services/safeLog");
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
-// Full profile – only ever sent to the account owner.
-const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", privacySettings: { avatar: user.privacySettings?.avatar || "everyone", bio: user.privacySettings?.bio || "everyone" }, blockedUsers: (user.blockedUsers || []).map(String), mutedRooms: user.mutedRooms || [], notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false } });
-// What *other* people may see: avatar, name, username, bio.
+const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", privacySettings: { avatar: user.privacySettings?.avatar || "everyone", bio: user.privacySettings?.bio || "everyone" }, blockedUsers: (user.blockedUsers || []).map(String), mutedRooms: user.mutedRooms || [], notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false, previews: user.notificationSettings?.previews !== false } });
 const publicProfile = (user, viewerId) => ({ id: user._id, username: user.isDeleted ? "" : user.username, displayName: user.displayName || user.username, isDeleted: Boolean(user.isDeleted), bio: String(user._id) === String(viewerId) || user.privacySettings?.bio !== "nobody" ? user.bio || "" : "", avatar: String(user._id) === String(viewerId) || user.privacySettings?.avatar !== "nobody" ? user.avatar || "" : "" });
+exports.publicProfile = publicProfile;
+exports.publicUser = publicUser;
 const createSession = async (user) => {
   const token = crypto.randomBytes(32).toString("hex");
   await Session.create({ tokenHash: hashToken(token), userId: user._id });
@@ -25,30 +27,42 @@ const deviceName = (agent = "") => {
   return browser ? `${os} · ${browser}` : os;
 };
 exports.getSession = async (token, agent = "") => {
-  if (!token) return null;
-  let session = await Session.findOne({ tokenHash: hashToken(token) });
+  if (typeof token !== "string" || !token || token.length > 8192 || /\s/.test(token)) return null;
+  const opaque = /^[a-f0-9]{64}$/i.test(token);
+  if (!opaque && !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return null;
+  let session = opaque ? await Session.findOne({ tokenHash: hashToken(token) }) : null;
   let user;
-  if (session) user = await User.findOne({ _id: session.userId, isDeleted: { $ne: true } });
-  else {
-  let decoded;
-  try { decoded = await verifyFirebaseToken(token); }
-  catch (error) {
-    if (["auth/argument-error", "auth/invalid-id-token", "auth/id-token-expired", "auth/id-token-revoked", "auth/user-disabled", "auth/user-not-found"].includes(error.code)) return null;
-    throw error;
-  }
-  user = await User.findOne({ firebaseUid: decoded.uid, isDeleted: { $ne: true } });
-  if (!user || !Number.isSafeInteger(decoded.auth_time)) return null;
-  const tokenHash = hashToken(`firebase:${decoded.uid}:${decoded.auth_time}`);
-  try {
-    session = await Session.findOneAndUpdate({ tokenHash }, { $setOnInsert: { tokenHash, userId: user._id, device: deviceName(agent), lastActiveAt: new Date() } }, { upsert: true, new: true });
-  } catch (error) {
-    if (error.code !== 11000) throw error;
-    session = await Session.findOne({ tokenHash });
-  }
+  if (opaque) {
+    if (!session || session.revokedAt) return null;
+    user = await User.findOne({ _id: session.userId, isDeleted: { $ne: true } });
+  } else {
+    let decoded;
+    try { decoded = await verifyFirebaseToken(token); }
+    catch (error) {
+      if (["auth/argument-error", "auth/invalid-id-token", "auth/id-token-expired", "auth/id-token-revoked", "auth/user-disabled", "auth/user-not-found"].includes(error.code)) return null;
+      throw error;
+    }
+    if (!Number.isSafeInteger(decoded.auth_time)) return null;
+    const tokenHash = hashToken(`firebase:${decoded.uid}:${decoded.auth_time}`);
+    [user, session] = await Promise.all([
+      User.findOne({ firebaseUid: decoded.uid, isDeleted: { $ne: true } }),
+      Session.findOne({ tokenHash }),
+    ]);
+    if (!user) return null;
+    if (!session) {
+      try {
+        session = await Session.findOneAndUpdate({ tokenHash }, { $setOnInsert: { tokenHash, userId: user._id, device: deviceName(agent), lastActiveAt: new Date() } }, { upsert: true, new: true });
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        session = await Session.findOne({ tokenHash });
+      }
+    }
   }
   if (!user || !session || session.revokedAt || String(session.userId) !== String(user._id)) return null;
-  if (Date.now() - new Date(session.lastActiveAt || 0).getTime() > 300000 || (agent && (!session.device || session.device === "Unknown device"))) {
-    await Session.updateOne({ _id: session._id, revokedAt: null }, { $set: { lastActiveAt: new Date(), ...(agent && (!session.device || session.device === "Unknown device") ? { device: deviceName(agent) } : {}) } });
+  const device = agent && (!session.device || session.device === "Unknown device") ? deviceName(agent) : null;
+  const recognized = device && device !== "Unknown device";
+  if (Date.now() - new Date(session.lastActiveAt || 0).getTime() > 300000 || recognized) {
+    await Session.updateOne({ _id: session._id, revokedAt: null }, { $set: { lastActiveAt: new Date(), ...(recognized && { device }) } });
   }
   return { user, session };
 };
@@ -56,14 +70,14 @@ exports.getSessionUser = async (token, agent) => (await exports.getSession(token
 
 exports.authenticate = async (req, res, next) => {
   try {
-    const token = req.get("authorization")?.replace(/^Bearer\s+/i, "");
+    const token = req.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
     const result = await exports.getSession(token, req.get("user-agent"));
     if (!result) return res.status(401).json({ error: "Please sign in again." });
     req.user = result.user;
     req.authSession = result.session;
     next();
   } catch (error) {
-    console.error("Authentication lookup failed:", error.message);
+    logError("Authentication lookup failed", error);
     res.status(503).json({ error: "Sign in is temporarily unavailable. Please try again." });
   }
 };
@@ -108,16 +122,12 @@ exports.login = async (req, res) => {
       return res.json({ firebaseCustomToken: await auth.createCustomToken(decoded.uid), user: publicUser(user) });
     }
     if (!user.password || !(await bcrypt.compare(password, user.password))) return res.status(401).json({ error: "Incorrect username or password." });
-    // Existing password accounts are migrated on their next legacy sign-in if
-    // they already added a recovery email. The client exchanges this custom
-    // token for a normal Firebase ID token.
     if (user.email) {
       try {
         const auth = firebaseAuth();
         let firebaseUser;
         try {
           await auth.getUserByEmail(user.email);
-          // Email ownership alone must not grant access to an existing Firebase account.
           throw new Error("The email is already associated with a Firebase account.");
         } catch (error) {
           if (error.code !== "auth/user-not-found") throw error;
@@ -129,7 +139,7 @@ exports.login = async (req, res) => {
         }
         return res.json({ firebaseCustomToken: await auth.createCustomToken(firebaseUser.uid), user: publicUser(user) });
       } catch (error) {
-        console.error("Firebase migration failed:", error.message);
+        logError("Firebase migration failed", error);
       }
     }
     res.json({ token: await createSession(user), user: publicUser(user) });
@@ -147,7 +157,7 @@ exports.firebaseSignup = async (req, res) => {
     const user = await User.create({ username, email, firebaseUid: decoded.uid, displayName: username });
     res.status(201).json({ user: publicUser(user) });
   } catch (error) {
-    console.error("Firebase signup failed:", error.message);
+    logError("Firebase signup failed", error);
     res.status(401).json({ error: "Firebase sign-up could not be verified." });
   }
 };
@@ -163,9 +173,6 @@ exports.prepareEmailChange = async (req, res) => {
   } catch { return res.status(500).json({ error: "Couldn't check that email." }); }
 };
 
-// Read the current verified address from Firebase, never from the request body
-// or a potentially stale token. This also handles a verification link opened
-// on a different device.
 exports.syncVerifiedEmail = async (req, res) => {
   try {
     if (!req.user.firebaseUid) return res.status(400).json({ error: "This account is not linked to Firebase." });
@@ -182,7 +189,7 @@ exports.syncVerifiedEmail = async (req, res) => {
     return res.json({ user: publicUser(req.user) });
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ error: "This verified email conflicts with another Whisper account. Contact the app administrator." });
-    console.error("Email synchronization failed:", error.message);
+    logError("Email synchronization failed", error);
     return res.status(503).json({ error: "Couldn't check your verified email. Please try again." });
   }
 };
@@ -213,12 +220,68 @@ exports.registerPushToken = async (req, res) => {
   const token = String(req.body?.token || "").trim();
   const platform = req.body?.platform === "web" ? "web" : "android";
   if (token.length < 40 || token.length > 4096) return res.status(400).json({ error: "That notification token isn't valid." });
-  await DeviceToken.findOneAndUpdate({ token }, { userId: req.user._id, platform, sessionId: req.authSession._id }, { upsert: true, new: true, setDefaultsOnInsert: true });
-  res.json({ success: true });
+  const userId = req.user._id, sessionId = req.authSession._id;
+  const update = [{ $set: {
+    userId, sessionId, platform, createdAt: { $ifNull: ["$createdAt", "$$NOW"] },
+    notificationCredentialHash: { $cond: [
+      { $and: [{ $eq: ["$userId", userId] }, { $eq: ["$sessionId", sessionId] }, { $eq: ["$platform", platform] }] },
+      "$notificationCredentialHash", "$$REMOVE",
+    ] },
+  } }];
+  try { await DeviceToken.updateOne({ token }, update, { upsert: true }); }
+  catch (error) {
+    if (error.code !== 11000) throw error;
+    await DeviceToken.updateOne({ token }, update);
+  }
+  res.json({ success: true, sessionId: String(req.authSession._id) });
+};
+
+exports.issueNotificationCredential = async (req, res) => {
+  const deviceToken = String(req.body?.token || "");
+  const credential = `wn_${crypto.randomBytes(32).toString("hex")}`;
+  const device = await DeviceToken.findOneAndUpdate(
+    { token: deviceToken, platform: "android", userId: req.user._id, sessionId: req.authSession._id },
+    { $set: { notificationCredentialHash: hashToken(credential) } },
+    { new: true },
+  );
+  if (!device) return res.status(403).json({ error: "Notification device unavailable." });
+  res.json({ credential, sessionId: String(req.authSession._id) });
+};
+
+exports.authenticateNotificationAction = async (req, res, next) => {
+  const token = req.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1] || "";
+  if (!token.startsWith("wn_")) return exports.authenticate(req, res, next);
+  if (!/^wn_[a-f0-9]{64}$/.test(token)) return res.status(401).json({ error: "Please sign in again." });
+  try {
+    const device = await DeviceToken.findOne({ notificationCredentialHash: hashToken(token), platform: "android" });
+    const session = device?.sessionId && await Session.findOne({ _id: device.sessionId, userId: device.userId, revokedAt: null });
+    const user = session && await User.findOne({ _id: device.userId, isDeleted: { $ne: true } });
+    if (!user) return res.status(401).json({ error: "Please sign in again." });
+    req.user = user;
+    req.authSession = session;
+    req.notificationDevice = device;
+    next();
+  } catch (error) {
+    logError("Notification authentication failed", error);
+    res.status(503).json({ error: "Sign in is temporarily unavailable." });
+  }
+};
+exports.refreshNotificationToken = async (req, res) => {
+  const token = String(req.body?.token || "").trim();
+  if (!req.notificationDevice || token.length < 40 || token.length > 4096) return res.status(400).json({ error: "Invalid notification device." });
+  try {
+    const result = await DeviceToken.updateOne({ _id: req.notificationDevice._id,
+      notificationCredentialHash: req.notificationDevice.notificationCredentialHash, sessionId: req.authSession._id }, { $set: { token } });
+    if (!result.matchedCount) return res.status(401).json({ error: "Notification session changed." });
+    res.json({ success: true });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ error: "Notification token is already in use." });
+    throw error;
+  }
 };
 exports.removePushToken = async (req, res) => {
   const token = String(req.body?.token || "").trim();
-  if (token) await DeviceToken.deleteOne({ token, userId: req.user._id });
+  if (token) await DeviceToken.deleteOne({ token, userId: req.user._id, sessionId: req.authSession._id });
   res.json({ success: true });
 };
 exports.toggleBlock = async (req, res) => {
@@ -293,6 +356,7 @@ exports.updateProfile = async (req, res) => {
         enabled: notificationSettings.enabled !== false,
         direct: notificationSettings.direct !== false,
         rooms: notificationSettings.rooms !== false,
+        previews: notificationSettings.previews === undefined ? req.user.notificationSettings?.previews !== false : notificationSettings.previews !== false,
       };
     }
     if (privacySettings && typeof privacySettings === "object") {
@@ -301,19 +365,26 @@ exports.updateProfile = async (req, res) => {
     }
 
     await req.user.save();
-    // Let everyone who is online refresh this person's avatar/name straight away.
-    req.app.get("io")?.emit("profileUpdated", publicProfile(req.user));
+    const io = req.app.get("io");
+    if (io) {
+      const Room = require("../models/Room");
+      void Room.find({ members: req.user._id, bannedMembers: { $ne: req.user._id },
+        requestStatus: { $nin: ["pending", "declined", "cancelled"] } }).select("members bannedMembers").limit(500).lean()
+        .then((rooms) => {
+          const targets = [...new Set([userRoom(req.user._id), ...rooms.flatMap(memberRooms)])];
+          io.to(targets).except(chatSyncActiveRoom).emit("profileUpdated", publicProfile(req.user));
+        }).catch((error) => logError("Profile broadcast failed", error));
+    }
     res.json({ user: publicUser(req.user) });
   } catch { res.status(500).json({ error: "Could not update profile." }); }
 };
 
-// Public view of one user (by id): avatar, name, username, bio.
 exports.getProfile = async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "User not found." });
-    const user = await User.findById(req.params.id).select("username displayName bio avatar privacySettings isDeleted");
-    if (!user || user.isDeleted) return res.status(404).json({ error: "User not found." });
-    res.json({ profile: publicProfile(user, req.user._id) });
+    const [profile] = await readProfiles([req.params.id.toLowerCase()], req.user._id);
+    if (!profile) return res.status(404).json({ error: "User not found." });
+    res.json({ profile });
   } catch { res.status(500).json({ error: "Could not load profile." }); }
 };
 
@@ -324,11 +395,44 @@ exports.getCommonGroups = async (req, res) => {
   res.json({ groups: groups.map((room) => ({ name: room.roomName, displayName: room.displayName || room.roomName, icon: room.icon || "users" })) });
 };
 
-// Batch version used to put avatars next to chat messages: ?ids=a,b,c
+async function readProfiles(ids, viewer) {
+  if (!ids.length) return [];
+  const filter = { _id: { $in: ids }, isDeleted: { $ne: true } };
+  const load = (names) => User.find({ ...filter, _id: { $in: names } })
+    .select("username displayName bio avatar privacySettings isDeleted updatedAt").lean();
+  if (!profileCache.available()) return (await load(ids)).map((user) => publicProfile(user, viewer));
+  const profileKey = (user) => profileCache.key("profile", user._id, user.updatedAt?.toISOString(),
+    user.privacySettings?.avatar, user.privacySettings?.bio);
+  const revisions = await User.find(filter).select("updatedAt privacySettings").lean();
+  const keys = new Map(revisions.filter((user) => user.updatedAt && String(user._id) !== String(viewer))
+    .map((user) => [String(user._id), profileKey(user)]));
+  const values = keys.size ? await profileCache.run((client) => client.mGet([...keys.values()])) : [];
+  const cached = new Map();
+  [...keys.keys()].forEach((id, index) => {
+    try { if (values?.[index]) cached.set(id, JSON.parse(values[index])); } catch {}
+  });
+  const misses = revisions.map((user) => String(user._id)).filter((id) => !cached.has(id));
+  if (misses.length) {
+    const rows = await load(misses);
+    const writes = [];
+    for (const user of rows) {
+      const id = String(user._id);
+      const profile = publicProfile(user, viewer);
+      cached.set(id, profile);
+      if (keys.get(id) && values !== undefined &&
+          keys.get(id) === profileKey(user)) {
+        writes.push([keys.get(id), JSON.stringify(profile)]);
+      }
+    }
+    if (writes.length) await profileCache.run((client) => Promise.all(writes.map(([cacheKey, value]) =>
+      client.set(cacheKey, value, { EX: 60 + Math.floor(Math.random() * 11) }))));
+  }
+  return revisions.map((user) => cached.get(String(user._id))).filter(Boolean);
+}
+
 exports.getProfiles = async (req, res) => {
   try {
-    const ids = String(req.query.ids || "").split(",").filter((id) => mongoose.isValidObjectId(id)).slice(0, 100);
-    const users = ids.length ? await User.find({ _id: { $in: ids }, isDeleted: { $ne: true } }).select("username displayName bio avatar privacySettings isDeleted") : [];
-    res.json({ profiles: users.map((user) => publicProfile(user, req.user._id)) });
+    const ids = [...new Set(String(req.query.ids || "").toLowerCase().split(",").filter((id) => /^[a-f0-9]{24}$/.test(id)))].slice(0, 100);
+    res.json({ profiles: await readProfiles(ids, req.user._id) });
   } catch { res.status(500).json({ error: "Could not load profiles." }); }
 };

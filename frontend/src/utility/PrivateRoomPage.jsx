@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   FiPlus,
   FiTrash2,
@@ -19,9 +19,8 @@ import RoomIcon from "./RoomIcon";
 import GroupIdPill from "./GroupIdPill";
 import AvatarPicker from "./AvatarPicker";
 import Modal, { fieldClass, primaryBtn, ghostBtn } from "./Modal";
-import socket from "../socket";
 
-function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadingMessages, onChanged, onDeleteRoom, onLeaveRoom, onOpenProfile, onMute, onClearChat, onForward, onHideMessage, initialRoom }) {
+function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, historyRevision, onChanged, onDeleteRoom, onLeaveRoom, onOpenProfile, onMute, onClearChat, onForward, onHideMessage, initialRoom, detailsRevision, loadDetails }) {
   const [tab, setTab] = useState("members");
   const [query, setQuery] = useState("");
   useEffect(() => {
@@ -35,30 +34,25 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
   const [editingProfile, setEditingProfile] = useState(false);
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
   const [profileDraft, setProfileDraft] = useState({ displayName: "", description: "" });
+  const requestRef = useRef(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
+    const sequence = ++requestRef.current;
     try {
-      const data = await apiFetch(
-        `/api/rooms/${encodeURIComponent(roomName)}/details`,
-        { token },
-      );
-      setRoom(data.room);
+      const details = await loadDetails(roomName, force);
+      if (requestRef.current !== sequence) return;
+      setRoom(details);
       setError("");
     } catch (error) {
-      setError(error.message || "Couldn't load this group.");
+      if (requestRef.current === sequence) setError(error.message || "Couldn't load this group.");
     }
-  }, [roomName, token]);
+  }, [roomName, loadDetails]);
 
   useEffect(() => {
     load();
-  }, [load]);
-  useEffect(() => {
-    const refresh = (event) => { if (event?.room === roomName) load(); };
-    const refreshAfterDeletion = () => load();
-    socket.on("roomPermissionsUpdated", refresh);
-    socket.on("accountDeleted", refreshAfterDeletion);
-    return () => { socket.off("roomPermissionsUpdated", refresh); socket.off("accountDeleted", refreshAfterDeletion); };
-  }, [load, roomName]);
+    const request = requestRef;
+    return () => { request.current++; };
+  }, [load, detailsRevision]);
   useEffect(() => {
     if (!editingProfile) return undefined;
     const close = () => { if (!busy) setEditingProfile(false); };
@@ -71,7 +65,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
     setBusy(true);
     try {
       await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/messaging`, { method: "PATCH", token, body: { adminsOnly } });
-      await load(); onChanged?.();
+      await load(true); onChanged?.();
     } catch (error) { notify.fail(error, "Couldn't change messaging permissions."); }
     finally { setBusy(false); }
   };
@@ -81,7 +75,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
     setBusy(true);
     try {
       await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/profile`, { method: "PATCH", token, body: profileDraft });
-      await load(); onChanged?.(); setEditingProfile(false);
+      await load(true); onChanged?.(); setEditingProfile(false);
     } catch (err) { notify.fail(err, "Couldn't update group details."); }
     finally { setBusy(false); }
   };
@@ -218,7 +212,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, loadin
         </section>
         )}
         <div hidden={tab !== "shared"}>
-        <RoomSharedContent roomName={roomName} messages={messages} loading={loadingMessages} token={token} viewerId={viewerId} onForward={onForward} onHide={onHideMessage} />
+        <RoomSharedContent revision={historyRevision} roomName={roomName} messages={messages} token={token} viewerId={viewerId} onForward={onForward} onHide={onHideMessage} />
 
         </div>
         {tab === "settings" && <div className="space-y-4">

@@ -1,5 +1,6 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, browserLocalPersistence, setPersistence } from "firebase/auth";
+import { Capacitor } from "@capacitor/core";
+import { getAuth, browserLocalPersistence, indexedDBLocalPersistence, setPersistence } from "firebase/auth";
 
 const app = initializeApp({
   apiKey: "AIzaSyDhp0T96Kird7Wfs4xm6DPyZoygCiP5Oz4",
@@ -8,4 +9,4 @@ const app = initializeApp({
 });
 
 export const firebaseAuth = getAuth(app);
-setPersistence(firebaseAuth, browserLocalPersistence).catch(() => {});
+setPersistence(firebaseAuth, Capacitor.getPlatform() === "android" ? indexedDBLocalPersistence : browserLocalPersistence).catch(() => {});

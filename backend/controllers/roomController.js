@@ -1,3 +1,4 @@
+const { logError } = require("../services/safeLog");
 const Room = require("../models/Room");
 const Message = require("../models/Message");
 const Voice = require("../models/Voice");
@@ -7,29 +8,34 @@ const bcrypt = require("bcrypt");
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 const activityGate = require("../config/activityGate");
-const { chatRoom, userRoom } = require("../config/socketRooms");
-const { isRoomAdmin, canSendToRoom } = require("../services/roomPermissions");
+const { chatRoom, userRoom, memberRooms } = require("../config/socketRooms");
+const { isRoomAdmin, canSendToRoom, canReadRoom } = require("../services/roomPermissions");
 const ROOM_ICONS = require("../config/roomIcons");
+const { roomActivity } = require("../services/redisRuntime");
+const { markChatRead } = require("../services/chatRead");
 
 exports.markRoomRead = async (req, res) => {
-  const roomName = String(req.params.roomName || "");
-  const room = await Room.findOne({ roomName });
-  const uid = String(req.user._id);
-  if (!room || !room.members.some((id) => String(id) === uid) || (room.bannedMembers || []).some((id) => String(id) === uid)) return res.status(403).json({ error: "Chat unavailable." });
-  const unread = await Message.find({ room: roomName, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id } }).select("_id userId").lean();
-  if (unread.length) {
-    await Message.updateMany({ _id: { $in: unread.map((message) => message._id) } }, { $addToSet: { readBy: req.user._id, deliveredTo: req.user._id } });
-    const io = req.app.get("io");
-    unread.forEach((message) => io?.to(userRoom(message.userId)).emit("messageRead", { messageId: String(message._id), readerId: uid, room: roomName }));
+  if (req.body?.messageId == null) return res.status(400).json({ error: "Choose a valid message." });
+  try {
+    const result = await markChatRead(req.user, req.params.roomName, req.body.messageId, req.app.get("io"));
+    const sendReadPush = req.app.get("sendReadPush");
+    if (result.read && typeof sendReadPush === "function") void sendReadPush(req.user._id, req.params.roomName, result.through);
+    res.json({ success: true, ...result });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    throw error;
   }
-  res.json({ success: true, read: unread.length });
 };
 
 const newInviteId = () => crypto.randomBytes(4).toString("hex").toUpperCase();
 const evictMember = async (req, roomName, memberId) => {
   const io = req.app.get("io");
   if (!io) return;
-  const sockets = await io.in(chatRoom(roomName)).fetchSockets();
+  const scope = io.in(chatRoom(roomName));
+  const sockets = await scope.fetchSockets().catch((error) => {
+    if (!io.local) throw error;
+    return io.local.in(chatRoom(roomName)).fetchSockets();
+  });
   sockets.filter((socket) => String(socket.data.user?._id) === String(memberId)).forEach((socket) => socket.leave(chatRoom(roomName)));
 };
 const reopenHistory = async (user, roomName) => {
@@ -46,10 +52,9 @@ const memberName = async (id) => {
 const logRoomActivity = async (req, room, text, targets = [], action) => {
   try {
     const message = await Message.create({ room: room.roomName, user: req.user.username, userId: req.user._id, text, system: true, systemAction: action, systemTargets: targets, readBy: [req.user._id] });
-    req.app.get("io")?.to([chatRoom(room.roomName), ...room.members.map(userRoom)]).emit("message", message);
+    req.app.get("io")?.to(memberRooms(room)).emit("message", message);
   } catch (error) {
-    // The membership change has already been saved; do not report it as failed.
-    console.error("Couldn't record room activity:", error.message);
+    logError("Couldn't record room activity", error);
   }
 };
 
@@ -70,59 +75,93 @@ exports.createRoom = async (req, res) => {
   } catch { res.status(500).json({ error: "Failed to create group." }); }
 };
 
-exports.listRooms = async (req, res) => {
-  const foundRooms = await Room.find({ $or: [{ members: req.user._id }, { removedMembers: req.user._id, isDirect: { $ne: true } }], bannedMembers: { $ne: req.user._id }, requestStatus: { $nin: ["pending", "declined", "cancelled"] } }).populate("members", "username displayName avatar lastSeen privacySettings isDeleted blockedUsers").sort({ roomName: 1 });
-  // Older deletions left direct rooms behind; don't expose those placeholders.
-  const rooms = foundRooms.filter((room) => !room.isDirect || (room.members.length === 2 && room.members.every((member) => !member.isDeleted)));
-  const roomNames = rooms.map((room) => room.roomName);
-  const directRoomNames = rooms.filter((room) => room.isDirect).map((room) => room.roomName);
-  // Previews are an enhancement, never a reason to fail the whole inbox.
-  // This also lets old Mongo deployments keep working while indexes are built.
-  let latestMessages = [];
-  let unreadCounts = [];
-  {
-    const [previewResult, unreadResult] = await Promise.allSettled([
-      Message.aggregate([
-        { $match: { room: { $in: roomNames }, _id: { $nin: req.user.hiddenMessages || [] }, deleted: { $ne: true } } },
-        { $sort: { timestamp: -1 } },
-        { $group: { _id: "$room", message: { $first: "$$ROOT" } } },
-      ]),
-      Message.aggregate([
-        { $match: { room: { $in: directRoomNames }, _id: { $nin: req.user.hiddenMessages || [] }, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id }, deleted: false } },
-        { $group: { _id: "$room", count: { $sum: 1 } } },
-      ]),
-    ]);
-    if (previewResult.status === "fulfilled") latestMessages = previewResult.value;
-    else {
-      console.error("Room preview aggregation failed:", previewResult.reason);
-      const fallback = await Promise.allSettled(roomNames.map(async (name) => {
-        const message = await Message.findOne({ room: name, _id: { $nin: req.user.hiddenMessages || [] }, deleted: { $ne: true } }).sort({ timestamp: -1 }).lean();
-        return { _id: name, message };
-      }));
-      latestMessages = fallback.filter((result) => result.status === "fulfilled").map((result) => result.value);
+const visibleRoomFilter = (user) => ({ $or: [{ members: user._id }, { removedMembers: user._id, isDirect: { $ne: true } }], bannedMembers: { $ne: user._id }, requestStatus: { $nin: ["pending", "declined", "cancelled"] } });
+exports.visibleRoomFilter = visibleRoomFilter;
+
+exports.readRooms = async (user, names, { sync = false } = {}) => {
+  const req = { user };
+  const read = (query) => sync ? query.readConcern("majority") : query;
+  const uid = String(req.user._id);
+  const foundRooms = await read(Room.find({ ...visibleRoomFilter(user), ...(names && { roomName: { $in: names } }) }))
+    .select("roomName displayName icon isDirect members owner admins adminsOnlyMessages mutedMembers inviteId description")
+    .sort({ roomName: 1 }).lean();
+  if (!foundRooms.length) return [];
+
+  const peerId = (room) => room.members.find((member) => String(member) !== uid);
+  const directRooms = foundRooms.filter((room) => room.isDirect && room.members.length === 2);
+  const peerIds = [...new Set(directRooms.map(peerId).filter(Boolean).map(String))];
+  const peers = peerIds.length ? await read(User.find({ _id: { $in: peerIds }, isDeleted: { $ne: true } }))
+    .select("username displayName avatar lastSeen privacySettings.avatar blockedUsers").lean() : [];
+  const peersById = new Map(peers.map((peer) => [String(peer._id), peer]));
+  const rooms = foundRooms.filter((room) => !room.isDirect || (room.members.length === 2 && peersById.has(String(peerId(room)))));
+  const clearedAtByRoom = new Map((req.user.clearedRooms || []).map((item) => [item.room, item]));
+  const accessible = rooms.filter((room) => room.members.some((member) => String(member) === uid));
+  const visible = { _id: { $nin: req.user.hiddenMessages || [] }, deleted: { $ne: true } };
+  const directNames = accessible.filter((room) => room.isDirect).map((room) => room.roomName);
+  const uncleared = directNames.filter((name) => !clearedAtByRoom.get(name)?.clearedAt);
+  const unreadScopes = directNames.filter((name) => clearedAtByRoom.get(name)?.clearedAt)
+    .map((room) => ({ room, timestamp: { $gt: clearedAtByRoom.get(room).clearedAt } }));
+  if (uncleared.length) unreadScopes.push({ room: { $in: uncleared } });
+
+  const loadActivity = () => Promise.allSettled([
+    accessible.length ? read(Room.aggregate([
+      { $match: { _id: { $in: accessible.map((room) => room._id) } } },
+      { $project: { roomName: 1 } },
+      { $lookup: {
+        from: Message.collection.name,
+        let: { name: "$roomName" },
+        pipeline: [
+          { $match: { ...visible, $expr: { $eq: ["$room", "$$name"] } } },
+          { $sort: { timestamp: -1, _id: -1 } },
+          { $limit: 1 },
+          { $project: { user: 1, userId: 1, text: 1, timestamp: 1, "voice.id": 1, "attachment.id": 1, "attachment.name": 1, "attachment.mimeType": 1 } },
+        ],
+        as: "preview",
+      } },
+      { $project: { _id: "$roomName", message: { $arrayElemAt: ["$preview", 0] } } },
+    ])) : [],
+    unreadScopes.length ? read(Message.aggregate([
+      { $match: { ...visible, $or: unreadScopes, userId: { $ne: req.user._id }, readBy: { $ne: req.user._id } } },
+      { $group: { _id: "$room", count: { $sum: 1 } } },
+    ])) : [],
+  ]);
+  const [previewResult, unreadResult] = sync ? await loadActivity() : await roomActivity(user, accessible, async () => {
+    const results = await loadActivity();
+    if (results.some((result) => result.status === "rejected")) {
+      throw Object.assign(new Error("Room activity was partial"), { results });
     }
-    if (unreadResult.status === "fulfilled") unreadCounts = unreadResult.value;
-    else console.error("Room unread count query failed:", unreadResult.reason);
-  }
+    return results;
+  }).catch((error) => {
+    if (!error.results) throw error;
+    return error.results;
+  });
+  if (sync && previewResult.status === "rejected") throw previewResult.reason;
+  if (sync && unreadResult.status === "rejected") throw unreadResult.reason;
+  if (previewResult.status === "rejected") logError("Room preview query failed", previewResult.reason);
+  if (unreadResult.status === "rejected") logError("Room unread count query failed", unreadResult.reason);
+  const latestMessages = previewResult.status === "fulfilled" ? previewResult.value : [];
+  const unreadCounts = unreadResult.status === "fulfilled" ? unreadResult.value : [];
   const previews = new Map(latestMessages.filter(({ message }) => message).map(({ _id, message }) => [_id, {
     text: message.text || "", voice: Boolean(message.voice?.id), attachment: message.attachment?.id ? { name: message.attachment.name, image: String(message.attachment.mimeType || "").startsWith("image/") } : null, sender: message.user || "",
     senderId: message.userId, timestamp: message.timestamp,
   }]));
   const unreadByRoom = new Map(unreadCounts.map(({ _id, count }) => [_id, count]));
-  const clearedAtByRoom = new Map((req.user.clearedRooms || []).map((item) => [item.room, item]));
-  res.json(rooms.map((room) => {
-    const kicked = !room.members.some((member) => String(member._id) === String(req.user._id));
-    if (kicked) return { name: room.roomName, displayName: room.displayName || room.roomName, icon: room.icon || "users", isPrivate: true, isDirect: false, kicked: true, preview: null, unreadCount: 0, pinned: false, muted: false };
-    const peer = room.isDirect && room.members.find((member) => String(member._id) !== String(req.user._id));
+  return rooms.map((room) => {
+    const syncIdentity = sync ? { syncId: String(room._id) } : {};
+    const kicked = !room.members.some((member) => String(member) === uid);
+    if (kicked) return { ...syncIdentity, name: room.roomName, displayName: room.displayName || room.roomName, icon: room.icon || "users", isPrivate: true, isDirect: false, kicked: true, preview: null, unreadCount: 0, pinned: false, muted: false };
+    const peer = room.isDirect && peersById.get(String(peerId(room)));
     const blockedByYou = Boolean(peer && (req.user.blockedUsers || []).some((id) => String(id) === String(peer._id)));
     const blockedByPeer = Boolean(peer && (peer.blockedUsers || []).some((id) => String(id) === String(req.user._id)));
     const preview = previews.get(room.roomName);
     const cleared = clearedAtByRoom.get(room.roomName);
     const clearedAt = cleared?.clearedAt;
     const visiblePreview = preview && (!clearedAt || new Date(preview.timestamp) > new Date(clearedAt)) ? preview : null;
-    return { name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : (room.displayName || room.roomName), icon: room.icon || "users", peerId: peer?._id, peerDeleted: Boolean(peer?.isDeleted), peerUsername: peer?.isDeleted ? "" : peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: peer?.lastSeen, isPrivate: !room.isDirect, isDirect: room.isDirect, ...(!room.isDirect && { ownerId: String(room.owner), memberIds: room.members.map((member) => String(member._id)), adminIds: (room.admins || []).map(String) }), blockedByYou, blockedByPeer, canSend: canSendToRoom(room, req.user._id), historyCleared: Boolean((cleared?.hidden || (room.isDirect && !cleared?.keepVisible)) && clearedAt && !visiblePreview), pinned: (req.user.pinnedRooms || []).includes(room.roomName), muted: (req.user.mutedRooms || []).includes(room.roomName), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.inviteId, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id), isAdmin: String(room.owner) === String(req.user._id) || (room.admins || []).some((id) => String(id) === String(req.user._id)) };
-  }));
+    return { ...syncIdentity, name: room.roomName, displayName: peer ? (peer.displayName || peer.username) : (room.displayName || room.roomName), icon: room.icon || "users", peerId: peer?._id, peerDeleted: Boolean(peer?.isDeleted), peerUsername: peer?.isDeleted ? "" : peer?.username, peerAvatar: peer?.privacySettings?.avatar === "nobody" ? "" : peer?.avatar || "", peerLastSeen: blockedByYou || blockedByPeer ? undefined : peer?.lastSeen, isPrivate: !room.isDirect, isDirect: room.isDirect, ...(!room.isDirect && { ownerId: String(room.owner), memberIds: room.members.map(String), adminIds: (room.admins || []).map(String) }), blockedByYou, blockedByPeer, canSend: canSendToRoom(room, req.user._id), historyCleared: Boolean((cleared?.hidden || (room.isDirect && !cleared?.keepVisible)) && clearedAt && !visiblePreview), pinned: (req.user.pinnedRooms || []).includes(room.roomName), muted: (req.user.mutedRooms || []).includes(room.roomName), unreadCount: unreadByRoom.get(room.roomName) || 0, preview: visiblePreview, inviteId: room.inviteId, description: room.description || "", memberCount: room.members.length, isOwner: String(room.owner) === String(req.user._id) || (room.admins || []).some((id) => String(id) === String(req.user._id)) };
+  });
 };
+
+exports.listRooms = async (req, res) => res.json(await exports.readRooms(req.user));
 
 const clearUserHistory = async (req, res, hide) => {
   const room = await Room.findOne({ roomName: req.params.roomName });
@@ -160,8 +199,6 @@ exports.updateChatPreferences = async (req, res) => {
   res.json({ success: true });
 };
 
-// Removing shared history also removes its binary media. The process-local
-// gate prevents in-flight sends from recreating items during the transaction.
 exports.deleteHistoryForEveryone = async (req, res) => {
   if (process.env.ACCOUNT_DELETION_SINGLE_INSTANCE !== "true") return res.status(503).json({ error: "Shared history deletion is not enabled on this server. Contact the Whisper administrator." });
   return activityGate.runExclusive(async () => {
@@ -171,7 +208,7 @@ exports.deleteHistoryForEveryone = async (req, res) => {
       await session.withTransaction(async () => {
         const room = await Room.findOne({ roomName: req.params.roomName }).session(session);
         const id = String(req.user._id);
-        if (!(await User.exists({ _id: req.user._id, isDeleted: { $ne: true } }).session(session)) || !room || !room.members.some((member) => String(member) === id) || (room.bannedMembers || []).some((member) => String(member) === id)) {
+        if (!(await User.exists({ _id: req.user._id, isDeleted: { $ne: true } }).session(session)) || !canReadRoom(room, id)) {
           const error = new Error("Chat unavailable."); error.status = 403; throw error;
         }
         if (!room.isDirect && String(room.owner) !== id && !(room.admins || []).some((admin) => String(admin) === id)) {
@@ -183,10 +220,10 @@ exports.deleteHistoryForEveryone = async (req, res) => {
         members = room.members.map(String);
       });
       const io = req.app.get("io");
-      if (io) io.to([chatRoom(req.params.roomName), ...members.map(userRoom)]).emit("historyDeleted", { room: req.params.roomName });
+      if (io) io.to(members.map(userRoom)).emit("historyDeleted", { room: req.params.roomName });
       return res.json({ success: true });
     } catch (error) {
-      console.error("Shared history deletion failed:", error.message);
+      logError("Shared history deletion failed", error);
       return res.status(error.status || 503).json({ error: error.status ? error.message : "Couldn't delete history. Please try again." });
     } finally { await session.endSession(); }
   });
@@ -217,15 +254,19 @@ exports.createDirectRoom = async (req, res) => {
   res.json({ success: true, status, room: { name: room.roomName, displayName: peer.username, isPrivate: true, isDirect: true } });
 };
 
-exports.listMessageRequests = async (req, res) => {
-  const rooms = await Room.find({ isDirect: true, requestStatus: "pending", members: req.user._id }).populate("members", "username displayName avatar privacySettings isDeleted").sort({ updatedAt: -1 });
+exports.readMessageRequests = async (user, { sync = false } = {}) => {
+  const query = Room.find({ isDirect: true, requestStatus: "pending", members: user._id })
+    .populate({ path: "members", select: "username displayName avatar privacySettings isDeleted",
+      ...(sync && { options: { readConcern: { level: "majority" } } }) }).sort({ updatedAt: -1 });
+  const rooms = await (sync ? query.readConcern("majority") : query);
   const requests = rooms.flatMap((room) => {
-    const peer = room.members.find((member) => String(member._id) !== String(req.user._id));
+    const peer = room.members.find((member) => String(member._id) !== String(user._id));
     if (!peer || peer.isDeleted) return [];
-    return [{ name: room.roomName, direction: String(room.requestedBy) === String(req.user._id) ? "outgoing" : "incoming", peer: { id: peer._id, username: peer.username, displayName: peer.displayName || peer.username, avatar: peer.privacySettings?.avatar === "nobody" ? "" : peer.avatar || "" } }];
+    return [{ name: room.roomName, direction: String(room.requestedBy) === String(user._id) ? "outgoing" : "incoming", peer: { id: peer._id, username: peer.username, displayName: peer.displayName || peer.username, avatar: peer.privacySettings?.avatar === "nobody" ? "" : peer.avatar || "" } }];
   });
-  res.json({ requests });
+  return requests;
 };
+exports.listMessageRequests = async (req, res) => res.json({ requests: await exports.readMessageRequests(req.user) });
 
 exports.respondToMessageRequest = async (req, res) => {
   const { action } = req.params;
@@ -433,7 +474,7 @@ exports.leavePrivateRoom = async (req, res) => {
     });
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
-    console.error("Leaving room failed:", error.message);
+    logError("Leaving room failed", error);
     return res.status(503).json({ error: "Couldn't leave the group. Please try again." });
   } finally { await session.endSession(); }
   await evictMember(req, room.roomName, id);

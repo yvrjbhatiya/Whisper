@@ -1,5 +1,3 @@
-// Acknowledged sends must receive an error response; other events use the
-// existing app-error channel. Never notify twice for the same failure.
 function reportSocketFailure(event, args, fallbackErrors, fail) {
   const message = fallbackErrors[event];
   if (!message) return;

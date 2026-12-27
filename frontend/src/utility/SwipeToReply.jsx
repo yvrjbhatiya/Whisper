@@ -22,7 +22,7 @@ export default function SwipeToReply({ children, disabled, onReply, onSwipeStart
     if (!dragging.current || vibrated.current || value < REPLY_THRESHOLD) return;
     vibrated.current = true;
     if (Capacitor.isNativePlatform()) Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
-    else { try { navigator.vibrate?.(12); } catch { /* Haptics are optional. */ } }
+    else { try { navigator.vibrate?.(12); } catch { /* empty */ } }
   });
   const start = (event) => {
     if (disabled || event.button !== 0 || !event.currentTarget.contains(event.target)) return;

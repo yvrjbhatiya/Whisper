@@ -1,4 +1,3 @@
-// index.js
 require("dotenv").config();
 const express = require("express");
 const http = require("http");
@@ -19,8 +18,8 @@ const DeviceToken = require("./models/DeviceToken");
 const User = require("./models/User");
 const { getSession } = require("./controllers/userController");
 const Session = require("./models/Session");
-const { canSendToRoom } = require("./services/roomPermissions");
-const { pushNotification } = require("./services/pushPayload");
+const { canSendToRoom, isRoomMember, canReadRoom, requestPending } = require("./services/roomPermissions");
+const { pushNotification, androidMessageData, ANDROID_PUSH_TTL } = require("./services/pushPayload");
 const { firebaseMessaging } = require("./config/firebaseAdmin");
 const db = require("./config/db");
 const activityGate = require("./config/activityGate");
@@ -30,31 +29,51 @@ const { canSendPush } = require("./services/notificationPolicy");
 const { deleteForEveryone } = require("./services/messageDeletion");
 const { reportSocketFailure } = require("./services/socketFailure");
 const { removeUnreferencedMedia } = require("./services/mediaCleanup");
-const { matchesTextRetry } = require("./services/messageRetry");
-const { chatRoom, userRoom } = require("./config/socketRooms");
+const { parseMessageCommand, decompressMedia } = require("./services/messageCommandInput");
+const { dispatchMessageCommand } = require("./controllers/messageCommandController");
+const { chatRoom, userRoom, memberRooms, chatSyncRoom, chatSyncActiveRoom } = require("./config/socketRooms");
+const { authenticate } = require("./controllers/userController");
+const { synchronize, startSyncHints } = require("./services/chatSync");
+const { startRedis, available: redisAvailable } = require("./services/redisRuntime");
+const { presence, currentPresence, typing, currentTypists, rateLimiter } = require("./services/redisEphemeral");
+const { presencePeers } = require("./services/presenceAccess");
+const { logError } = require("./services/safeLog");
+const { markChatRead } = require("./services/chatRead");
 
 const app = express();
-app.use(cors());
-app.use("/health", healthRoutes);
-app.use(express.json());
-// A cleanup waits for already-running API work and prevents new work from
-// racing it. The delete endpoint acquires the exclusive side itself.
-app.use("/api", async (req, res, next) => {
-  if ((req.method === "DELETE" && req.path === "/users/me") || (req.method === "POST" && /^\/rooms\/[^/]+\/delete-history\/?$/i.test(req.path))) return next();
-  const leave = await activityGate.enter();
-  res.once("finish", leave);
-  res.once("close", leave);
+const proxyHops = Number(process.env.WHISPER_TRUST_PROXY_HOPS || 0);
+if (Number.isSafeInteger(proxyHops) && proxyHops > 0) app.set("trust proxy", proxyHops);
+const trustedOrigins = new Set([
+  "https://whisperit.vercel.app", "https://localhost", "capacitor://localhost",
+  ...(process.env.NODE_ENV === "production" ? [] : [
+    "http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173", "http://127.0.0.1:4173",
+  ]),
+  ...(process.env.WHISPER_ALLOWED_ORIGINS || "").split(",").map((origin) => origin.trim()).filter(Boolean),
+]);
+const allowOrigin = (origin, done) => done(null, Boolean(origin && trustedOrigins.has(origin)));
+app.use(cors({ origin: allowOrigin, exposedHeaders: ["Retry-After"] }));
+app.use("/api", (req, res, next) => {
+  res.set({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
+  if (req.get("Origin") && !trustedOrigins.has(req.get("Origin"))) return res.status(403).json({ error: "Origin not allowed." });
   next();
 });
+app.use("/health", healthRoutes);
+const parseJson = express.json();
+app.use((req, res, next) => {
+  if (req.method === "POST" && /^\/api\/messages\/command(?:\/media)?\/?$/i.test(req.path)) return next();
+  return parseJson(req, res, next);
+});
+app.use("/api", (req, res, next) => {
+  if ((req.method === "DELETE" && /^\/users\/me\/?$/i.test(req.path)) ||
+      (req.method === "POST" && /^\/rooms\/[^/]+\/delete-history\/?$/i.test(req.path))) return next();
+  return activityGate.enterHttp(res, next).catch(next);
+});
 db.once("open", () => {
-  const retry = () => retryPendingDeletions().catch((error) => console.error("Account cleanup retry failed:", error.message));
+  const retry = () => retryPendingDeletions().catch((error) => logError("Account cleanup retry failed", error));
   retry();
   setInterval(retry, 60000).unref();
 });
 
-// Versioned signed APKs placed in backend/releases are served directly by the
-// existing Render service. Keep old filenames available so installs in progress
-// never break when the next release is deployed.
 app.use("/downloads", express.static(path.join(__dirname, "releases"), {
   maxAge: "1h",
   setHeaders: (res, filePath) => {
@@ -67,61 +86,86 @@ app.use("/downloads", express.static(path.join(__dirname, "releases"), {
 
 const server = http.createServer(app);
 const io = require("socket.io")(server, {
-  maxHttpBufferSize: 4e6, // voice messages (max ~2 min) travel over the socket
+  maxHttpBufferSize: 4e6,
   cors: {
-    origin: "*",
+    origin: allowOrigin,
     methods: ["GET", "POST"],
-    allowedHeaders: ["my-custom-header"],
-    credentials: true,
   },
+  allowRequest: (req, done) => done(null, !req.headers.origin || trustedOrigins.has(req.headers.origin)),
 });
-app.set("io", io); // lets controllers broadcast (e.g. profile updates)
+app.set("io", io);
 const onlineUsers = new Map();
-const requestPending = (room) => room?.isDirect && room.requestStatus && room.requestStatus !== "accepted";
-const broadcastPresence = (userId, online, lastSeen) => io.emit("userPresence", { userId: String(userId), online, lastSeen });
+const validRoomName = (name) => typeof name === "string" && name.length > 0 && name.length <= 200;
+const validMessageId = (id) => typeof id === "string" && /^[a-f0-9]{24}$/i.test(id);
+const broadcastPresence = async (userId, online, lastSeen) => {
+  try {
+    const peers = await presencePeers(userId);
+    if (!redisAvailable() && onlineUsers.has(userId) !== online) return;
+    if (peers.length) io.to(peers.map(userRoom)).volatile.emit("userPresence", { userId, online, lastSeen });
+  } catch (error) { logError("Presence lookup failed", error); }
+};
 
-// Push payloads intentionally never contain message text. Notification content
-// stays private on a locked screen and the app loads the message after auth.
-const sendPush = async (room, senderId) => {
+const activePushTokens = async (filter) => {
+    const candidates = await DeviceToken.find({ ...filter, sessionId: { $exists: true, $ne: null } })
+      .select("token platform sessionId userId");
+    const active = await Session.find({ _id: { $in: candidates.map((entry) => entry.sessionId) }, revokedAt: null })
+      .select("userId").lean();
+    const owners = new Map(active.map((session) => [String(session._id), String(session.userId)]));
+    return candidates.filter((entry) => owners.get(String(entry.sessionId)) === String(entry.userId));
+};
+
+const sendPush = async (room, senderId, message) => {
   if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON) return;
   try {
     const kind = room.isDirect ? "direct" : "room";
-    const recipients = room.members.filter((id) => String(id) !== String(senderId));
-    const users = await User.find({ _id: { $in: recipients } }).select("notificationSettings mutedRooms");
+    const banned = new Set((room.bannedMembers || []).map(String));
+    const recipients = room.members.filter((id) => String(id) !== String(senderId) && !banned.has(String(id)));
+    const users = await User.find({ _id: { $in: recipients }, isDeleted: { $ne: true },
+      ...(room.isDirect && { blockedUsers: { $ne: senderId } }) }).select("notificationSettings mutedRooms");
     const allowed = new Set(users.filter((user) => canSendPush(user, room)).map((user) => String(user._id)));
-    const candidates = await DeviceToken.find({ userId: { $in: [...allowed] }, sessionId: { $exists: true, $ne: null } }).select("token platform sessionId userId");
-    const activeSessions = await Session.find({ _id: { $in: candidates.map((entry) => entry.sessionId) }, revokedAt: null }).select("userId").lean();
-    const activeOwners = new Map(activeSessions.map((session) => [String(session._id), String(session.userId)]));
-    const tokens = candidates.filter((entry) => activeOwners.get(String(entry.sessionId)) === String(entry.userId));
+    const hiddenPreviews = new Set(users.filter((user) => user.notificationSettings?.previews === false).map((user) => String(user._id)));
+    const tokens = await activePushTokens({ userId: { $in: [...allowed] } });
     if (!tokens.length) return;
-    const sender = room.isDirect ? await User.findById(senderId).select("displayName username") : null;
+    const sender = await User.findById(senderId).select("displayName username avatar privacySettings blockedUsers");
+    const blocked = new Set((sender?.blockedUsers || []).map(String));
     const expired = [];
-    for (const platform of ["android", "web"]) {
-      const matching = tokens.filter((entry) => (entry.platform || "android") === platform);
-      for (let offset = 0; offset < matching.length; offset += 500) {
-        const batch = matching.slice(offset, offset + 500);
-        const response = await firebaseMessaging().sendEachForMulticast({
-          tokens: batch.map((entry) => entry.token),
-          ...(platform === "web" && { notification: pushNotification(room, sender, platform) }),
-          data: {
-            room: room.roomName,
-            kind,
-            ...(platform === "android" && {
-              title: pushNotification(room, sender, platform).title,
-              body: "New message",
-            }),
-          },
-          android: { priority: "high", notification: { channelId: "messages", sound: "default" } },
-        });
-        expired.push(...response.responses.flatMap((result, index) => ["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(result.error?.code) ? [batch[index].token] : []));
-      }
+    for (let offset = 0; offset < tokens.length; offset += 500) {
+      const batch = tokens.slice(offset, offset + 500).filter((entry) => !room.isDirect || !blocked.has(String(entry.userId)));
+      if (!batch.length) continue;
+      const response = await firebaseMessaging().sendEach(batch.map((entry) => entry.platform === "web" ? {
+        token: entry.token, notification: pushNotification(room, sender, "web"), data: { room: room.roomName, kind },
+      } : {
+        token: entry.token,
+        data: androidMessageData(room, sender, message, entry.userId, !hiddenPreviews.has(String(entry.userId))),
+        android: { priority: "high", ttl: ANDROID_PUSH_TTL },
+      }));
+      response.responses.forEach((result, index) => {
+        if (["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(result.error?.code)) {
+          const { token, sessionId, userId } = batch[index];
+          expired.push({ token, sessionId, userId });
+        }
+      });
     }
-    if (expired.length) await DeviceToken.deleteMany({ token: { $in: expired } });
-  } catch (error) { console.error("Push notification failed:", error.message); }
+    if (expired.length) await DeviceToken.deleteMany({ $or: expired });
+  } catch (error) { logError("Push notification failed", error); }
 };
 app.set("sendPush", sendPush);
 
-// Notifies every other member of a private room (they are not joined to its socket room).
+const sendReadPush = async (userId, room, through) => {
+  if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON || !through) return;
+  try {
+    const devices = await activePushTokens({ userId, platform: "android" });
+    for (let offset = 0; offset < devices.length; offset += 500) {
+      await firebaseMessaging().sendEachForMulticast({
+        tokens: devices.slice(offset, offset + 500).map((device) => device.token),
+        data: { operation: "read", recipientId: String(userId), room, throughId: through.id, throughTimestamp: String(through.timestamp) },
+        android: { priority: "normal", ttl: ANDROID_PUSH_TTL },
+      });
+    }
+  } catch (error) { logError("Notification read sync failed", error); }
+};
+app.set("sendReadPush", sendReadPush);
+
 const notifyPrivateMembers = (room, message, preview, senderId) => {
   if (room.isDirect) return;
 
@@ -144,20 +188,20 @@ const notifyPrivateMembers = (room, message, preview, senderId) => {
 
 app.set("deliverForward", (room, message, senderId) => {
   const preview = message.text || (message.voice?.id ? "🎤 Voice message" : message.attachment?.mimeType?.startsWith("image/") ? "📷 Photo" : `📎 ${message.attachment?.name || "File"}`);
-  io.to(chatRoom(room.roomName)).emit("message", message);
+  io.to(memberRooms(room)).except(chatSyncActiveRoom).emit("message", message);
   if (room.isDirect) room.members.filter((id) => String(id) !== String(senderId)).forEach((id) => {
-    io.to(userRoom(id)).emit("message", message);
     io.to(userRoom(id)).emit("directNotification", { id: String(message._id), room: room.roomName, title: message.user, text: preview, timestamp: message.timestamp });
   });
   notifyPrivateMembers(room, message, preview, String(senderId));
-  sendPush(room, senderId);
+  sendPush(room, senderId, message);
 });
 
-// Routes
 app.use("/api/users", userRoutes);
 app.use("/api/rooms", roomRoutes);
 app.use("/api/messages", messageRoutes);
 app.use("/api/app-update", appUpdateRoutes);
+app.post("/api/sync/chat", authenticate, rateLimiter("sync", 120), require("./middlewares/asyncHandler")(synchronize));
+db.once("open", () => startSyncHints(db.db, io));
 
 io.use(async (socket, next) => {
   try {
@@ -167,18 +211,22 @@ io.use(async (socket, next) => {
     socket.data.sessionId = result.session._id;
     next();
   } catch (error) {
-    console.error("Socket authentication lookup failed:", error.message);
+    logError("Socket authentication lookup failed", error);
     next(new Error("Service temporarily unavailable"));
   }
 });
 
-// Socket.io events
 io.on("connection", (socket) => {
   const userId = String(socket.data.user._id);
   socket.join(`session:${socket.data.sessionId}`);
   const checkSession = () => Session.exists({ _id: socket.data.sessionId, userId: socket.data.user._id, revokedAt: null });
+  let packetCount = 0;
+  let packetWindow = 0;
   checkSession().then((active) => { if (!active) { socket.emit("sessionRevoked"); socket.disconnect(true); } }).catch(() => socket.disconnect(true));
   socket.use((packet, next) => {
+    const now = Date.now();
+    if (now >= packetWindow) { packetWindow = now + 10000; packetCount = 0; }
+    if (++packetCount > 150) return next(new Error("Too many requests"));
     checkSession().then((active) => {
       if (active) return next();
       socket.emit("sessionRevoked");
@@ -187,7 +235,6 @@ io.on("connection", (socket) => {
     }).catch((error) => next(error));
   });
   const fail = (message) => socket.emit("appError", { message });
-  // Registers a socket handler; if it throws, the user gets a visible error instead of silence.
   const fallbackErrors = {
     sendMessage: "Your message couldn't be sent. Please try again.",
     editMessage: "Couldn't edit that message. Please try again.",
@@ -209,26 +256,55 @@ io.on("connection", (socket) => {
         if (!(await User.exists({ _id: socket.data.user._id, isDeleted: { $ne: true } }))) { reportSocketFailure(event, args, fallbackErrors, fail); return; }
         await handler(...args);
       } catch (error) {
-        console.error(`Socket "${event}" failed:`, error);
+        logError(`Socket ${event} failed`, error);
         if (!acknowledged) reportSocketFailure(event, args, fallbackErrors, fail);
       } finally { leave(); }
     });
   socket.join(userRoom(userId));
+  if (socket.handshake.auth?.chatSync === 1) {
+    socket.join(chatSyncRoom);
+    socket.on("chatSyncMode", async (enabled, reply) => {
+      if (typeof enabled !== "boolean") return;
+      if (enabled) await socket.join(chatSyncActiveRoom);
+      else await socket.leave(chatSyncActiveRoom);
+      if (typeof reply === "function") reply({ ok: true });
+    });
+  }
   const firstConnection = !onlineUsers.has(userId);
   onlineUsers.set(userId, (onlineUsers.get(userId) || 0) + 1);
-  if (firstConnection) broadcastPresence(userId, true);
-  socket.emit("presenceSnapshot", [...onlineUsers.keys()]);
+  const connectedPresence = presence(userId, socket.id, true);
+  void connectedPresence.then((counts) => {
+    if (socket.connected && (counts ? counts[0] === 0 : firstConnection)) broadcastPresence(userId, true);
+  });
+  const legacyCommand = async (body, bytes, acknowledge) => {
+    try {
+      if (bytes && (!validRoomName(body.room) ||
+        !await Room.exists({ roomName: body.room, members: userId, bannedMembers: { $ne: userId },
+          requestStatus: { $nin: ["pending", "declined", "cancelled"] } }))) {
+        if (typeof acknowledge === "function") acknowledge({ ok: false, error: "Chat unavailable." });
+        else fail("Chat unavailable.");
+        return;
+      }
+      const outcome = await dispatchMessageCommand(app, socket.data.user, await parseMessageCommand(body, bytes));
+      if (typeof acknowledge === "function") acknowledge({ ok: true, ...outcome });
+    } catch (error) {
+      if (!error.status) throw error;
+      if (typeof acknowledge === "function") acknowledge({ ok: false, error: error.message });
+      else fail(error.message);
+    }
+  };
   handle("sendMessage", async (data, acknowledge) => {
+    if (/^[a-zA-Z0-9-]{1,80}$/.test(data?.message?.clientMessageId || "")) {
+      const { clientMessageId, room, text, replyToId } = data.message;
+      return legacyCommand({ id: clientMessageId, kind: "text", room, text, replyToId }, undefined, acknowledge);
+    }
     const reply = typeof acknowledge === "function" ? acknowledge : () => {};
     const reject = (message) => { reply({ ok: false, error: message }); if (typeof acknowledge !== "function") fail(message); };
+    if (!validRoomName(data?.message?.room)) return reject("Chat unavailable.");
     const text = String(data?.message?.text ?? "").trim();
     if (!text) return reject("Enter a message first.");
     if (text.length > 2000) return reject("Messages can be at most 2000 characters.");
-    const clientMessageId = typeof data?.message?.clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(data.message.clientMessageId) ? data.message.clientMessageId : undefined;
-    const [room, existing] = await Promise.all([
-      Room.findOne({ roomName: data.message.room }),
-      clientMessageId ? Message.findOne({ userId: socket.data.user._id, clientMessageId }) : null,
-    ]);
+    const room = await Room.findOne({ roomName: data.message.room });
     if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that chat.");
     if (!canSendToRoom(room, userId)) return reject("You cannot send messages in this group.");
     if (requestPending(room)) return reject("The message request must be accepted first.");
@@ -242,50 +318,39 @@ io.on("connection", (socket) => {
       if ((sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("You blocked this user. Unblock them to send messages.");
       if ((peer?.blockedUsers || []).some((id) => String(id) === userId)) return reject("This user blocked you. You can't send messages.");
     }
-    if (existing) return matchesTextRetry(existing, room.roomName, text) ? reply({ ok: true, message: existing }) : reject("This message request conflicts with another message.");
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     let replyTo;
-    if (data.message.replyToId) {
-      const original = await Message.findOne({ _id: data.message.replyToId, room: room.roomName }).select("user text voice attachment deleted");
+    if (validMessageId(data.message.replyToId)) {
+      const viewer = await User.findById(userId).select("hiddenMessages clearedRooms").lean();
+      const clearedAt = viewer?.clearedRooms?.find((entry) => entry.room === room.roomName)?.clearedAt;
+      const original = viewer && await Message.findOne({ _id: { $eq: data.message.replyToId, $nin: viewer.hiddenMessages || [] },
+        room: room.roomName, ...(clearedAt && { timestamp: { $gt: clearedAt } }) }).select("user text voice attachment deleted");
       if (original) replyTo = { id: original._id, user: original.deleted ? "" : original.user, text: (original.deleted ? "Message deleted" : (original.text || (original.attachment?.id ? (original.attachment.mimeType?.startsWith("image/") ? "Photo" : original.attachment.name || "File") : original.voice?.id ? "Voice message" : "Message"))).slice(0, 220) };
     }
     const newMessage = new Message({
       user: socket.data.user.username,
       userId: socket.data.user._id,
-      clientMessageId,
       text,
       timestamp: new Date(),
       room: data.message.room,
       replyTo,
-      // A message is only "delivered" after the recipient's client confirms it.
       deliveredTo: [],
       readBy: [socket.data.user._id],
     });
 
-    try { await newMessage.save(); }
-    catch (error) {
-      if (error.code === 11000 && clientMessageId) {
-        const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
-        if (existing) return matchesTextRetry(existing, room.roomName, text) ? reply({ ok: true, message: existing }) : reject("This message request conflicts with another message.");
-      }
-      throw error;
-    }
+    await newMessage.save();
     reply({ ok: true, message: newMessage });
 
-    // Room delivery is instant for the open conversation; user rooms ensure DMs
-    // arrive even when the recipient is looking elsewhere.
-    io.to(chatRoom(data.message.room)).emit("message", newMessage);
+    io.to(memberRooms(room)).except(chatSyncActiveRoom).emit("message", newMessage);
     recipients.forEach((id) => {
-      io.to(userRoom(id)).emit("message", newMessage);
       io.to(userRoom(id)).emit("directNotification", {
         id: String(newMessage._id), room: newMessage.room, title: newMessage.user,
         text: newMessage.text, timestamp: newMessage.timestamp,
       });
     });
 
-    // Private rooms: notify members who are not looking at this room.
     notifyPrivateMembers(room, newMessage, newMessage.text, userId);
-    sendPush(room, userId);
+    sendPush(room, userId, newMessage);
   });
 
   const directBlockMessage = async (room) => {
@@ -299,16 +364,15 @@ io.on("connection", (socket) => {
   };
 
   handle("reactMessage", async ({ messageId, emoji, action }) => {
+    if (!validMessageId(messageId)) return;
     const reaction = String(emoji || "").trim();
-    if (!reaction || reaction.length > 64) return;
+    if (!reaction || reaction.length > 64 || (action !== undefined && !["add", "remove"].includes(action))) return;
     let message = await Message.findById(messageId).lean();
     if (!message || message.deleted || message.system) return;
     const room = await Room.findOne({ roomName: message.room });
-    if (!room?.members.some((id) => String(id) === userId)) return;
+    if (!canReadRoom(room, userId)) return;
     const blockMessage = await directBlockMessage(room);
     if (blockMessage) return fail(blockMessage);
-    // Compare the version on update so simultaneous reactions do not overwrite
-    // one another. Retry using the latest state if another update won the race.
     for (let attempt = 0; attempt < 8; attempt++) {
       const version = message.__v === undefined ? { $exists: false } : message.__v;
       const updated = await Message.findOneAndUpdate(
@@ -317,7 +381,7 @@ io.on("connection", (socket) => {
         { new: true },
       );
       if (updated) {
-        io.to(chatRoom(updated.room)).emit("messageUpdated", updated);
+        io.to(memberRooms(room)).except(chatSyncActiveRoom).emit("messageUpdated", updated);
         return;
       }
       message = await Message.findById(messageId).lean();
@@ -327,27 +391,34 @@ io.on("connection", (socket) => {
   });
 
   handle("sendVoice", async (data, acknowledge) => {
+    if (/^[a-zA-Z0-9-]{1,80}$/.test(data?.clientMessageId || "")) {
+      const { clientMessageId, room, mimeType, duration, encoding, audio } = data;
+      return legacyCommand({ id: clientMessageId, kind: "voice", room, mimeType, duration, encoding }, audio, acknowledge);
+    }
     const reply = typeof acknowledge === "function" ? acknowledge : () => {};
     const reject = (message) => { reply({ ok: false, error: message }); if (typeof acknowledge !== "function") fail(message); };
     const MAX_SECONDS = 125;
     const MAX_BYTES = 3 * 1024 * 1024;
-    const audio = data?.audio;
+    const incomingAudio = data?.audio;
+    const encoding = data?.encoding;
     const mimeType = String(data?.mimeType || "audio/webm").split(";")[0].slice(0, 50);
     const duration = Math.round(Number(data?.duration) || 0);
-    if (!Buffer.isBuffer(audio) || !audio.length) return reject("That voice message was empty.");
-    if (audio.length > MAX_BYTES || duration > MAX_SECONDS) return reject("Voice messages can be at most 2 minutes long.");
-    if (!mimeType.startsWith("audio/") && !mimeType.startsWith("video/")) return reject("That voice message isn't valid.");
+    if (!Buffer.isBuffer(incomingAudio) || !incomingAudio.length || ![undefined, "gzip"].includes(encoding)) return reject("That voice message was empty.");
+    if (!validRoomName(data?.room)) return reject("Chat unavailable.");
     const room = await Room.findOne({ roomName: data.room });
-    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that chat.");
+    if (!canReadRoom(room, userId)) return reject("You don't have access to that chat.");
     if (!canSendToRoom(room, userId)) return reject("You cannot send messages in this group.");
-    if (requestPending(room)) return reject("The message request must be accepted first.");
-    if (room.isDirect) {
-      const peerId = room.members.find((id) => String(id) !== userId);
-      const [peer, sender] = await Promise.all([User.findById(peerId).select("blockedUsers isDeleted"), User.findById(userId).select("blockedUsers")]);
-      if (!peer || peer.isDeleted) return reject("This account has been deleted.");
-      if ((sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("You blocked this user. Unblock them to send messages.");
-      if ((peer.blockedUsers || []).some((id) => String(id) === userId)) return reject("This user blocked you. You can't send messages.");
+    const blocked = await directBlockMessage(room);
+    if (blocked) return reject(blocked);
+    let audio = incomingAudio;
+    if (incomingAudio.length > MAX_BYTES) return reject("Voice uploads can be at most 3 MB.");
+    if (encoding === "gzip") {
+      if (incomingAudio.length >= MAX_BYTES) return reject("Compressed voice upload must be under 3 MB.");
+      try { audio = await decompressMedia(incomingAudio); }
+      catch (error) { return reject(error.message); }
     }
+    if (!audio.length || audio.length > 15 * 1024 * 1024 || duration > MAX_SECONDS) return reject("Voice messages can be at most 2 minutes long.");
+    if (!mimeType.startsWith("audio/") && !mimeType.startsWith("video/")) return reject("That voice message isn't valid.");
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const voice = await Voice.create({ room: data.room, userId: socket.data.user._id, data: audio, mimeType, size: audio.length });
     const newMessage = new Message({
@@ -362,100 +433,118 @@ io.on("connection", (socket) => {
     });
     try { await newMessage.save(); }
     catch (error) { await removeUnreferencedMedia(Message, Voice, "voice.id", voice._id); throw error; }
-    reply({ ok: true });
-    io.to(chatRoom(data.room)).emit("message", newMessage);
+    reply({ ok: true, message: newMessage.toObject() });
+    io.to(memberRooms(room)).except(chatSyncActiveRoom).emit("message", newMessage);
     recipients.forEach((id) => {
-      io.to(userRoom(id)).emit("message", newMessage);
       io.to(userRoom(id)).emit("directNotification", {
         id: String(newMessage._id), room: newMessage.room, title: newMessage.user,
         text: "🎤 Voice message", timestamp: newMessage.timestamp,
       });
     });
 
-    // Private rooms: notify members who are not looking at this room.
     notifyPrivateMembers(room, newMessage, "🎤 Voice message", userId);
-    sendPush(room, userId);
+    sendPush(room, userId, newMessage);
   });
 
   handle("sendAttachment", async (data, acknowledge) => {
+    if (/^[a-zA-Z0-9-]{1,80}$/.test(data?.clientMessageId || "")) {
+      const { clientMessageId, room, mimeType, name, caption, mediaGroupId, encoding, file } = data;
+      return legacyCommand({ id: clientMessageId, kind: "attachment", room, mimeType, name, text: caption, mediaGroupId, encoding }, file, acknowledge);
+    }
     const reply = typeof acknowledge === "function" ? acknowledge : () => {};
     const reject = (message) => { reply({ ok: false, error: message }); if (typeof acknowledge !== "function") fail(message); };
     const MAX_BYTES = 3 * 1024 * 1024;
-    const file = data?.file;
+    const MAX_ORIGINAL_BYTES = 15 * 1024 * 1024;
+    const incomingFile = data?.file;
     const name = String(data?.name || "file").replace(/[\\/\r\n]/g, "_").slice(0, 120);
     const mimeType = String(data?.mimeType || "").toLowerCase().split(";")[0].slice(0, 100);
+    const encoding = data?.encoding;
     if (data?.caption != null && typeof data.caption !== "string") return reject("Enter a valid caption.");
     const caption = (data?.caption || "").trim();
     if (caption.length > 2000) return reject("Captions can be at most 2000 characters.");
     const allowed = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"]);
-    if (!Buffer.isBuffer(file) || !file.length || file.length > MAX_BYTES || !allowed.has(mimeType)) return reject("Send an image, PDF, or text file up to 3 MB.");
-    const room = await Room.findOne({ roomName: data?.room });
-    if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId)) return reject("You don't have access to that chat.");
+    if (!Buffer.isBuffer(incomingFile) || !incomingFile.length || !allowed.has(mimeType) || ![undefined, "gzip"].includes(encoding)) return reject("Send a supported image, PDF, or text file.");
+    if (!validRoomName(data?.room)) return reject("Chat unavailable.");
+    const room = await Room.findOne({ roomName: data.room });
+    if (!canReadRoom(room, userId)) return reject("You don't have access to that chat.");
     if (!canSendToRoom(room, userId)) return reject("You cannot send messages in this group.");
-    if (requestPending(room)) return reject("The message request must be accepted first.");
-    if (room.isDirect) {
-      const peerId = room.members.find((id) => String(id) !== userId);
-      const peer = peerId && await User.findById(peerId).select("blockedUsers isDeleted");
-      const sender = await User.findById(userId).select("blockedUsers");
-      if (!peer || peer.isDeleted) return reject("This account has been deleted.");
-      if ((sender?.blockedUsers || []).some((id) => String(id) === String(peerId))) return reject("You blocked this user. Unblock them to send messages.");
-      if ((peer?.blockedUsers || []).some((id) => String(id) === userId)) return reject("This user blocked you. You can't send messages.");
-    }
-    const clientMessageId = typeof data?.clientMessageId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(data.clientMessageId) ? data.clientMessageId : undefined;
-    if (clientMessageId) {
-      const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
-      if (existing) return existing.room === room.roomName && existing.attachment?.id ? reply({ ok: true, message: existing }) : reject("This file request conflicts with another message.");
-    }
+    const blocked = await directBlockMessage(room);
+    if (blocked) return reject(blocked);
+    let file = incomingFile;
+    if (encoding === "gzip") {
+      if (incomingFile.length >= MAX_BYTES) return reject("Compressed upload must be under 3 MB.");
+      try { file = await decompressMedia(incomingFile); }
+      catch (error) { return reject(error.message); }
+      if (!file.length || file.length > MAX_ORIGINAL_BYTES) return reject("Files can be up to 15 MB before compression.");
+    } else if (file.length >= MAX_BYTES) return reject("Files must be under 3 MB after compression.");
+    const mediaGroupId = typeof data?.mediaGroupId === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(data.mediaGroupId) ? data.mediaGroupId : undefined;
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     const attachment = await Attachment.create({ room: room.roomName, userId: socket.data.user._id, data: file, name, mimeType, size: file.length });
     let newMessage;
-    try { newMessage = await Message.create({ user: socket.data.user.username, userId: socket.data.user._id, clientMessageId, text: caption, attachment: { id: attachment._id, name, mimeType, size: file.length }, timestamp: new Date(), room: room.roomName, deliveredTo: [], readBy: [socket.data.user._id] }); }
+    try { newMessage = await Message.create({ user: socket.data.user.username, userId: socket.data.user._id, mediaGroupId, text: caption, attachment: { id: attachment._id, name, mimeType, size: file.length }, timestamp: new Date(), room: room.roomName, deliveredTo: [], readBy: [socket.data.user._id] }); }
     catch (error) {
       await removeUnreferencedMedia(Message, Attachment, "attachment.id", attachment._id);
-      if (error.code === 11000 && clientMessageId) {
-        const existing = await Message.findOne({ userId: socket.data.user._id, clientMessageId });
-        if (existing?.room === room.roomName && existing.attachment?.id) return reply({ ok: true, message: existing });
-      }
       throw error;
     }
     reply({ ok: true, message: newMessage });
-    io.to(chatRoom(room.roomName)).emit("message", newMessage);
+    io.to(memberRooms(room)).except(chatSyncActiveRoom).emit("message", newMessage);
     recipients.forEach((id) => {
-      io.to(userRoom(id)).emit("message", newMessage);
       io.to(userRoom(id)).emit("directNotification", { id: String(newMessage._id), room: newMessage.room, title: newMessage.user, text: caption || (mimeType.startsWith("image/") ? "📷 Photo" : `📎 ${name}`), timestamp: newMessage.timestamp });
     });
     notifyPrivateMembers(room, newMessage, caption || (mimeType.startsWith("image/") ? "📷 Photo" : `📎 ${name}`), userId);
-    sendPush(room, userId);
+    sendPush(room, userId, newMessage);
   });
 
-  handle("messageReceived", async ({ messageId }) => {
-    const message = await Message.findById(messageId);
-    if (!message || String(message.userId) === userId) return;
-    const room = await Room.findOne({ roomName: message.room });
-    if (!room?.isDirect || !room.members.some((id) => String(id) === userId)) return;
-
-    await Message.updateOne({ _id: message._id }, { $addToSet: { deliveredTo: socket.data.user._id } });
-    io.to(userRoom(message.userId)).emit("messageDelivered", {
+  handle("messageReceived", async ({ messageId, messageIds, room: roomName } = {}) => {
+    const batch = Array.isArray(messageIds);
+    const ids = batch ? messageIds : [messageId];
+    if (!ids.length || ids.length > 50 || ids.some((id) => typeof id !== "string" || !/^[a-f0-9]{24}$/i.test(id))) return;
+    if (batch && typeof roomName !== "string") return;
+    const recipient = socket.data.user._id;
+    const candidates = await Message.find({
+      _id: { $in: ids },
+      ...(batch && { room: roomName }),
+      userId: { $exists: true, $nin: [recipient, null] },
+      deleted: { $ne: true },
+      deliveredTo: { $ne: recipient },
+    }).select("room userId").lean();
+    if (!candidates.length) return;
+    const room = await Room.findOne({ roomName: candidates[0].room, isDirect: true, members: recipient, bannedMembers: { $ne: recipient }, requestStatus: { $nin: ["pending", "declined", "cancelled"] } }).select("_id").lean();
+    if (!room) return;
+    const updated = await Message.updateMany({
+      _id: { $in: candidates.map((message) => message._id) }, deleted: { $ne: true }, deliveredTo: { $ne: recipient },
+    }, { $addToSet: { deliveredTo: recipient } });
+    if (!updated.modifiedCount) return;
+    for (const message of candidates) io.to(userRoom(message.userId)).except(chatSyncActiveRoom).emit("messageDelivered", {
       messageId: String(message._id), recipientId: userId, room: message.room,
     });
   });
 
-  handle("markRead", async ({ room: roomName }) => {
-    const room = await Room.findOne({ roomName });
-    if (!room || !room.members.some((id) => String(id) === userId)) return;
-    const unread = await Message.find({ room: roomName, userId: { $ne: socket.data.user._id }, readBy: { $ne: socket.data.user._id } }).select("_id userId");
-    if (!unread.length) return;
-    await Message.updateMany({ _id: { $in: unread.map((message) => message._id) } }, { $addToSet: { readBy: socket.data.user._id, deliveredTo: socket.data.user._id } });
-    unread.forEach((message) => io.to(userRoom(message.userId)).emit("messageRead", { messageId: String(message._id), readerId: userId, room: roomName }));
-    socket.emit("roomRead", { room: roomName });
+  handle("markRead", async ({ room: roomName, messageId } = {}, acknowledge) => {
+    const reply = typeof acknowledge === "function" ? acknowledge : () => {};
+    if (typeof roomName !== "string") return reply({ ok: false });
+    const user = await User.findById(socket.data.user._id).select("hiddenMessages clearedRooms").lean();
+    if (!user) return reply({ ok: false });
+    try {
+      const { read, through } = await markChatRead(user, roomName, messageId, io);
+      if (read) void sendReadPush(user._id, roomName, through);
+      reply({ ok: true, through });
+    } catch (error) {
+      if (error.status) return reply({ ok: false, status: error.status });
+      throw error;
+    }
   });
 
-  socket.on("getPresence", (ids, done) => {
-    const status = (ids || []).reduce((result, id) => ({ ...result, [String(id)]: onlineUsers.has(String(id)) }), {});
-    done?.(status);
+  handle("getPresence", async (ids, done) => {
+    if (!Array.isArray(ids) || typeof done !== "function") return;
+    const requested = [...new Set(ids.slice(0, 1000).filter((id) => typeof id === "string" && /^[\da-f]{24}$/i.test(id)))];
+    const accounts = await presencePeers(userId, requested);
+    const shared = await currentPresence(accounts);
+    done(Object.fromEntries(accounts.map((id, index) => [id, onlineUsers.has(id) || Boolean(shared?.[index]?.[1])])));
   });
 
   handle("editMessage", async ({ messageId, text }) => {
+    if (!validMessageId(messageId) || typeof text !== "string") return;
     const message = await Message.findById(messageId);
     if (!message || message.deleted || message.system || (message.userId && String(message.userId) !== String(socket.data.user._id)) || (!message.userId && message.user !== socket.data.user.username)) return;
     const room = await Room.findOne({ roomName: message.room });
@@ -468,28 +557,43 @@ io.on("connection", (socket) => {
     if (!nextText || nextText.length > 2000) return fail("Messages must be between 1 and 2000 characters.");
     message.text = nextText;
     message.edited = true;
+    message.increment();
     await message.save();
-    io.to(chatRoom(message.room)).emit("messageUpdated", message);
+    io.to(memberRooms(room)).except(chatSyncActiveRoom).emit("messageUpdated", message);
   });
 
   handle("deleteMessage", async ({ messageId }, acknowledge) => {
     const reply = typeof acknowledge === "function" ? acknowledge : () => {};
+    if (!validMessageId(messageId)) return reply({ ok: false, error: "Message unavailable." });
     try {
-      const { message, room } = await deleteForEveryone(messageId, userId);
-      io.to([chatRoom(message.room), ...room.members.map(userRoom)]).emit("messageDeleted", message);
+      const { message, room } = await deleteForEveryone(messageId, userId, socket.data.user.username);
+      io.to(memberRooms(room)).except(chatSyncActiveRoom).emit("messageDeleted", message);
       reply({ ok: true });
     } catch (error) {
-      if (!error.expected) console.error("Message deletion failed:", error.message);
+      if (!error.expected) logError("Message deletion failed", error);
       const text = error.expected ? error.message : "Couldn't delete that message. Please try again.";
       reply({ ok: false, error: text });
       if (typeof acknowledge !== "function") fail(text);
     }
   });
 
-  handle("joinRoom", async (room) => {
+  handle("joinRoom", async (room, acknowledge) => {
+    const reply = typeof acknowledge === "function" ? acknowledge : () => {};
+    if (typeof room !== "string" || room.length > 128) return reply({ ok: false });
     const requested = await Room.findOne({ roomName: room });
-    if (!requested || !requested.members.some((id) => String(id) === String(socket.data.user._id)) || (requested.bannedMembers || []).some((id) => String(id) === userId) || (requested.isDirect && requested.requestStatus && requested.requestStatus !== "accepted")) return;
-    socket.join(chatRoom(room));
+    if (!canReadRoom(requested, userId)) return reply({ ok: false });
+    await socket.join(chatRoom(room));
+    reply({ ok: true });
+    const indicators = await currentTypists(room);
+    if (!socket.rooms.has(chatRoom(room))) return;
+    for (const value of indicators || []) {
+      try {
+        const indicator = JSON.parse(value);
+        if (indicator.source !== socket.id && isRoomMember(requested, indicator.userId)) {
+          socket.volatile.emit("typing", { ...indicator, active: true });
+        }
+      } catch {}
+    }
   });
 
   let typingSequence = 0;
@@ -505,9 +609,14 @@ io.on("connection", (socket) => {
       const room = await Room.findOne({ roomName });
       if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room) || !canSendToRoom(room, userId) || await directBlockMessage(room)) return;
       if (sequence !== typingSequence || !socket.connected || !socket.rooms.has(chatRoom(roomName))) return;
-      socket.to(chatRoom(roomName)).emit("typing", { room: roomName, userId, username: socket.data.user.username, source: socket.id, active: data.active });
+      const indicator = { room: roomName, userId, username: socket.data.user.username, source: socket.id };
+      await typing(roomName, indicator, data.active);
+      if (sequence === typingSequence && socket.connected && socket.rooms.has(chatRoom(roomName))) {
+        const targets = process.env.SOCKET_IO_REDIS_ADAPTER === "true" ? memberRooms(room) : chatRoom(roomName);
+        socket.to(targets).volatile.emit("typing", { ...indicator, active: data.active });
+      }
     } catch (error) {
-      console.error("Typing status failed:", error.message);
+      logError("Typing status failed", error);
     }
   });
 
@@ -515,20 +624,22 @@ io.on("connection", (socket) => {
     socket.leave(chatRoom(room));
   });
 
-  socket.on("disconnect", () => {
+  socket.on("disconnect", async () => {
     const count = (onlineUsers.get(userId) || 1) - 1;
     if (count > 0) onlineUsers.set(userId, count);
-    else {
-      onlineUsers.delete(userId);
+    else onlineUsers.delete(userId);
+    await connectedPresence;
+    const shared = await presence(userId, socket.id, false);
+    if (!onlineUsers.has(userId) && (!shared || shared[1] === 0)) {
       const lastSeen = new Date();
-      User.updateOne({ _id: socket.data.user._id }, { lastSeen }).catch((error) => console.error("lastSeen update failed:", error));
+      User.updateOne({ _id: socket.data.user._id }, { lastSeen }).catch((error) => logError("lastSeen update failed", error));
       broadcastPresence(userId, false, lastSeen);
     }
   });
 
 
   socket.on("error", (error) => {
-    console.error("Error:", error);
+    logError("Socket event rejected", error);
   });
 });
 
@@ -536,6 +647,13 @@ app.use("/api", (req, res) => res.status(404).json({ error: "That endpoint doesn
 app.use(errorMiddleware);
 
 const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
+startRedis(io).then((stopRedis) => {
+  const heartbeat = setInterval(() => {
+    if (!redisAvailable()) return;
+    for (const socket of io.of("/").sockets.values()) {
+      void presence(socket.data.user._id, socket.id, true);
+    }
+  }, 15000).unref();
+  server.once("close", () => { clearInterval(heartbeat); stopRedis?.(); });
+  server.listen(PORT, () => console.log(`Server is running on port ${PORT}`));
 });

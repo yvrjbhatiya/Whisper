@@ -1,7 +1,6 @@
 import people from "../images/people.webp";
 import animals from "../images/animals.webp";
 
-// Each sheet has four columns and three rows. IDs are persisted on the server.
 function choices(sheet, tiles) {
   return tiles.map(([id, label], index) => ({
     id,

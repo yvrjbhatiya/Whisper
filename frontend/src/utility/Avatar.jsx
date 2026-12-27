@@ -8,7 +8,6 @@ export function AvatarTile({ choice, size, className = "" }) {
       className={`relative inline-block shrink-0 select-none overflow-hidden rounded-full bg-fog-200 dark:bg-white/10 ${className}`}
       style={{ width: size, height: size }}
     >
-      {/* Crop the sheet edges by one pixel to avoid seams at small sizes. */}
       {choice ? (
         <span className="absolute -inset-px bg-no-repeat" style={choice.style} />
       ) : (

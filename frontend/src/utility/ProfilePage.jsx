@@ -52,7 +52,7 @@ function ProfilePage({ user, token, onSave, onBack }) {
   const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
   const avatarPicker = useAvatarSelection(user, token, onSave);
-  const [serverError, setServerError] = useState({}); // field -> message from the server (e.g. username taken)
+  const [serverError, setServerError] = useState({});
 
   const set = (key) => (value) => {
     setForm((previous) => ({ ...previous, [key]: value }));
@@ -67,7 +67,6 @@ function ProfilePage({ user, token, onSave, onBack }) {
     form.displayName.trim().length > 0 &&
     /^[a-zA-Z0-9_]{3,24}$/.test(form.username.trim());
 
-  // Show what's wrong right next to the field, not only after pressing Save.
   const nameError =
     form.displayName.length > 0 && !form.displayName.trim()
       ? "Name can't be empty."
@@ -83,7 +82,6 @@ function ProfilePage({ user, token, onSave, onBack }) {
     if (busy || avatarPicker.saving || !changed || !valid) return;
     setBusy(true);
 
-    // Show profile edits while the server confirms them.
     const previousUser = user;
     const optimisticUser = {
       ...user,
@@ -110,11 +108,11 @@ function ProfilePage({ user, token, onSave, onBack }) {
           "The server didn't save your changes – it's still running the old backend. Redeploy the updated backend, then try again.",
         );
       }
-      onSave(data.user); // replace the optimistic copy with what the server confirmed
+      onSave(data.user);
       onBack();
     } catch (error) {
-      onSave(previousUser); // roll back so the UI matches what's really saved
-      if (error.status === 409) setServerError({ username: error.message }); // username already taken
+      onSave(previousUser);
+      if (error.status === 409) setServerError({ username: error.message });
       notify.fail(error, "Couldn't update your profile.", {
         title: error.status === 409 ? "Username taken" : undefined,
       });
@@ -143,8 +141,6 @@ function ProfilePage({ user, token, onSave, onBack }) {
           </div>
         </section>
 
-        {/* Details */}
-        
         <section className="space-y-4 rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
           <Field
             label="Name"

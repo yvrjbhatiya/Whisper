@@ -1,31 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FiPlay, FiPause, FiAlertCircle, FiMic } from "react-icons/fi";
+import { FiPlay, FiPause, FiAlertCircle, FiMic, FiDownload } from "react-icons/fi";
 import Avatar from "./Avatar";
 import { API_URL } from "../lib/config";
-import { cacheAttachment, loadCachedAttachment } from "../lib/attachmentCache";
-import { notify } from "../lib/notify";
+import { downloadAttachment } from "../lib/attachmentCache";
 import { authenticatedFetch } from "../lib/api";
 
-const clock = (seconds) => {
-  const s = Math.max(0, Math.round(seconds || 0));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-};
+import { formatMediaDuration } from "../lib/messageLayout";
 
-// Only one voice message plays at a time.
 let activeAudio = null;
+let analyzingAudio = false;
 
-function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar }) {
+function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar, metadata, onPlaybackChange }) {
   const [playing, setPlaying] = useState(false);
-  const [progress, setProgress] = useState(0); // 0..1
+  const [progress, setProgress] = useState(0);
   const [current, setCurrent] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [downloadPercent, setDownloadPercent] = useState(null);
   const [failed, setFailed] = useState(false);
   const [waveform, setWaveform] = useState(null);
+  useEffect(() => {
+    onPlaybackChange?.(id, playing || loading);
+    return () => onPlaybackChange?.(id, false);
+  }, [id, playing, loading, onPlaybackChange]);
 
   const rootRef = useRef(null);
   const audioRef = useRef(null);
   const urlRef = useRef(null);
-  const loadingRef = useRef(null); // in-flight download promise
+  const loadingRef = useRef(null);
   const mountedRef = useRef(true);
 
   const total = audioRef.current?.duration && Number.isFinite(audioRef.current.duration)
@@ -35,18 +36,14 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar }) {
   const load = useCallback(() => {
     if (audioRef.current) return Promise.resolve(audioRef.current);
     if (loadingRef.current) return loadingRef.current;
-
-    loadingRef.current = loadCachedAttachment(accountId, id).then(async (cached) => {
-      if (cached) return cached;
-      const response = await authenticatedFetch(`${API_URL}/api/messages/voice/${id}`, { token });
-        if (!response.ok) throw new Error("download failed");
-      const blob = await response.blob();
-      if (!(await cacheAttachment(accountId, id, blob))) notify.error("Couldn't save the voice message. Check device storage.");
-      return blob;
-    })
+    setDownloadPercent(null);
+    loadingRef.current = downloadAttachment(accountId, id,
+      (signal) => authenticatedFetch(`${API_URL}/api/messages/voice/${id}`, { token, signal }),
+      (received, total) => { if (mountedRef.current && total) setDownloadPercent(Math.round(received * 100 / total)); })
       .then((blob) => {
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-        if (AudioContextClass) {
+        if (AudioContextClass && mountedRef.current && !analyzingAudio && blob.size <= 512 * 1024) {
+          analyzingAudio = true;
           let context;
           try {
             context = new AudioContextClass();
@@ -62,8 +59,8 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar }) {
               });
               const peak = Math.max(...bars, 0.01);
               if (mountedRef.current) setWaveform(bars.map((value) => Math.max(4, Math.round(4 + 22 * value / peak))));
-            }).catch(() => {}).finally(() => context.close().catch(() => {}));
-          } catch { context?.close().catch(() => {}); }
+            }).catch(() => {}).finally(() => { analyzingAudio = false; context.close().catch(() => {}); });
+          } catch { analyzingAudio = false; context?.close().catch(() => {}); }
         }
         if (!mountedRef.current) return null;
         const url = URL.createObjectURL(blob);
@@ -98,24 +95,6 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar }) {
 
     return loadingRef.current;
   }, [id, token, accountId, duration]);
-
-  // Download quietly once the bubble scrolls into view, so a tap plays instantly
-  // (browsers like iOS Safari only allow play() straight from a tap).
-  useEffect(() => {
-    const node = rootRef.current;
-    if (!node || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          load().catch(() => {});
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "200px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [load]);
 
   useEffect(
     () => {
@@ -167,22 +146,26 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar }) {
   };
 
   return (
-    <div ref={rootRef} className="flex w-[min(270px,65vw)] max-w-full items-center gap-2 py-1">
+    <div ref={rootRef} className="message-voice flex min-w-0 items-center gap-1.5">
       <button
         type="button"
         data-reply-swipe="true"
         onClick={toggle}
-        aria-label={playing ? "Pause voice message" : "Play voice message"}
+        aria-label={playing ? "Pause voice message" : !mine && !audioRef.current ? "Download and play voice message" : "Play voice message"}
         className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition active:scale-90 ${
           mine ? "bg-white/20 text-white" : "bg-iris-600 text-ink-950"
         }`}
       >
-        {loading ? (
+        {loading && downloadPercent != null ? (
+          <span className="text-[0.625rem]" role="status">{downloadPercent}%</span>
+        ) : loading ? (
           <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
         ) : failed ? (
           <FiAlertCircle size={18} />
         ) : playing ? (
           <FiPause size={16} fill="currentColor" />
+        ) : !mine && !audioRef.current ? (
+          <FiDownload size={17} />
         ) : (
           <FiPlay size={16} fill="currentColor" className="ml-0.5" />
         )}
@@ -195,11 +178,14 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar }) {
           </div>
           <input type="range" min="0" max="100" value={Math.round(progress * 100)} onChange={seek} onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} aria-label="Seek voice message" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
         </div>
-        <span className={`text-[0.6875rem] leading-none tabular-nums ${mine ? "text-white/85" : "text-ink-600/75 dark:text-neutral-300/80"}`}>
-          {failed ? "Can't play" : clock(playing || current ? current : total)}
-        </span>
+        <div className="mt-0.5 flex min-w-0 items-center justify-between gap-1 text-[0.6875rem] leading-none tabular-nums">
+          <span className={`min-w-0 truncate ${mine ? "text-white/75" : "text-ink-600/70 dark:text-neutral-300/70"}`}>
+            {failed ? "Can't play" : formatMediaDuration(playing || current ? current : total)}
+          </span>
+          {metadata}
+        </div>
       </div>
-      <div className="relative shrink-0">
+      <div className="relative flex shrink-0">
         <Avatar avatar={avatar} size={42} />
         <span className="absolute -bottom-0.5 -left-1 grid h-5 w-5 place-items-center rounded-full bg-white text-iris-600 dark:bg-coal-raised dark:text-iris-300"><FiMic size={12} /></span>
       </div>

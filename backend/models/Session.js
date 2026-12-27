@@ -1,7 +1,5 @@
 const mongoose = require("mongoose");
 
-// Sessions live in MongoDB rather than process memory, so Render restarts and
-// deploys do not sign everybody out. Tokens are stored as SHA-256 digests.
 const sessionSchema = new mongoose.Schema({
   tokenHash: { type: String, required: true, unique: true, index: true },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
@@ -9,5 +7,7 @@ const sessionSchema = new mongoose.Schema({
   lastActiveAt: { type: Date, default: Date.now },
   revokedAt: { type: Date, default: null },
 }, { timestamps: true });
+
+sessionSchema.index({ userId: 1, revokedAt: 1, lastActiveAt: -1 });
 
 module.exports = mongoose.model("Session", sessionSchema);

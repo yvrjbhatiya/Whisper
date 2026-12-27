@@ -7,6 +7,8 @@ import { chatTitle } from "../lib/chatTitle";
 import { dayLabel } from "../lib/config";
 import Avatar from "./Avatar";
 import RoomIcon from "./RoomIcon";
+import { mergeHistory } from "../lib/historyWindow";
+import { searchCachedMessages } from "../lib/localSearch";
 
 function Match({ text, query }) {
   const value = String(text || "");
@@ -17,41 +19,64 @@ function Match({ text, query }) {
 
 const RECENT_SEARCHES_KEY = "whisperRecentEntitySearches";
 
-function readRecentSearches() {
+function readRecentSearches(key) {
   try {
-    const stored = JSON.parse(localStorage.getItem(RECENT_SEARCHES_KEY) || "[]");
+    const stored = JSON.parse(localStorage.getItem(key) || "[]");
     return Array.isArray(stored) ? stored.filter((item) => item && (item.type === "person" || item.type === "group")) : [];
   } catch {
     return [];
   }
 }
 
-export default function HomeSearchPage({ token, rooms, viewer, onClose, onChat, onPerson, onMessage, query: controlledQuery, onQueryChange, hideSearch = false }) {
+export default function HomeSearchPage({ token, rooms, viewer, readStorage, historyRevision, onClose, onChat, onPerson, onMessage, query: controlledQuery, onQueryChange, hideSearch = false }) {
+  const recentSearchesKey = `${RECENT_SEARCHES_KEY}:${viewer?.id}`;
   const [localQuery, setLocalQuery] = useState("");
   const query = controlledQuery ?? localQuery;
   const setQuery = onQueryChange ?? setLocalQuery;
   const [people, setPeople] = useState([]);
   const [messages, setMessages] = useState([]);
-  const [recentSearches, setRecentSearches] = useState(readRecentSearches);
+  const [remoteScope, setRemoteScope] = useState(null);
+  const [localResults, setLocalResults] = useState(null);
+  const [recentSearches, setRecentSearches] = useState(() => readRecentSearches(recentSearchesKey));
   const [nextCursor, setNextCursor] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const searchSequence = useRef(0);
+  const requestRef = useRef(null);
+  const loadingMoreRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [retryCount, setRetryCount] = useState(0);
   const inputRef = useRef(null);
   const term = query.trim();
+  const roomsByName = useMemo(() => new Map(rooms.map((room) => [room.name, room])), [rooms]);
+  const searchScopes = useMemo(() => JSON.stringify(rooms.filter((room) => !room.kicked && !room.historyCleared && !room.peerDeleted)
+    .map((room) => room.name).sort()), [rooms]);
+
+  useEffect(() => {
+    if (!term || !readStorage) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLocalResults({ term, searchScopes, historyRevision, rows: [] });
+    (async () => {
+      for await (const rows of searchCachedMessages(await readStorage(), JSON.parse(searchScopes), term, { signal })) {
+        if (rows.length) setLocalResults((current) => signal.aborted ? current : {
+          term, searchScopes, historyRevision, rows: mergeHistory(current?.rows || [], rows),
+        });
+      }
+    })().catch(() => {});
+    return () => controller.abort();
+  }, [term, readStorage, searchScopes, historyRevision]);
 
   const rememberSearch = (item) => {
     const identity = item.type === "person" ? String(item.id) : String(item.name);
     const next = [item, ...recentSearches.filter((entry) => !(entry.type === item.type && String(item.type === "person" ? entry.id : entry.name) === identity))].slice(0, 10);
     setRecentSearches(next);
-    try { localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next)); } catch { /* Recent search history is optional. */ }
+    try { if (viewer?.id) localStorage.setItem(recentSearchesKey, JSON.stringify(next)); } catch { /* empty */ }
   };
 
   const clearRecentSearches = () => {
     setRecentSearches([]);
-    try { localStorage.removeItem(RECENT_SEARCHES_KEY); } catch { /* The visible list is still cleared. */ }
+    try { localStorage.removeItem(recentSearchesKey); } catch { /* empty */ }
   };
 
   useEffect(() => {
@@ -64,49 +89,69 @@ export default function HomeSearchPage({ token, rooms, viewer, onClose, onChat, 
   useEffect(() => {
     const sequenceRef = searchSequence;
     const sequence = ++sequenceRef.current;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    loadingMoreRef.current = false;
+    setRemoteScope({ term, historyRevision });
     setNextCursor(null); setLoadingMore(false);
-    if (!term || !token) { setPeople([]); setMessages([]); setLoading(false); setError(""); return undefined; }
+    if (!term || !token || !navigator.onLine) { setPeople([]); setMessages([]); setLoading(false); setError(""); return () => controller.abort(); }
     let cancelled = false;
     setPeople([]); setMessages([]); setLoading(true); setError("");
-    const timer = setTimeout(async () => {
-      const [usersResult, messagesResult] = await Promise.allSettled([
-        apiFetch(`/api/users/search?q=${encodeURIComponent(term)}`, { token }),
-        apiFetch(`/api/messages/search?q=${encodeURIComponent(term)}`, { token }),
-      ]);
-      if (cancelled || sequence !== searchSequence.current) return;
-      if (usersResult.status === "fulfilled") setPeople(usersResult.value.users || []);
-      if (messagesResult.status === "fulfilled") { setMessages(messagesResult.value.messages || []); setNextCursor(messagesResult.value.nextCursor || null); }
-      if (usersResult.status === "rejected" || messagesResult.status === "rejected") setError("Some results couldn't load. Check your connection and try again.");
-      setLoading(false);
+    const current = () => !cancelled && sequence === searchSequence.current;
+    const timer = setTimeout(() => {
+      const peopleRequest = apiFetch(`/api/users/search?q=${encodeURIComponent(term)}`, { token, signal: controller.signal })
+        .then((data) => { if (current()) setPeople(data.users || []); });
+      const messageRequest = apiFetch(`/api/messages/search?q=${encodeURIComponent(term)}`, { token, signal: controller.signal })
+        .then((data) => {
+          if (!current()) return;
+          setMessages(data.messages || []);
+          setNextCursor(data.nextCursor || null);
+        });
+      void Promise.allSettled([peopleRequest, messageRequest]).then((results) => {
+        if (!current()) return;
+        if (results.some(({ status }) => status === "rejected")) setError("Some results couldn't load. Check your connection and try again.");
+        setLoading(false);
+      });
     }, 250);
-    return () => { cancelled = true; clearTimeout(timer); if (sequenceRef.current === sequence) sequenceRef.current++; };
-  }, [term, token, retryCount]);
+    return () => { cancelled = true; controller.abort(); clearTimeout(timer); if (sequenceRef.current === sequence) sequenceRef.current++; };
+  }, [term, token, retryCount, historyRevision]);
 
   const loadMore = async () => {
-    if (!nextCursor || loadingMore) return;
+    if (!nextCursor || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
     const sequence = searchSequence.current;
     setLoadingMore(true);
     setError("");
     try {
-      const result = await apiFetch(`/api/messages/search?q=${encodeURIComponent(term)}&before=${encodeURIComponent(nextCursor)}`, { token });
+      const result = await apiFetch(`/api/messages/search?q=${encodeURIComponent(term)}&before=${encodeURIComponent(nextCursor)}`, { token, signal: requestRef.current?.signal });
       if (sequence !== searchSequence.current) return;
       setMessages((previous) => { const ids = new Set(previous.map((message) => String(message._id))); return [...previous, ...(result.messages || []).filter((message) => !ids.has(String(message._id)))]; });
       setNextCursor(result.nextCursor || null);
     } catch { if (sequence === searchSequence.current) setError("Couldn't load more messages. Try again."); }
-    finally { if (sequence === searchSequence.current) setLoadingMore(false); }
+    finally { if (sequence === searchSequence.current) { loadingMoreRef.current = false; setLoadingMore(false); } }
   };
 
+  const chatIndex = useMemo(() => rooms.filter((room) => !room.historyCleared && !room.kicked && !room.peerDeleted)
+    .map((room) => [room, `${chatTitle(room)} ${room.peerUsername || ""}`.toLowerCase()]), [rooms]);
   const chats = useMemo(() => {
     const needle = term.toLowerCase().replace(/^@/, "");
     if (!needle) return [];
-    return rooms.filter((room) => !room.historyCleared && !room.kicked && !room.peerDeleted && `${chatTitle(room)} ${room.peerUsername || ""}`.toLowerCase().includes(needle));
-  }, [rooms, term]);
+    return chatIndex.filter(([, text]) => text.includes(needle)).map(([room]) => room);
+  }, [chatIndex, term]);
   const groups = useMemo(() => {
     if (!term || !people.length) return [];
     const ids = new Set(people.map((person) => String(person.id)));
     return rooms.filter((room) => !room.isDirect && !room.kicked && (room.memberIds || []).some((id) => ids.has(String(id))));
   }, [rooms, people, term]);
-  const matchedMessages = messages.filter((message) => !rooms.find((room) => room.name === message.room)?.historyCleared);
+  const matchedMessages = useMemo(() => {
+    const local = localResults?.term === term && localResults.searchScopes === searchScopes &&
+      localResults.historyRevision === historyRevision ? localResults.rows : [];
+    const remote = remoteScope?.term === term && remoteScope.historyRevision === historyRevision ? messages : [];
+    return mergeHistory(local, remote).reverse().filter((message) => {
+      const room = roomsByName.get(message.room);
+      return !room?.historyCleared && !room?.kicked && !room?.peerDeleted;
+    });
+  }, [localResults, messages, term, searchScopes, historyRevision, roomsByName, remoteScope]);
   const hasResults = chats.length || people.length || groups.length || matchedMessages.length;
   const visibleRecentSearches = recentSearches.filter((item) => item.type === "person" || rooms.some((room) => room.name === item.name && !room.kicked));
   const sectionTitle = "px-1 pt-3 text-xs font-semibold uppercase tracking-wide text-ink-500 dark:text-neutral-400";

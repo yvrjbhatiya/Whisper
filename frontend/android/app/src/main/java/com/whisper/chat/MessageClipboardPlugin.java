@@ -33,7 +33,6 @@ public class MessageClipboardPlugin extends Plugin {
 
     @Override
     public void load() {
-        // Restore expiry after Android has stopped the app process.
         File[] copies = clipboardFolder().listFiles();
         if (copies != null) for (File file : copies) expire(file);
     }
@@ -70,7 +69,6 @@ public class MessageClipboardPlugin extends Plugin {
             if (!folder.isDirectory() && !folder.mkdirs()) throw new IllegalStateException("No cache");
             String name = call.getString("name", "file").replaceAll("[\\\\/\\p{Cntrl}]", "_");
             if (name.isEmpty() || name.equals(".") || name.equals("..")) name = "file";
-            // Each copy gets a different URI so an earlier grant cannot read a later file.
             String extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(type);
             file = File.createTempFile("copy-", "." + (extension == null ? "bin" : extension), folder);
             try (FileOutputStream out = new FileOutputStream(file)) {

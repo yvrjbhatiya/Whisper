@@ -2,13 +2,11 @@ import { firebaseAuth } from "./firebaseAuth";
 
 export const isFirebaseToken = (token) => typeof token === "string" && token.split(".").length === 3;
 
-// Firebase owns refresh credentials. Never store a password or invent a permanent token.
 export async function currentSessionToken(previousToken, forceRefresh = false) {
   if (!isFirebaseToken(previousToken)) return previousToken;
   await firebaseAuth.authStateReady();
   const currentUser = firebaseAuth.currentUser;
   if (!currentUser) return null;
-  // Do not use a different Firebase account to retry an old account's request.
   let subject;
   try {
     const payload = previousToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");

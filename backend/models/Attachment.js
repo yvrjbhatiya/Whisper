@@ -1,6 +1,5 @@
 const mongoose = require("mongoose");
 
-// Binary files are stored separately so normal chat history remains small.
 const attachmentSchema = new mongoose.Schema({
   room: { type: String, index: true },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },

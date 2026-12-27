@@ -1,31 +1,66 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FiCopy, FiDownload, FiFileText, FiShare2, FiTrash2, FiX } from "react-icons/fi";
+import { FiCopy, FiDownload, FiFileText, FiFilm, FiHeadphones, FiPlay, FiShare2, FiTrash2, FiX } from "react-icons/fi";
 import { API_URL } from "../lib/config";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { notify } from "../lib/notify";
-import { cacheAttachment, cachedAttachment, loadCachedAttachment } from "../lib/attachmentCache";
+import { attachmentLease, cacheAttachment, downloadAttachment, loadCachedAttachment, removeCachedAttachment } from "../lib/attachmentCache";
 import { authenticatedFetch } from "../lib/api";
 import { useConfirm } from "../lib/confirmation";
 import ZoomableImage from "./ZoomableImage";
+import { formatMediaDuration } from "../lib/messageLayout";
 
 const SaveImage = registerPlugin("SaveImage");
 const FileOpen = registerPlugin("FileOpen");
 
-function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCopy, onDelete, onRequestDelete, compact = false }) {
+function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCopy, onDelete, onRequestDelete, imageOverlay = null, specialRound = false, compact = false, timeline = false }) {
   const confirm = useConfirm();
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
   const [preview, setPreview] = useState(false);
-  const [pdfPreview, setPdfPreview] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [previewError, setPreviewError] = useState(false);
   const image = attachment.mimeType?.startsWith("image/");
+  const video = attachment.mimeType?.startsWith("video/");
+  const smallPreview = ["image/jpeg", "image/png", "image/webp"].includes(attachment.mimeType);
   const [requestedId, setRequestedId] = useState(null);
-  const [checkedKey, setCheckedKey] = useState("");
-  const cacheKey = JSON.stringify([accountId, attachment.id]);
-  const checked = checkedKey === cacheKey;
-  const requested = checked && (mine || !image || requestedId === String(attachment.id) || Boolean(cachedAttachment(accountId, attachment.id)));
+  const [visible, setVisible] = useState(false);
+  const [videoUrl, setVideoUrl] = useState("");
+  const [cachedPoster, setCachedPoster] = useState(null);
+  const poster = cachedPoster?.id === attachment.id && cachedPoster.accountId === accountId ? cachedPoster.url : "";
+  const [aspect, setAspect] = useState(null);
+  const dimensions = aspect?.id === attachment.id ? aspect : attachment;
+  const ratio = dimensions.width > 0 && dimensions.height > 0 ? dimensions.width / dimensions.height : 0;
+  const frameStyle = timeline && {
+    width: ratio ? Math.max(112, Math.min(dimensions.width, 320, 340 * ratio)) : 300,
+    aspectRatio: ratio || (video ? "16 / 9" : "4 / 3"),
+  };
+  const rememberSize = (width, height) => {
+    if (timeline && width > 0 && height > 0) setAspect({ id: attachment.id, width, height });
+  };
+  const overlay = imageOverlay && <span className="message-visual-overlay">{imageOverlay}</span>;
+  const readingPoster = video || (timeline && !image);
+  const placeholder = useRef(null);
+  const requested = image && (requestedId === String(attachment.id) || (visible && (smallPreview || mine)));
   const [loading, setLoading] = useState(false);
+  const [percent, setPercent] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  const getFile = useCallback((thumbnail, progress) => downloadAttachment(accountId,
+    thumbnail ? `${attachment.id}:preview` : attachment.id,
+    (signal) => authenticatedFetch(`${API_URL}/api/messages/attachment/${attachment.id}${thumbnail ? "?preview=1" : ""}`, { signal, token }),
+    progress), [accountId, attachment.id, token]);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+
+  const loadOriginal = async () => {
+    setLoading(true);
+    setPercent(null);
+    try {
+      return await getFile(false, (received, total) => {
+        if (live.current && total) setPercent(Math.round(received * 100 / total));
+      });
+    } finally { if (live.current) setLoading(false); }
+  };
 
   useEffect(() => {
     if (!preview) return undefined;
@@ -39,10 +74,16 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
   const saveFile = async (event) => {
     event?.stopPropagation();
     try {
+      const blob = await loadOriginal();
+      if (!live.current) return;
       if (Capacitor.getPlatform() !== "android") {
-        const link = document.createElement("a"); link.href = url; link.download = attachment.name; link.click(); return;
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = attachment.name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        return;
       }
-      const blob = await (await fetch(url)).blob();
       const dataUrl = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob); });
       const result = await SaveImage.save({ name: attachment.name, mimeType: attachment.mimeType, data: String(dataUrl).split(",")[1] });
       if (!result?.cancelled) notify.success(image ? "Image saved." : "File saved.");
@@ -51,9 +92,16 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
 
   const openFile = async (event) => {
     event.stopPropagation();
+    const tab = Capacitor.getPlatform() !== "android" && !video ? window.open("about:blank", "_blank") : null;
+    if (tab) tab.opener = null;
     try {
+      const blob = await loadOriginal();
+      if (!live.current) { tab?.close(); return; }
+      if (video) {
+        setVideoUrl(URL.createObjectURL(blob));
+        return;
+      }
       if (Capacitor.getPlatform() === "android") {
-        const blob = await (await fetch(url)).blob();
         const dataUrl = await new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result);
@@ -61,91 +109,167 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
           reader.readAsDataURL(blob);
         });
         await FileOpen.open({ name: attachment.name, mimeType: attachment.mimeType, data: String(dataUrl).split(",")[1] });
-      } else {
-        const link = document.createElement("a");
-        link.href = url;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.click();
-      }
-    } catch (error) { notify.error(error?.message || "Couldn't open this file."); }
+      } else if (tab) {
+        const original = URL.createObjectURL(blob);
+        tab.location.replace(original);
+        setTimeout(() => URL.revokeObjectURL(original), 30000);
+      } else notify.error("Allow pop-ups to open this file.");
+    } catch (error) { tab?.close(); notify.error(error?.message || "Couldn't open this file."); }
   };
 
   useEffect(() => {
     setUrl("");
+    setVideoUrl("");
     setFailed(false);
-    setPdfPreview(null);
   }, [attachment.id, mine, image]);
 
-  useEffect(() => {
-    if (!url || attachment.mimeType !== "application/pdf" || Capacitor.getPlatform() !== "android") return undefined;
-    let cancelled = false;
-    fetch(url).then((response) => response.blob()).then((blob) => new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(",")[1]);
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    })).then((data) => FileOpen.thumbnail({ data })).then((result) => { if (!cancelled) setPdfPreview(result); }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [url, attachment.mimeType]);
+  useEffect(() => () => { if (videoUrl) URL.revokeObjectURL(videoUrl); }, [videoUrl]);
 
   useEffect(() => {
+    if (!readingPoster) return undefined;
     let active = true;
-    loadCachedAttachment(accountId, attachment.id).then(() => { if (active) setCheckedKey(cacheKey); });
+    let posterUrl;
+    loadCachedAttachment(accountId, `${attachment.id}:preview`).then((blob) => {
+      if (!active || !blob?.type.startsWith("image/")) return;
+      posterUrl = URL.createObjectURL(blob);
+      setCachedPoster({ id: attachment.id, accountId, url: posterUrl });
+    }).catch(() => {});
+    return () => { active = false; if (posterUrl) URL.revokeObjectURL(posterUrl); };
+  }, [accountId, attachment.id, readingPoster]);
+
+  const saveVideoPoster = ({ currentTarget }) => {
+    if (poster || !currentTarget.videoWidth || !currentTarget.videoHeight) return;
+    const lease = attachmentLease(accountId);
+    const scale = Math.min(1, 320 / Math.max(currentTarget.videoWidth, currentTarget.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(currentTarget.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(currentTarget.videoHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.drawImage(currentTarget, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => {
+      if (blob) void cacheAttachment(accountId, `${attachment.id}:preview`, blob, lease);
+    }, "image/webp", 0.75);
+  };
+
+  useEffect(() => {
+    if (!image || visible || !placeholder.current) return undefined;
+    if (typeof IntersectionObserver === "undefined") { setVisible(true); return undefined; }
+    const observer = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) setVisible(true); });
+    observer.observe(placeholder.current);
+    return () => observer.disconnect();
+  }, [image, visible]);
+
+  useEffect(() => {
+    if (!visible || requested || !image) return undefined;
+    let active = true;
+    loadCachedAttachment(accountId, attachment.id).then((blob) => {
+      if (active && blob) setRequestedId(String(attachment.id));
+    });
     return () => { active = false; };
-  }, [accountId, attachment.id, cacheKey]);
+  }, [accountId, attachment.id, image, requested, visible]);
 
   useEffect(() => {
     if (!requested) return undefined;
     let objectUrl = "";
     let cancelled = false;
-    const controller = new AbortController();
     setLoading(true);
     setFailed(false);
-    const cached = cachedAttachment(accountId, attachment.id);
-    const download = cached ? Promise.resolve(cached) : authenticatedFetch(`${API_URL}/api/messages/attachment/${attachment.id}`, { signal: controller.signal, token })
-      .then((response) => {
-        if (!response.ok) throw new Error("download failed");
-        return response.blob();
-      });
-    download
-      .then(async (blob) => {
-        if (cancelled) return;
-        if (!cached && !(await cacheAttachment(accountId, attachment.id, blob)) && !cancelled) notify.error("Couldn't save the file. Check device storage.");
+    setPercent(null);
+    const report = (received, total) => {
+      if (!cancelled && total) setPercent(Math.round(received * 100 / total));
+    };
+    getFile(smallPreview, report)
+      .catch(async (error) => {
+        if ([403, 404].includes(error.status)) void removeCachedAttachment(accountId, attachment.id).catch(() => {});
+        if ([401, 403, 404].includes(error.status)) throw error;
+        const original = smallPreview && await loadCachedAttachment(accountId, attachment.id);
+        if (original) return original;
+        if (smallPreview && !cancelled && error.status === 422) return getFile(false, report);
+        throw error;
+      })
+      .then((blob) => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
       })
       .catch(() => { if (!cancelled) setFailed(true); })
       .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [attachment.id, token, accountId, requested, attempt]);
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [accountId, attachment.id, getFile, smallPreview, requested, attempt]);
 
-  if (image && !url) return <button type="button" data-reply-swipe="true" onClick={(event) => { event.stopPropagation(); if (loading) return; if (!requested) setRequestedId(String(attachment.id)); else setAttempt((value) => value + 1); }} disabled={loading || !checked} aria-label={loading ? "Downloading image" : failed ? "Retry image download" : "Download image"} className={`relative grid ${compact ? "h-24 w-full sm:h-28" : "h-44 w-56"} max-w-full place-items-center overflow-hidden rounded-xl bg-gradient-to-br from-iris-300/60 via-fog-300 to-iris-600/50 text-white disabled:cursor-wait`}>
-    <span aria-hidden="true" className="absolute inset-4 rounded-full bg-white/20 blur-2xl" />
-    <span className={`relative grid ${compact ? "h-8 w-8" : "h-12 w-12"} place-items-center rounded-full bg-black/45 ${loading ? "border-2 border-white/30 border-t-white animate-spin" : ""}`}>{!loading && <FiDownload size={compact ? 16 : 21} />}</span>
+  useEffect(() => {
+    if (!preview || !smallPreview) return undefined;
+    let current = true;
+    let original = "";
+    setPreviewError(false);
+    getFile(false).then((blob) => {
+      if (current) { original = URL.createObjectURL(blob); setPreviewUrl(original); }
+    }).catch(() => { if (current) setPreviewError(true); });
+    return () => { current = false; if (original) URL.revokeObjectURL(original); setPreviewUrl(""); };
+  }, [preview, smallPreview, getFile]);
+
+  if (image && !url) return <button ref={placeholder} type="button" data-reply-swipe="true" onClick={(event) => { event.stopPropagation(); if (loading) return; if (!requested) setRequestedId(String(attachment.id)); else setAttempt((value) => value + 1); }} disabled={loading} aria-label={loading ? "Downloading image" : failed ? "Retry image download" : "Download image"} style={frameStyle || undefined} className={`relative grid max-w-full place-items-center overflow-hidden bg-gradient-to-br from-iris-300/60 via-fog-300 to-iris-600/50 text-white disabled:cursor-wait ${timeline ? "message-visual" : compact ? "h-24 w-full rounded-md sm:h-28" : `h-[min(340px,60vh)] w-[min(300px,85vw)] ${specialRound ? "rounded-lg" : "rounded-md"}`}`}>
+    <span className={`grid ${compact ? "h-8 w-8" : "h-12 w-12"} place-items-center rounded-full bg-black/45 ${loading && percent == null ? "animate-spin border-2 border-white/30 border-t-white" : ""}`}>{loading ? percent != null && <span className="text-xs">{percent}%</span> : <FiDownload size={compact ? 16 : 21} />}</span>
+    {overlay}
   </button>;
-  if (failed) return <button type="button" onClick={(event) => { event.stopPropagation(); setAttempt((value) => value + 1); }} className="text-sm underline">File unavailable · tap to retry</button>;
-  if (!url) return <span role="status" className="inline-flex items-center gap-2 text-sm opacity-80"><span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent" />Loading file…</span>;
   if (image) return <>
-    <button type="button" data-reply-swipe="true" aria-label="Open image preview" className="block w-full overflow-hidden rounded-xl" onClick={(event) => { event.stopPropagation(); setPreview(true); }}><img src={url} alt={attachment.name} className={compact ? "h-24 w-full object-cover sm:h-28" : "block max-h-64 w-full object-contain"} /></button>
+    <div className={timeline ? "message-visual" : `relative w-fit max-w-full overflow-hidden ${specialRound ? "rounded-xl" : "rounded-md"}`} style={frameStyle || { maxWidth: "min(100%, 300px)" }}>
+      <button type="button" data-reply-swipe="true" aria-label="Open image preview" className={timeline ? "absolute inset-0 block w-full" : `block max-w-full overflow-hidden ${specialRound ? "rounded-xl" : "rounded-md"}`} onClick={(event) => { event.stopPropagation(); setPreview(true); }}>
+        <img src={url} alt={attachment.name} loading="lazy" decoding="async" onLoad={({ currentTarget }) => rememberSize(currentTarget.naturalWidth, currentTarget.naturalHeight)} className={timeline ? "block h-full w-full object-contain" : compact ? "h-24 w-full object-cover sm:h-28" : "block h-auto max-h-[340px] max-w-full w-auto object-contain"} />
+      </button>
+      {overlay}
+    </div>
     {preview && createPortal(<div role="dialog" aria-modal="true" aria-label="Image preview" className="fixed inset-0 z-[90] flex flex-col bg-black/95 text-white" onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
       <header className="flex items-center gap-2 px-4 pt-[calc(var(--safe-top)+0.75rem)] pb-3"><button type="button" aria-label="Close image" onClick={() => setPreview(false)} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiX size={21} /></button><span className="min-w-0 flex-1 truncate text-sm font-semibold">{attachment.name}</span>{onCopy && <button type="button" onClick={() => { onCopy(); setPreview(false); }} aria-label="Copy image" title="Copy image" className="grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-white/10"><FiCopy size={20} /></button>}<button type="button" onClick={saveFile} aria-label="Save image" title="Save image" className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiDownload size={20} /></button><button type="button" aria-label="Forward image" title="Forward image" onClick={() => { setPreview(false); onForward?.(); }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiShare2 size={20} /></button><button type="button" aria-label="Delete image" title="Delete image" onClick={async () => { if (onRequestDelete) { setPreview(false); onRequestDelete(); } else if (await confirm({ title: "Remove image?", description: "Remove this image for you? Others keep their copy.", confirmLabel: "Remove image" })) { setPreview(false); onDelete?.(); } }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiTrash2 size={20} /></button></header>
-      <ZoomableImage src={url} alt={attachment.name} />
+      {smallPreview && !previewUrl && <p role="status" className="text-center text-sm">{previewError ? "Original unavailable. Close and reopen to retry." : "Loading original…"}</p>}
+      <ZoomableImage src={previewUrl || url} alt={attachment.name} />
     </div>, document.body)}
   </>;
+  if (timeline && video) return (
+    <div className="message-visual" style={frameStyle}>
+      {videoUrl ? <video controls playsInline preload="metadata" src={videoUrl} poster={poster || undefined} aria-label={attachment.name} className="absolute inset-0 h-full w-full bg-black object-contain" onClick={(event) => event.stopPropagation()} onLoadedData={(event) => {
+        rememberSize(event.currentTarget.videoWidth, event.currentTarget.videoHeight);
+        saveVideoPoster(event);
+      }} onError={() => { setVideoUrl(""); notify.error("This video could not play on this device."); }} /> : <>
+        <button type="button" data-reply-swipe="true" onClick={openFile} disabled={loading} aria-label={`${loading ? "Loading" : "Play"} ${attachment.name}`} className="absolute inset-0 grid w-full place-items-center">
+          {poster && <img src={poster} alt="" loading="lazy" decoding="async" onLoad={({ currentTarget }) => rememberSize(currentTarget.naturalWidth, currentTarget.naturalHeight)} className="absolute inset-0 h-full w-full object-contain" />}
+          <span className="relative grid h-11 w-11 place-items-center rounded-full bg-black/60 text-white">
+            {loading ? <span role="status" className="text-xs">{percent == null ? "…" : `${percent}%`}</span> : <FiPlay size={19} />}
+          </span>
+        </button>
+        <button type="button" onClick={saveFile} aria-label={`Download ${attachment.name}`} className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-full bg-black/60 text-white"><FiDownload size={17} /></button>
+        {Number.isFinite(attachment.duration) && attachment.duration > 0 && <span className="message-video-duration">{formatMediaDuration(attachment.duration)}</span>}
+        {overlay}
+      </>}
+    </div>
+  );
+
+  const FileIcon = video ? FiFilm : attachment.mimeType?.startsWith("audio/") ? FiHeadphones : FiFileText;
+  const extension = attachment.name?.match(/\.([a-z0-9]{1,8})$/i)?.[1].toUpperCase();
+  const fileType = attachment.mimeType === "application/pdf" ? "PDF" : extension || attachment.mimeType?.split("/")[1]?.toUpperCase() || "File";
   return (
-    <div className={`w-full max-w-full overflow-hidden rounded-xl ${mine ? "bg-white/15" : "bg-fog-100 dark:bg-white/10"}`}>
-      {attachment.mimeType === "application/pdf" && (pdfPreview?.data || Capacitor.getPlatform() !== "android") && <button type="button" data-reply-swipe="true" aria-label={`Open ${attachment.name}`} onClick={openFile} className="block h-28 w-full overflow-hidden bg-white">
-        {pdfPreview?.data ? <img src={`data:image/jpeg;base64,${pdfPreview.data}`} alt="" className="h-full w-full object-cover object-top" /> : <iframe title="PDF preview" src={`${url}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`} tabIndex={-1} className="pointer-events-none h-[400px] w-full border-0" />}
-      </button>}
+    <div className={timeline ? "message-file-card" : `w-full min-w-0 overflow-hidden rounded-md ${mine ? "bg-[#194979]" : "bg-fog-100 dark:bg-black/20"}`}>
+      {timeline && poster && !video && <img src={poster} alt="" loading="lazy" decoding="async" className="block aspect-[2/1] w-full object-contain" />}
       <div className="flex w-full min-w-0 items-center">
-      <button type="button" data-reply-swipe="true" onClick={openFile} className="flex min-w-0 flex-1 items-center gap-3 px-px py-2 text-left" aria-label={`Open ${attachment.name}`}>
-        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-black/10 dark:bg-white/10"><FiFileText size={24} /></span>
-        <span className="min-w-0 flex-1"><span className="block break-all text-sm font-semibold">{attachment.name}</span><span className="mt-1 block text-xs opacity-75">{pdfPreview?.pages ? `${pdfPreview.pages} ${pdfPreview.pages === 1 ? "page" : "pages"} · ` : ""}{attachment.size ? `${attachment.size < 1048576 ? `${Math.max(1, Math.round(attachment.size / 1024))} KB` : `${(attachment.size / 1048576).toFixed(1)} MB`} · ` : ""}{attachment.mimeType === "application/pdf" ? "PDF" : "Text file"} · Tap to open</span></span>
-      </button>
-      <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={saveFile} aria-label={`Download ${attachment.name}`} title="Download file" className="mr-px grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"><FiDownload size={19} /></button>
+        <button type="button" data-reply-swipe="true" onClick={openFile} disabled={loading} className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left disabled:cursor-wait" aria-label={loading ? `Loading ${attachment.name}` : `Open ${attachment.name}`}>
+          <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-black/10 dark:bg-white/10">
+            {loading ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current/30 border-t-current" /> : video && poster ? <img src={poster} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <FileIcon size={18} />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium leading-snug" title={attachment.name}>{attachment.name}</span>
+            <span className="mt-0.5 block truncate text-xs leading-snug opacity-75">
+              {loading && percent != null ? `Downloading ${percent}%` : <>
+                {Number.isFinite(attachment.pageCount) && attachment.pageCount > 0 && `${attachment.pageCount} ${attachment.pageCount === 1 ? "page" : "pages"} · `}
+                {attachment.size ? `${attachment.size < 1048576 ? `${Math.max(1, Math.round(attachment.size / 1024))} KB` : `${(attachment.size / 1048576).toFixed(1)} MB`} · ` : ""}{fileType}
+              </>}
+            </span>
+          </span>
+        </button>
+        {!mine && <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={saveFile} aria-label={`Download ${attachment.name}`} title="Download file" className="mr-1 grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"><FiDownload size={17} /></button>}
       </div>
+      {videoUrl && <video controls playsInline preload="auto" src={videoUrl} className="w-full max-h-72" onLoadedData={saveVideoPoster}
+        onError={() => { setVideoUrl(""); notify.error("This video could not play on this device."); }} />}
     </div>
   );
 }

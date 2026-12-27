@@ -66,9 +66,8 @@ async function writeFile(filePromise, mimeType, signal) {
     return true;
   }
   if (!mimeType?.startsWith("image/") || !navigator.clipboard?.write || !window.ClipboardItem) return false;
-  // Start the write during the tap, before the image finishes loading.
   const png = filePromise.then(pngForClipboard);
-  png.catch(() => {}); // A browser may decline the write before reading the blob.
+  png.catch(() => {});
   await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
   return true;
 }

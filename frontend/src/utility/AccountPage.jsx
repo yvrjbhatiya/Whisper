@@ -94,7 +94,7 @@ export default function AccountPage({
       });
 
       await clearCachedAttachments(user.id).catch(() => {});
-      onLogout();
+      onLogout({ accountDeleted: true, accountId: user.id });
     } catch (err) {
       const credentialError = [
         "auth/invalid-credential",
@@ -254,7 +254,6 @@ export default function AccountPage({
           </span>
           <FiChevronRight size={17} className={`shrink-0 text-ink-400 transition-transform ${open ? "rotate-90" : ""}`} />
         </button>
-          {/* Change Email Form */}
           {open && (
             <div className={panelClass}>
 
@@ -334,7 +333,6 @@ export default function AccountPage({
             </div>
           )}
 
-          {/* Success Message */}
           {message && (
             <div
               role="status"
@@ -351,7 +349,6 @@ export default function AccountPage({
             </div>
           )}
 
-          {/* Email Error */}
           {error && (
             <div
               role="alert"
@@ -383,11 +380,9 @@ export default function AccountPage({
           </span>
           <FiChevronRight size={17} className={`shrink-0 text-ink-400 transition-transform ${confirmDelete ? "rotate-90" : ""}`} />
         </button>
-          {/* Delete Confirmation */}
           {confirmDelete && (
             <div className={panelClass}>
 
-              {/* Warning */}
               <div className="flex min-w-0 items-start gap-3 rounded-xl border border-red-500/20 bg-red-500/5 p-3">
 
                 <FiAlertTriangle
@@ -401,13 +396,12 @@ export default function AccountPage({
                   </h3>
 
                   <p className="text-xs leading-relaxed text-ink-600 dark:text-neutral-300">
-                    Your account, direct chats and messages will be deleted for everyone. This cannot be undone.
+                    Your account, direct chats and messages will be deleted for everyone. This also removes unsent messages on this device. This cannot be undone.
                   </p>
                 </div>
 
               </div>
 
-              {/* Password Confirmation */}
               <label className="block text-sm font-medium">
                 Current password
 
@@ -424,7 +418,6 @@ export default function AccountPage({
                 />
               </label>
 
-              {/* Delete Error */}
               {deleteError && (
                 <p
                   role="alert"
@@ -434,7 +427,6 @@ export default function AccountPage({
                 </p>
               )}
 
-              {/* Confirmation Buttons */}
               <div className="grid min-w-0 grid-cols-1 gap-3">
 
                 <button

@@ -1,17 +1,17 @@
+const { logError } = require("./safeLog");
 const mongoose = require("mongoose");
 const bcrypt = require("bcrypt");
 const User = require("../models/User");
 const Session = require("../models/Session");
 const DeviceToken = require("../models/DeviceToken");
 const Message = require("../models/Message");
+const MessageCommand = require("../models/MessageCommand");
 const Voice = require("../models/Voice");
 const Attachment = require("../models/Attachment");
 const Room = require("../models/Room");
 const { firebaseAuth, verifyFirebaseToken } = require("../config/firebaseAdmin");
 const gate = require("../config/activityGate");
 
-// MongoDB cleanup is transactional. Firebase deletion is retried until it
-// succeeds; the account is already disabled and its sessions removed.
 async function finishFirebaseDeletion(user) {
   if (user.firebaseUid) {
     try { await firebaseAuth().deleteUser(user.firebaseUid); }
@@ -27,8 +27,6 @@ async function cleanup(userId, io) {
       const user = await User.findById(userId).session(session);
       if (!user || user.isDeleted) throw new Error("Account is no longer available.");
 
-      // Historical messages did not store author IDs and usernames could change.
-      // No username-only rule can prove who authored those messages.
       if (await Message.exists({ userId: null }).session(session)) {
         const error = new Error("Some older messages cannot be safely attributed to an account. Contact the Whisper administrator before deleting this account.");
         error.status = 409;
@@ -44,7 +42,7 @@ async function cleanup(userId, io) {
         const ids = batch.map((message) => message._id);
         const attachmentIds = batch.map((message) => message.attachment?.id).filter(Boolean);
         const voiceIds = batch.map((message) => message.voice?.id).filter(Boolean);
-        await Message.updateMany({ "replyTo.id": { $in: ids } }, { $unset: { replyTo: 1 } }, { session });
+        await Message.updateMany({ "replyTo.id": { $in: ids } }, { $unset: { replyTo: 1 }, $inc: { __v: 1 } }, { session });
         await User.updateMany({ hiddenMessages: { $in: ids } }, { $pull: { hiddenMessages: { $in: ids } } }, { session });
         if (attachmentIds.length) await Attachment.deleteMany({ _id: { $in: attachmentIds } }, { session });
         if (voiceIds.length) await Voice.deleteMany({ _id: { $in: voiceIds } }, { session });
@@ -56,6 +54,7 @@ async function cleanup(userId, io) {
       await Message.updateMany({ $or: [{ readBy: userId }, { deliveredTo: userId }, { "reactions.userIds": userId }] }, { $pull: { readBy: userId, deliveredTo: userId, "reactions.$[].userIds": userId } }, { session });
       await User.updateMany({}, { $pull: { blockedUsers: userId, pinnedRooms: { $in: directNames }, mutedRooms: { $in: directNames }, clearedRooms: { room: { $in: directNames } } } }, { session });
       await Session.deleteMany({ userId }, { session });
+      await MessageCommand.deleteMany({ userId }, { session });
       await DeviceToken.deleteMany({ userId }, { session });
 
       const groups = await Room.find({ isDirect: { $ne: true }, $or: [{ members: userId }, { admins: userId }, { owner: userId }, { bannedMembers: userId }, { mutedMembers: userId }, { removedMembers: userId }] }).session(session);
@@ -72,7 +71,6 @@ async function cleanup(userId, io) {
         }
         await room.save({ session });
       }
-      // A temporary disabled record is retained only until Firebase deletion succeeds.
       await User.updateOne({ _id: userId }, {
         $set: { username: `deleted_${userId}`, displayName: "Account deleted", bio: "", avatar: "", blockedUsers: [], clearedRooms: [], pinnedRooms: [], mutedRooms: [], hiddenMessages: [], isDeleted: true, deletionPending: true },
         $unset: { email: 1, password: 1, lastSeen: 1 },
@@ -84,20 +82,16 @@ async function cleanup(userId, io) {
   io?.emit("accountDeleted", { userId: String(userId) });
   const user = await User.findById(userId);
   try { await finishFirebaseDeletion(user); }
-  catch (error) { console.error("Firebase account deletion will be retried:", error.code || error.message); }
+  catch (error) { logError("Firebase account deletion will be retried", error); }
 }
 
 exports.deleteAccount = async (req, res) => {
   try {
-    // The activity gate is process-local. Do not claim complete deletion on a
-    // horizontally scaled deployment, where other instances could write while
-    // cleanup is running. An operator must explicitly confirm this topology.
     if (process.env.ACCOUNT_DELETION_SINGLE_INSTANCE !== "true") return res.status(503).json({ error: "Account deletion is not enabled on this server yet. Contact the Whisper administrator." });
     if (req.user.firebaseUid) {
       const token = req.get("authorization")?.replace(/^Bearer\s+/i, "");
       const decoded = await verifyFirebaseToken(token, true);
       if (decoded.uid !== req.user.firebaseUid || !decoded.auth_time || Date.now() / 1000 - decoded.auth_time > 300) return res.status(403).json({ error: "Please confirm your password again before deleting your account." });
-      // Fail before modifying MongoDB if Firebase Admin is unavailable.
       await firebaseAuth().getUser(req.user.firebaseUid);
     } else if (!req.user.password || !(await bcrypt.compare(String(req.body?.password || ""), req.user.password))) {
       return res.status(403).json({ error: "Your password is incorrect." });
@@ -105,7 +99,7 @@ exports.deleteAccount = async (req, res) => {
     await gate.runExclusive(() => cleanup(req.user._id, req.app.get("io")));
     return res.json({ success: true });
   } catch (error) {
-    console.error("Account deletion failed:", error.message);
+    logError("Account deletion failed", error);
     return res.status(error.status || 503).json({ error: error.status ? error.message : "Account deletion could not be completed. Please try again later." });
   }
 };
@@ -114,6 +108,6 @@ exports.retryPendingDeletions = async () => {
   const pending = await User.find({ deletionPending: true }).select("firebaseUid deletionPending").limit(50);
   for (const user of pending) {
     try { await finishFirebaseDeletion(user); }
-    catch (error) { console.error("Pending Firebase deletion failed:", error.code || error.message); }
+    catch (error) { logError("Pending Firebase deletion failed", error); }
   }
 };

@@ -90,6 +90,7 @@ export default function SettingsPage({
     enabled: user.notificationSettings?.enabled !== false,
     direct: user.notificationSettings?.direct !== false,
     rooms: user.notificationSettings?.rooms !== false,
+    previews: user.notificationSettings?.previews !== false,
   };
   const appVersion =
     Capacitor.getPlatform() === "android"
@@ -292,7 +293,6 @@ export default function SettingsPage({
       <div className="mx-auto w-full max-w-xl page-stack">
         {!section ? (
           <>
-            {/* Modern identity card */}
             <div className="rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
               <div className="identity-row">
                 <button type="button" aria-label="Choose avatar" disabled={avatarPicker.saving} onClick={() => avatarPicker.setOpen(true)} className="identity-avatar rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-iris-500 disabled:opacity-60">
@@ -325,7 +325,6 @@ export default function SettingsPage({
                 )}
               </div>
             </div>
-            {/* Grouped settings menu */}
             <div className="page-stack">
               {settingsGroups.map(({ title, items }) => (
                 <section key={title} className="min-w-0 space-y-2">
@@ -377,6 +376,7 @@ export default function SettingsPage({
                       "Direct messages",
                     ],
                     ["rooms", "Groups"],
+                    ["previews", "Message previews"],
                   ].map(([key, label]) => (
                     <label
                       key={key}

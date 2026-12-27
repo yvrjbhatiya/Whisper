@@ -1,9 +1,12 @@
 const dns = require("node:dns/promises");
 const net = require("node:net");
+const http = require("node:http");
+const https = require("node:https");
 
 const cache = new Map();
 const MAX_HTML_BYTES = 256 * 1024;
 const CACHE_MS = 10 * 60 * 1000;
+const inFlight = new Map();
 
 function publicAddress(address) {
   const version = net.isIP(address);
@@ -15,20 +18,30 @@ function publicAddress(address) {
   }
   if (version === 6) {
     const value = address.toLowerCase();
-    return !(value === "::" || value === "::1" || value.startsWith("fc") || value.startsWith("fd") || value.startsWith("ff") || value.startsWith("::ffff:") || value.startsWith("2001:db8:") || /^fe[89ab]/.test(value));
+    return /^[23][\da-f]{3}:/i.test(value) && !/^(2001:(0|db8):|2002:|3fff:)/.test(value);
   }
   return false;
 }
 
-async function validateUrl(value) {
+function parseUrl(value) {
+  if (typeof value !== "string" || value.length > 2048) throw new Error("Unsupported link.");
   const url = new URL(value);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port || url.hostname.length > 253) throw new Error("Unsupported link.");
   const hostname = url.hostname.toLowerCase();
   if (hostname === "localhost" || hostname.endsWith(".local") || hostname.endsWith(".internal")) throw new Error("Unsupported link.");
-  const literal = net.isIP(hostname);
-  const addresses = literal ? [{ address: hostname }] : await dns.lookup(hostname, { all: true, verbatim: true });
-  if (!addresses.length || addresses.some(({ address }) => !publicAddress(address))) throw new Error("Unsupported link.");
+  url.hash = "";
+  const address = hostname.replace(/^\[|\]$/g, "");
+  if (net.isIP(address) && !publicAddress(address)) throw new Error("Unsupported link.");
   return url;
+}
+
+async function validateUrl(value) {
+  const url = parseUrl(value);
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  const literal = net.isIP(hostname);
+  const addresses = literal ? [{ address: hostname, family: literal }] : await dns.lookup(hostname, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some(({ address }) => !publicAddress(address))) throw new Error("Unsupported link.");
+  return { url, addresses };
 }
 
 function readMeta(html, property) {
@@ -42,55 +55,81 @@ function readMeta(html, property) {
   return "";
 }
 
+function requestPage(url, addresses, signal) {
+  return new Promise((resolve, reject) => {
+    const request = (url.protocol === "https:" ? https : http).get(url, {
+      agent: false, signal, maxHeaderSize: 16384,
+      autoSelectFamily: false,
+      lookup: (_, options, done) => {
+        const matching = addresses.filter((item) => !options.family || options.family === item.family);
+        if (!matching.length) return done(new Error("No public address."));
+        if (options.all) return done(null, matching);
+        done(null, matching[0].address, matching[0].family);
+      },
+      headers: { Accept: "text/html", "Accept-Encoding": "identity", "User-Agent": "WhisperLinkPreview/1.0" },
+    }, resolve);
+    request.on("error", reject);
+  });
+}
+
 async function fetchPage(url) {
+  const signal = AbortSignal.timeout(4500);
   for (let redirects = 0; redirects <= 2; redirects += 1) {
-    const safeUrl = await validateUrl(url.href);
-    const response = await fetch(safeUrl, { redirect: "manual", signal: AbortSignal.timeout(4500), headers: { Accept: "text/html", "User-Agent": "WhisperLinkPreview/1.0" } });
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get("location");
+    const { url: safeUrl, addresses } = await validateUrl(url.href);
+    const response = await requestPage(safeUrl, addresses, signal);
+    if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
+      const location = response.headers.location;
+      response.destroy();
       if (!location || redirects === 2) throw new Error("Preview unavailable.");
       url = new URL(location, safeUrl);
       continue;
     }
-    if (!response.ok || !(response.headers.get("content-type") || "").toLowerCase().includes("text/html")) throw new Error("Preview unavailable.");
-    const reader = response.body?.getReader();
-    if (!reader) throw new Error("Preview unavailable.");
+    if (response.statusCode !== 200 || !(response.headers["content-type"] || "").toLowerCase().includes("text/html") ||
+        !["", "identity"].includes(response.headers["content-encoding"] || "")) {
+      response.destroy();
+      throw new Error("Preview unavailable.");
+    }
     const chunks = [];
     let size = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_HTML_BYTES) { await reader.cancel(); break; }
-      chunks.push(value);
+    for await (const chunk of response) {
+      const remaining = MAX_HTML_BYTES - size;
+      chunks.push(chunk.subarray(0, remaining));
+      size += chunk.length;
+      if (size >= MAX_HTML_BYTES) break;
     }
-    return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString("utf8");
+    return Buffer.concat(chunks).toString("utf8");
   }
   throw new Error("Preview unavailable.");
 }
 
-exports.previewLink = async (req, res) => {
-  let url;
-  try { url = await validateUrl(String(req.body?.url || "")); }
-  catch { return res.status(400).json({ error: "Enter a public web link." }); }
+async function buildPreview(url) {
   const key = url.href;
-  const cached = cache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return res.json(cached.value);
   try {
     const html = await fetchPage(url);
     const title = readMeta(html, "og:title") || html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || url.hostname;
     const description = readMeta(html, "og:description") || readMeta(html, "description");
-    const rawImage = readMeta(html, "og:image");
-    let image = "";
-    if (rawImage) {
-      try { const candidate = new URL(rawImage, url); if (["http:", "https:"].includes(candidate.protocol) && !candidate.username && !candidate.password) image = candidate.href; } catch { /* Invalid preview image is omitted. */ }
-    }
-    const value = { url: key, hostname: url.hostname, title: title.slice(0, 180), description: description.slice(0, 300), image };
-    cache.set(key, { value, expiresAt: Date.now() + CACHE_MS });
-    if (cache.size > 300) cache.delete(cache.keys().next().value);
-    return res.json(value);
+    return { url: key, hostname: url.hostname, title: title.slice(0, 180), description: description.slice(0, 300), image: "" };
   } catch {
-    const value = { url: key, hostname: url.hostname, title: url.hostname, description: "", image: "" };
-    return res.json(value);
+    return { url: key, hostname: url.hostname, title: url.hostname, description: "", image: "" };
   }
+}
+
+exports.previewLink = async (req, res) => {
+  let url;
+  try { url = parseUrl(req.body?.url); }
+  catch { return res.status(400).json({ error: "Enter a public web link." }); }
+  const key = JSON.stringify([String(req.user._id), url.href]);
+  const cached = cache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return res.json(cached.value);
+  if (!inFlight.has(key)) {
+    if (inFlight.size >= 8) return res.status(503).json({ error: "Link previews are busy." });
+    const job = buildPreview(url).then((value) => {
+      cache.delete(key);
+      cache.set(key, { value, expiresAt: Date.now() + CACHE_MS });
+      if (cache.size > 300) cache.delete(cache.keys().next().value);
+      return value;
+    }).finally(() => inFlight.delete(key));
+    inFlight.set(key, job);
+  }
+  return res.json(await inFlight.get(key));
 };

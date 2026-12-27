@@ -8,13 +8,14 @@
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="theme-color" content="#161617" />
+    <meta name="referrer" content="no-referrer" />
     <title>Whisper</title>
     <style>html { background: #f5f7fd; } html.dark { background: #000; }</style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <script>
       let theme = null;
-      try { theme = localStorage.getItem("whisperTheme"); } catch { /* Use the system theme. */ }
+      try { theme = localStorage.getItem("whisperTheme"); } catch {}
       const dark = theme === "dark" || (theme !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
       document.documentElement.classList.toggle("dark", Boolean(dark));
       document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#141416" : "#f5f7fd");

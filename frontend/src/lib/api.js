@@ -1,17 +1,26 @@
 import { API_URL } from "./config";
 import { currentSessionToken, isFirebaseToken, reportUnauthorized, sessionIsInvalid } from "./sessionToken";
 
-// Every failed request becomes an ApiError whose `message` is safe to show the user as-is.
+const reads = new Map();
+
+export function apiRead(path, token, revision) {
+  const key = JSON.stringify([token, path, revision]);
+  if (!reads.has(key)) {
+    reads.set(key, apiFetch(path, { token }).finally(() => reads.delete(key)));
+  }
+  return reads.get(key);
+}
+
 export class ApiError extends Error {
-  constructor(message, { status = 0, code = "unknown" } = {}) {
+  constructor(message, { status = 0, code = "unknown", retryAfterMs = 0 } = {}) {
     super(message);
     this.name = "ApiError";
-    this.status = status; // HTTP status, or 0 when we never got a response
-    this.code = code; // "network" | "offline" | "timeout" | "http"
+    this.status = status;
+    this.code = code;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
-// For media responses, apply the same refresh and single retry as JSON requests.
 export async function authenticatedFetch(url, { token, signal } = {}) {
   let activeToken = token;
   try {
@@ -31,7 +40,6 @@ export async function authenticatedFetch(url, { token, signal } = {}) {
   }
 }
 
-// Render's free tier can take a while to wake up, so be generous.
 const TIMEOUT_MS = 30000;
 
 const messageForStatus = (status) => {
@@ -46,16 +54,36 @@ const messageForStatus = (status) => {
   return "Something went wrong. Please try again.";
 };
 
-/**
- * Small fetch wrapper used by the whole app.
- *  - sends/parses JSON
- *  - prefers the server's own error message, falls back to a friendly one
- *  - handles offline, network failure and timeout
- *  - on 401 for a signed-in request, tells the app the session expired
- */
-export async function apiFetch(path, { method = "GET", token, body, timeout = TIMEOUT_MS } = {}) {
+function uploadRequest(url, method, bearer, body, signal, report) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    const abort = () => request.abort();
+    if (signal.aborted) return reject(new DOMException("Upload cancelled", "AbortError"));
+    signal.addEventListener("abort", abort, { once: true });
+    request.open(method, url);
+    request.setRequestHeader("Content-Type", "application/octet-stream");
+    if (bearer) request.setRequestHeader("Authorization", `Bearer ${bearer}`);
+    request.upload.onprogress = (event) => { if (event.lengthComputable) report(event.loaded, event.total); };
+    request.onload = () => {
+      if (!request.status) { reject(new Error("Upload failed")); return; }
+      const body = [204, 205, 304].includes(request.status) ? null : request.responseText;
+      resolve(new Response(body, {
+        status: request.status, headers: { "Retry-After": request.getResponseHeader("Retry-After") || "" },
+      }));
+    };
+    request.onerror = () => reject(new Error("Upload failed"));
+    request.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));
+    request.onloadend = () => signal.removeEventListener("abort", abort);
+    request.send(body);
+  });
+}
+
+export async function apiFetch(path, { method = "GET", token, body, timeout = TIMEOUT_MS, signal, uploadProgress } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
 
   try {
     let response;
@@ -65,7 +93,9 @@ export async function apiFetch(path, { method = "GET", token, body, timeout = TI
         activeToken = await currentSessionToken(token);
         if (!activeToken) { reportUnauthorized(token); throw new ApiError("Your session has expired. Please sign in again.", { status: 401, code: "http" }); }
       }
-      const request = (bearer) => fetch(`${API_URL}${path}`, {
+      const request = (bearer) => uploadProgress
+        ? uploadRequest(`${API_URL}${path}`, method, bearer, body, controller.signal, uploadProgress)
+        : fetch(`${API_URL}${path}`, {
         method,
         signal: controller.signal,
         headers: {
@@ -98,15 +128,19 @@ export async function apiFetch(path, { method = "GET", token, body, timeout = TI
     try {
       data = await response.json();
     } catch {
-      /* empty or non-JSON body */
+      /* empty */
     }
 
     if (!response.ok) {
       if (response.status === 401 && token) reportUnauthorized(activeToken, token);
-      throw new ApiError(data?.error || messageForStatus(response.status), { status: response.status, code: "http" });
+      const retryAfter = response.headers.get("Retry-After");
+      const delay = retryAfter ? (/^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now()) : 0;
+      const retryAfterMs = Number.isFinite(delay) ? Math.max(0, Math.min(delay, 300000)) : 0;
+      throw new ApiError(data?.error || messageForStatus(response.status), { status: response.status, code: "http", retryAfterMs });
     }
     return data;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
   }
 }
