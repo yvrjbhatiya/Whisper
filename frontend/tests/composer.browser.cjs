@@ -1,0 +1,250 @@
+const assert = require("node:assert/strict");
+const { createServer } = require("vite");
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright-core");
+
+function mockAndroid() {
+  window.CapacitorCustomPlatform = { name: "android" };
+  window.keyboardEvents = {};
+  window.Capacitor = {
+    PluginHeaders: [{ name: "Keyboard", methods: ["show", "hide", "addListener", "removeListener"]
+      .map(name => ({ name, rtype: name === "addListener" ? "callback" : "promise" })) }],
+    nativePromise: async () => {},
+    nativeCallback(plugin, method, options, callback) {
+      window.keyboardEvents[options.eventName] = callback;
+      return options.eventName;
+    },
+  };
+}
+
+async function exercise(browser, url, width, height, ime, dark, reduce) {
+  const page = await browser.newPage({
+    viewport: { width, height }, isMobile: width < 1000, hasTouch: width < 1000,
+    reducedMotion: reduce ? "reduce" : "no-preference",
+  });
+  page.setDefaultTimeout(8000);
+  const snapshot = async (label) => {
+    if (process.env.COMPOSER_SCREENSHOTS) await page.locator(".composer").screenshot({ path: process.env.COMPOSER_SCREENSHOTS + "/" + label + width + ".png" });
+  };
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  if (width === 390) await page.addInitScript(mockAndroid);
+  await page.goto(url, { timeout: 45000 });
+  await page.evaluate(enabled => document.documentElement.classList.toggle("dark", enabled), dark);
+  const field = page.getByLabel("Message", { exact: true });
+  const click = name => page.getByRole("button", { name, exact: true }).click();
+  const timeline = page.locator(".message-timeline");
+  const slot = page.locator(".composer-slot");
+  const space = () => slot.evaluate(el => el.clientHeight);
+  const top = () => field.evaluate(el => el.getBoundingClientRect().top);
+  const gap = () => timeline.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const event = name => page.evaluate(([type, keyboardHeight]) => {
+    window.keyboardEvents?.["keyboard" + type]?.({ keyboardHeight });
+  }, [name, ime]);
+  const resize = async (show, stale = false) => {
+    if (!ime) return;
+    await event(show ? "WillShow" : "WillHide");
+    if (stale) await event("DidHide");
+    await page.setViewportSize({ width, height: show ? height - ime : height });
+    await event(show ? "DidShow" : "DidHide");
+  };
+  const settle = () => slot.evaluate(async el => {
+    await new Promise(requestAnimationFrame);
+    await Promise.allSettled(el.getAnimations({ subtree: true }).map(animation => animation.finished));
+    await new Promise(requestAnimationFrame);
+  });
+  await field.waitFor();
+  await settle();
+  assert.equal(await space(), 0);
+  await field.fill("abcDEFghi");
+  await field.evaluate(el => el.setSelectionRange(3, 6));
+  await resize(true);
+  await settle();
+  const anchor = await top();
+  await click("Insert emoji");
+  if (ime) assert.equal(await space(), 0);
+  await resize(false);
+  const search = page.locator(".emoji-search input");
+  await page.locator(".epr-category-nav").waitFor();
+  await settle();
+  if (ime) assert.ok(Math.abs(anchor - await top()) < 2);
+  assert.ok(Math.abs(await gap()) < 3);
+  assert.equal(await search.count(), 0);
+  await snapshot("grid");
+  await click("Search emoji and stickers");
+  await search.waitFor();
+  assert.equal(await search.evaluate(el => el === document.activeElement), true);
+  await search.fill("smile");
+  await resize(true);
+  const results = page.locator(".emoji-results");
+  await results.locator("button").first().waitFor();
+  assert.equal(await results.locator("div").first().evaluate(el => getComputedStyle(el).animationName), reduce ? "none" : "emoji-matches-in");
+  await settle();
+  assert.ok(await space() <= 120);
+  assert.ok(await results.evaluate(el => el.clientHeight >= 48 && el.scrollHeight === el.clientHeight));
+  assert.equal(await results.evaluate(el => new Set(Array.from(el.querySelectorAll("button"), b => b.offsetTop)).size), 1);
+  assert.ok(await results.evaluate(el => el.scrollWidth > el.clientWidth));
+  await results.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  await settle();
+  await search.fill("apple");
+  await results.getByRole("button", {name: /Insert red apple/i}).waitFor();
+  assert.equal(await results.evaluate(el => el.scrollLeft), 0);
+  await search.fill("smile");
+  await results.getByRole("button", { name: "Send 😀 sticker" }).waitFor();
+  await settle();
+  await snapshot("find");
+  await results.locator("button").first().click();
+  await resize(false);
+  await settle();
+  assert.match(await field.inputValue(), /^abc.+ghi$/);
+  await click("Back to picker");
+  await click("Backspace");
+  assert.equal(await field.inputValue(), "abcghi");
+  await click("GIF");
+  await page.getByText("Choose GIFs").waitFor();
+  await click("Stickers");
+  await click("Send 😀 sticker");
+  assert.equal(await field.inputValue(), "abcghi");
+  await click("Search emoji and stickers");
+  await search.fill("heart");
+  await click("Send ❤️ sticker");
+  assert.equal(await page.evaluate(() => window.__whisperCloseComposerPicker()), true);
+  await page.getByRole("button", { name: "Send 😀 sticker" }).waitFor();
+  await click("Open attachments");
+  await click("Insert emoji");
+  await settle();
+  await click("Show keyboard");
+  if (ime) assert.equal(await space(), ime);
+  await resize(true, true);
+  await settle();
+  assert.equal(await space(), 0);
+  assert.equal(await field.evaluate(el => el === document.activeElement), true);
+  if (ime) {
+    await click("Open attachments");
+    await resize(false);
+    await settle();
+    assert.equal(await space(), ime);
+    await click("Open attachments");
+    assert.equal(await field.evaluate(el => el === document.activeElement), true);
+    await resize(true);
+    await settle();
+    assert.equal(await space(), 0);
+  }
+  await resize(false);
+  await field.fill("One\nTwo\nThree");
+  await click("Insert emoji");
+  await click("Send message");
+  assert.equal(await field.inputValue(), "");
+  assert.equal(await page.evaluate(() => window.__whisperCloseComposerPicker()), true);
+  await settle();
+  const touch = width === 390 ? await page.context().newCDPSession(page) : null;
+  const pull = async (distance) => {
+    const box = await slot.locator(".composer-grip").boundingBox();
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const height = await space();
+    if (touch) {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (let i = 1; i <= 4; i++) {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + distance * i / 4 }] });
+      }
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y + distance, { steps: 4 });
+    }
+    assert.ok(Math.abs(await space() - (height - distance)) < 2);
+    if (touch) await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    else await page.mouse.up();
+    await settle();
+  };
+  for (const toggle of ["Open attachments", "Insert emoji"]) {
+    await click(toggle);
+    await settle();
+    const height = await space();
+    await pull(12);
+    assert.equal(await space(), height);
+    await pull(80);
+    assert.equal(await space(), 0);
+  }
+  await timeline.evaluate(el => { el.scrollTop -= 1800; });
+  await settle();
+  const before = await timeline.evaluate(el => el.scrollTop);
+  await click("Open attachments");
+  await settle();
+  await snapshot("attach");
+  assert.ok(Math.abs(before - await timeline.evaluate(el => el.scrollTop)) < 4);
+  await click("Open attachments");
+  await settle();
+  assert.equal(await space(), 0);
+  assert.equal(await field.evaluate(el => el === document.activeElement), false);
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("composer-preview", { detail: { reply: "Hello" } })));
+  await page.getByText("Replying to: Hello").waitFor();
+  await field.fill("Reply");
+  await click("Send message");
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("composer-preview", { detail: { edit: "Hello" } })));
+  await page.getByText("Editing message").waitFor();
+  await field.fill("Edited");
+  await click("Save edit");
+  await field.fill("Draft");
+  for (const name of ["Gallery", "Camera"]) {
+    await click("Open attachments");
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), click(name)]);
+    await chooser.setFiles([]);
+    await settle();
+    assert.equal(await space(), 0);
+    assert.equal(await field.inputValue(), "Draft");
+  }
+  if (width === 390) {
+    await click("Open attachments");
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), click("Gallery")]);
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#2365cc";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL().split(",")[1];
+    });
+    await chooser.setFiles({ name: "sample.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    await click("Send selected media");
+    await click("Open attachments");
+    await page.waitForFunction(() => document.querySelector(".composer-slot canvas")?.getContext("2d").getImageData(50, 50, 1, 1).data[3] === 255);
+    await click("Select recent photo sample.png");
+    await click("Close media preview");
+    assert.equal(await field.inputValue(), "Draft");
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log(`Composer checks passed at ${width} × ${height}`);
+}
+
+async function run() {
+  const server = await createServer({
+    server: { host: "127.0.0.1", port: 0, hmr: false },
+    plugins: [{
+      name: "composer-test",
+      configureServer(vite) {
+        vite.middlewares.use(async (req, res, next) => {
+          if (!req.url.startsWith("/fixture.html")) return next();
+          res.setHeader("content-type", "text/html");
+          res.end(await vite.transformIndexHtml(req.url, '<html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/timeline.browser.jsx"></script></body></html>'));
+        });
+      },
+    }],
+  });
+  let browser;
+  try {
+    await server.listen();
+    browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+    const url = server.resolvedUrls.local[0] + "fixture.html?composer";
+    for (const config of [[390, 810, 345, true, false], [320, 620, 230, false, true],
+      [800, 360, 0, true, false], [1280, 780, 0, false, false]]) {
+      await exercise(browser, url, ...config);
+    }
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });

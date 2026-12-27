@@ -17,6 +17,26 @@ function offlineShell() {
   }
 }
 
+const localBackend = {
+  target: 'http://127.0.0.1:5000',
+  changeOrigin: true,
+  configure(proxy) {
+    const forwardSameOrigin = (outgoing, incoming) => {
+      const origin = incoming.headers.origin
+      const host = incoming.headers.host
+      if (host && origin === `http://${host}`) outgoing.removeHeader('origin')
+    }
+    proxy.on('proxyReq', forwardSameOrigin)
+    proxy.on('proxyReqWs', forwardSameOrigin)
+  },
+}
+
 export default defineConfig({
   plugins: [react(), offlineShell()],
+  server: {
+    proxy: {
+      '/api': localBackend,
+      '/socket.io': { ...localBackend, ws: true },
+    },
+  },
 })

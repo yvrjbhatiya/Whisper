@@ -143,7 +143,17 @@ exports.login = async (req, res) => {
       }
     }
     res.json({ token: await createSession(user), user: publicUser(user) });
-  } catch { res.status(500).json({ error: "Could not sign in." }); }
+  } catch (error) {
+    if (error.code === "FIREBASE_ADMIN_UNCONFIGURED") {
+      console.error("Firebase login unavailable. Set FIREBASE_SERVICE_ACCOUNT_JSON in the backend environment.");
+      const message = process.env.NODE_ENV === "production"
+        ? "Sign in is temporarily unavailable. Please try again."
+        : "Firebase sign-in requires FIREBASE_SERVICE_ACCOUNT_JSON in the backend environment.";
+      return res.status(503).json({ error: message });
+    }
+    logError("Login failed", error);
+    return res.status(500).json({ error: "Could not sign in." });
+  }
 };
 
 exports.firebaseSignup = async (req, res) => {

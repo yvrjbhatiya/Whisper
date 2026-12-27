@@ -48,6 +48,8 @@ MONGO=mongodb://127.0.0.1:27017/whisper
 PORT=5000
 ```
 
+For Firebase-linked accounts, set `FIREBASE_SERVICE_ACCOUNT_JSON` in `backend/.env` using the service account for the same Firebase project configured in the frontend. Keep this credential server-side and out of Git.
+
 Install the backend dependencies and start the server:
 
 ```bash
@@ -60,13 +62,7 @@ The backend runs on `http://localhost:5000` by default.
 
 ### 3. Configure and run the frontend
 
-Open a second terminal. From the project root, create `frontend/.env` with the local backend URL:
-
-```env
-VITE_API_URL=http://localhost:5000
-```
-
-Then install and start the frontend:
+Open a second terminal. From the project root, install and start the frontend:
 
 ```bash
 cd frontend
@@ -75,6 +71,9 @@ npm run dev
 ```
 
 Vite will print the local address to open in your browser (normally `http://localhost:5173`).
+The dev server proxies API and Socket.IO traffic to the backend on port 5000 by default.
+For mobile testing on the same Wi-Fi, run `npm run dev -- --host 0.0.0.0` and open the Network URL printed by Vite on your phone.
+Leave `VITE_API_URL` unset to use the proxy. If you set it to a deployed backend, add the exact frontend origin to that backend's `WHISPER_ALLOWED_ORIGINS` and restart the backend.
 
 ## Available scripts
 

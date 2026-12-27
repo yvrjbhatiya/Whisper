@@ -1,4 +1,9 @@
-import { useState, useEffect, useRef, useCallback, useMemo, memo } from "react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import HomeFilterPager from "../utility/HomeFilterPager";
+import MotionPanel from "../utility/MotionPanel";
+import { AnimatePresence } from "framer-motion";
+import { animateInteraction, motionAllowed } from "../lib/motion";
+import { useState, useLayoutEffect, useEffect, useRef, useCallback, useMemo, memo } from "react";
 import PropTypes from "prop-types";
 import { Capacitor } from "@capacitor/core";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
@@ -105,7 +110,18 @@ const writeCache = (key, value) => {
   }
 };
 
-const ConversationRow = memo(function ConversationRow({ room, preview, selected, actions }) {
+function CountBadge({ count, className }) {
+  const ref = useRef(null);
+  const previous = useRef(count);
+  useLayoutEffect(() => {
+    if (count && count !== previous.current)
+      animateInteraction(ref.current, [{ scale: ".94", opacity: .7 }, { scale: "1", opacity: 1 }], 150);
+    previous.current = count;
+  }, [count]);
+  return count > 0 ? <span ref={ref} className={className}>{count > 99 ? "99+" : count}</span> : null;
+}
+
+const ConversationRow = memo(function ConversationRow({ room, preview, selected, actions, virtualIndex, start, measure, last }) {
   const direct = isDirectRoom(room);
   const subtitle = room.kicked
     ? "You were removed from this group"
@@ -121,7 +137,9 @@ const ConversationRow = memo(function ConversationRow({ room, preview, selected,
       : "";
 
   return (
-    <li className="conversation-row">
+    <li data-room={room.name} ref={measure} data-index={virtualIndex}
+      className={measure ? `home-chat-window-row ${last ? "" : "pb-1.5"}` : "conversation-row"}
+      style={measure ? { transform: `translateY(${start}px)` } : undefined}>
       <button
         type="button"
         data-chat-selection-row="home"
@@ -184,19 +202,54 @@ const ConversationRow = memo(function ConversationRow({ room, preview, selected,
                 )}
               </span>
             )}
-            {(room.unreadCount || 0) > 0 && (
-              <span className="grid h-5 min-w-5 place-items-center rounded-full bg-iris-600 px-1 text-[0.6875rem] font-bold text-ink-950">
-                {room.unreadCount > 99
-                  ? "99+"
-                  : room.unreadCount}
-              </span>
-            )}
+            <CountBadge count={room.unreadCount || 0} className="grid h-5 min-w-5 place-items-center rounded-full bg-iris-600 px-1 text-[0.6875rem] font-bold text-ink-950" />
           </span>
         </span>
       </button>
     </li>
   );
 });
+
+function HomeConversationList({ rooms, previews, selected, actions, scrollRef, listRef, initialScroll }) {
+  const windowed = rooms.length > 50;
+  const [focused, setFocused] = useState(null);
+  const focusedIndex = focused ? rooms.findIndex((room) => room.name === focused) : -1;
+  const virtualizer = useVirtualizer({
+    enabled: windowed,
+    count: rooms.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 74,
+    initialOffset: initialScroll,
+    getItemKey: useCallback((index) => rooms[index].name, [rooms]),
+    overscan: 6,
+    rangeExtractor: useCallback((range) => {
+      const indexes = defaultRangeExtractor(range);
+      if (focusedIndex >= 0 && !indexes.includes(focusedIndex)) indexes.push(focusedIndex);
+      return indexes;
+    }, [focusedIndex]),
+  });
+
+  return (
+    <ul ref={listRef} className={windowed ? "relative [overflow-anchor:none]" : "space-y-1.5"}
+      style={windowed ? { height: virtualizer.getTotalSize() } : undefined}
+      onFocusCapture={(event) => {
+        if (windowed) setFocused(event.target.closest("[data-room]")?.dataset.room);
+      }}
+      onBlurCapture={(event) => {
+        if (windowed && !event.currentTarget.contains(event.relatedTarget)) setFocused(null);
+      }}>
+      {windowed ? virtualizer.getVirtualItems().map(({ index, start, key }) => {
+        const room = rooms[index];
+        return <ConversationRow key={key} room={room} preview={previews[room.name]} actions={actions}
+          selected={selected.has(room.name)} start={start} virtualIndex={index} last={index === rooms.length - 1}
+          measure={virtualizer.measureElement} />;
+      }) : rooms.map((room) => (
+        <ConversationRow key={room.name} room={room} preview={previews[room.name]}
+          selected={selected.has(room.name)} actions={actions} />
+      ))}
+    </ul>
+  );
+}
 
 function Chat({
   user,
@@ -377,6 +430,8 @@ function Chat({
   const historyGenerationRef = useRef(0);
   const pendingChatPreferencesRef = useRef(new Map());
   const receivedMessagesRef = useRef({ sequence: 0, versions: {} });
+  const arrivalHandler = useRef(null);
+  const screenRef = useRef(null);
   const outboxRef = useRef(null);
   const [outboxJobs, setOutboxJobs] = useState([]);
   const localDbRef = useRef(null);
@@ -842,6 +897,7 @@ function Chat({
     };
 
     const onMessage = (message) => {
+      if (String(message?.userId) !== String(user?.id)) arrivalHandler.current?.(message?.room, message?._id);
       if (message?.attachment?.id || message?.voice?.id) {
         storageCacheRef.current.files = null;
         storageCacheRef.current.revision++;
@@ -980,6 +1036,7 @@ function Chat({
     const onMessageDelivered = ({ room, messageId, recipientId }) => applyReceipt(room, messageId, "deliveredTo", recipientId);
 
     const onIncomingNotice = (notice) => {
+      if (String(notice?.userId) !== String(user?.id)) arrivalHandler.current?.(notice?.room, notice?.id);
       storageCacheRef.current.files = null;
       storageCacheRef.current.revision++;
       if (notice?.room) historyCacheRef.current.delete(notice.room);
@@ -1295,6 +1352,7 @@ function Chat({
     const listeners = [
       ["message", orSync(onMessage, (message) => {
         if (!message?._id) return;
+        if (String(message.userId) !== String(user?.id)) arrivalHandler.current?.(message.room, message._id);
         pushNotification({
           id: message._id, room: message.room, userId: message.userId, senderName: message.user,
           text: message.text || (message.voice ? "🎤 Voice message" : message.attachment ? "📎 Attachment" : ""),
@@ -2331,12 +2389,12 @@ function Chat({
   };
 
   const handleAndroidBack = useCallback(() => {
-    if (window.__whisperCloseMediaPreview) {
-      window.__whisperCloseMediaPreview();
-    } else if (window.__whisperCloseComposerPicker) {
-      window.__whisperCloseComposerPicker();
-    } else if (window.__whisperCloseConfirmation) {
+    if (window.__whisperCloseConfirmation) {
       window.__whisperCloseConfirmation();
+    } else if (window.__whisperCloseMediaPreview) {
+      window.__whisperCloseMediaPreview();
+    } else if (window.__whisperCloseComposerPicker?.()) {
+      return;
     } else if (window.__whisperCloseMessageDelete) {
       window.__whisperCloseMessageDelete();
     } else if (window.__whisperCloseImagePreview) {
@@ -2674,6 +2732,7 @@ function Chat({
     if (!room?.name) return;
     const preferenceId = JSON.stringify([room.name, key]);
     if (pendingChatPreferencesRef.current.has(preferenceId)) return;
+    if (key === "pinned") captureFilterRows();
     const previousValue = Boolean(room[key]);
     pendingChatPreferencesRef.current.set(preferenceId, { value });
     setPendingChatPreferences((previous) => ({
@@ -2867,6 +2926,9 @@ function Chat({
   const queueOperations = async (entries) => {
     try {
       if (!outboxRef.current) throw new Error("Local message storage is still opening.");
+      for (const { job } of entries) {
+        if (!["edit", "delete", "hide"].includes(job.command.kind)) arrivalHandler.current?.(job.room, job.display._id);
+      }
       await outboxRef.current.enqueue(entries);
       return true;
     } catch (error) {
@@ -3000,13 +3062,15 @@ function Chat({
     messageRequests.filter((request) => request.direction === "incoming")
       .length;
 
-  const homeFilters = [
+  const homeFilters = useMemo(() => [
     { id: "all", label: "All" },
     { id: "unread", label: "Unread" },
     { id: "groups", label: "Groups" },
     ...homeFilterLists.map((list) => ({ id: `list:${list.id}`, label: list.name })),
-    { id: "add", label: "" },
-  ];
+  ], [homeFilterLists]);
+  const pagerFilters = useMemo(() => homeFilters.map(({ id }) => id), [homeFilters]);
+  const homePagerRef = useRef(null);
+  const filterScrollPositions = useMemo(() => ({ account: homeFilterStorageKey, offsets: new Map() }), [homeFilterStorageKey]).offsets;
 
   const saveHomeFilter = (list) => {
     const next = [...homeFilterLists, list];
@@ -3059,31 +3123,52 @@ function Chat({
     window.clearTimeout(filterLongPressTimerRef.current);
   };
 
-  const homeRooms = useMemo(
-    () =>
-      rooms
-        .filter((room) => {
-          if (room.historyCleared) return false;
-          if (homeFilter === "all") return true;
-          if (homeFilter === "unread") return (room.unreadCount || 0) > 0;
-          if (homeFilter === "groups") return !isDirectRoom(room);
-          const listId = homeFilter.startsWith("list:") ? homeFilter.slice(5) : "";
-          const list = homeFilterLists.find((item) => String(item.id) === listId);
-          if (!list) return true;
-          return isDirectRoom(room)
-            ? (list.peopleIds || []).map(String).includes(String(room.peerId))
-            : (list.groupNames || []).includes(room.name);
-        })
-        .sort((a, b) => {
-          if (Boolean(a.pinned) !== Boolean(b.pinned))
-            return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
-          const aAt = new Date(roomPreviews[a.name]?.timestamp || 0).getTime();
-          const bAt = new Date(roomPreviews[b.name]?.timestamp || 0).getTime();
-          return bAt - aAt || (b.unreadCount || 0) - (a.unreadCount || 0);
-        }),
-    [rooms, roomPreviews, homeFilter, homeFilterLists],
-  );
+  const sortedHomeRooms = useMemo(() => rooms.filter((room) => !room.historyCleared).sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned))
+      return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+    const aAt = new Date(roomPreviews[a.name]?.timestamp || 0).getTime();
+    const bAt = new Date(roomPreviews[b.name]?.timestamp || 0).getTime();
+    return bAt - aAt || (b.unreadCount || 0) - (a.unreadCount || 0);
+  }), [rooms, roomPreviews]);
 
+  const getFilterRooms = useCallback((id) => {
+    if (id === "unread") return sortedHomeRooms.filter((room) => room.unreadCount > 0);
+    if (id === "groups") return sortedHomeRooms.filter((room) => !isDirectRoom(room));
+    const list = homeFilterLists.find((item) => `list:${item.id}` === id);
+    if (!list) return sortedHomeRooms;
+    const people = new Set((list.peopleIds || []).map(String));
+    const groups = new Set(list.groupNames || []);
+    return sortedHomeRooms.filter((room) => isDirectRoom(room)
+      ? people.has(String(room.peerId)) : groups.has(room.name));
+  }, [sortedHomeRooms, homeFilterLists]);
+  const homeRooms = useMemo(() => getFilterRooms(homeFilter), [getFilterRooms, homeFilter]);
+
+  const screenKey = homeSearchOpen ? "search" : viewProfileId ? `profile:${viewProfileId}` : showProfile ? "profile" : accountOpen ? `settings:${settingsSection}` : privateRoomPage || currentRoom || "home";
+  const priorScreen = useRef(screenKey);
+  useLayoutEffect(() => {
+    const changed = priorScreen.current !== screenKey;
+    priorScreen.current = screenKey;
+    if (!changed) return undefined;
+    const animation = animateInteraction(screenRef.current, [{ opacity: .82, translate: `${screenKey === "home" ? -3 : 3}px 0` }, { opacity: 1, translate: "0 0" }], 215);
+    return () => animation?.cancel();
+  }, [screenKey]);
+
+  const listRef = useRef(null);
+  const positions = useRef(null);
+  const captureFilterRows = () => {
+    if (!motionAllowed() || homeRooms.length > 40 || !listRef.current) return;
+    positions.current = new Map(Array.from(listRef.current.children, (row) => [row.dataset.room, row.offsetTop]));
+  };
+  useLayoutEffect(() => {
+    const old = positions.current;
+    positions.current = null;
+    if (!old || !listRef.current || listRef.current.childElementCount > 40) return;
+    for (const row of listRef.current.children) {
+      const previous = old.get(row.dataset.room);
+      const dy = previous === undefined ? 3 : Math.max(-12, Math.min(12, previous - row.offsetTop));
+      if (dy) animateInteraction(row, [{ translate: `0 ${dy}px`, opacity: previous === undefined ? .6 : 1 }, { translate: "0 0", opacity: 1 }], 160);
+    }
+  }, [homeRooms]);
   const filterActionList = homeFilterLists.find((list) => `list:${list.id}` === filterActionId);
   const filterActionRooms = rooms.filter((room) => {
     if (room.historyCleared) return false;
@@ -3119,6 +3204,7 @@ function Chat({
     const next = homeFilterLists.filter((list) => list.id !== filterActionList.id);
     setHomeFilterLists(next);
     writeCache(homeFilterStorageKey, next);
+    filterScrollPositions.delete(filterActionId);
     if (homeFilter === filterActionId) setHomeFilter("all");
     setFilterActionId("");
   };
@@ -3366,7 +3452,7 @@ function Chat({
                           <span
                             className={`ml-0.5 block truncate text-xs leading-none ${typingStatus || activePeerOnline ? "font-medium text-iris-600 dark:text-iris-300" : "text-ink-800 dark:text-neutral-400"}`}
                           >
-                            {typingStatus || peerStatus}
+                            {typingStatus ? <span className="motion-typing">{typingStatus}</span> : peerStatus}
                           </span>
                         )}
                       </span>
@@ -3386,7 +3472,7 @@ function Chat({
                         </span>
                         {typingStatus && (
                           <span className="block truncate text-xs text-iris-600 dark:text-iris-300">
-                            {typingStatus}
+                            <span className="motion-typing">{typingStatus}</span>
                           </span>
                         )}
                       </span>
@@ -3450,14 +3536,10 @@ function Chat({
                   >
                     <FiBell size={21} />
 
-                    {notificationBadgeCount > 0 && (
-                      <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[0.5625rem] font-bold text-ink-950">
-                        {Math.min(notificationBadgeCount, 99)}
-                      </span>
-                    )}
+                    <CountBadge count={Math.min(notificationBadgeCount, 99)} className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[0.5625rem] font-bold text-ink-950" />
                   </button>
 
-                  {notificationsOpen && (
+                  <AnimatePresence initial={false}>{notificationsOpen && (
                     <NotificationsPopover
                       tab={notificationTab}
                       setTab={setNotificationTab}
@@ -3475,7 +3557,7 @@ function Chat({
                       }}
                       onClear={clearNotifications}
                     />
-                  )}
+                  )}</AnimatePresence>
                 </div>
 
                 <div className="relative shrink-0" ref={accountRef}>
@@ -3503,15 +3585,15 @@ function Chat({
           )}
         </header>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {!homeSearchOpen &&
+        <div ref={screenRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <AnimatePresence initial={false}>{!homeSearchOpen &&
             currentRoom &&
             chatSearchOpen &&
             !viewProfileId &&
             !showProfile &&
             !accountOpen &&
             !privateRoomPage && (
-              <div className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white page-gutter py-2 dark:border-white/10 dark:bg-coal-raised">
+              <MotionPanel origin="left center" className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white page-gutter py-2 dark:border-white/10 dark:bg-coal-raised">
                 <FiSearch
                   size={17}
                   className="text-ink-500 dark:text-neutral-300"
@@ -3541,8 +3623,8 @@ function Chat({
                 >
                   <FiX size={18} />
                 </button>
-              </div>
-            )}
+              </MotionPanel>
+            )}</AnimatePresence>
           {!currentRoom &&
             !viewProfileId &&
             !showProfile &&
@@ -3724,6 +3806,7 @@ function Chat({
           ) : currentRoom ? (
             <>
               <Messages
+                arrivalHandler={arrivalHandler}
                 onSelectionChange={setMessageSelection}
                 selectionActionsRef={messageActionsRef}
                 onCopy={clipboard.copy}
@@ -3888,15 +3971,16 @@ function Chat({
             </>
           ) : (
             <div className="relative flex min-h-0 flex-1">
-              <main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 page-content pb-[calc(var(--safe-bottom)+6.5rem)] dark:bg-coal">
-                <div className="mx-auto max-w-[800px]">
+              <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-fog-50 dark:bg-coal">
+                <div className="page-gutter shrink-0 pt-[var(--page-gutter)]">
+                  <div className="mx-auto max-w-[800px]">
                   <div
                     ref={filterBarRef}
                     className="relative mb-5 flex flex-wrap items-center gap-2"
                     role="tablist"
                     aria-label="Chat filters"
                   >
-                    {homeFilters.map(({ id, label }) => {
+                    {[...homeFilters, { id: "add", label: "" }].map(({ id, label }) => {
                       if (id === "add") {
                         return (
                           <button
@@ -3945,9 +4029,9 @@ function Chat({
                             }
                             tapHaptic();
                             setFilterActionId("");
-                            setHomeFilter(id);
+                            homePagerRef.current?.goTo(id);
                           }}
-                          className={`relative inline-flex min-h-9 max-w-[160px] flex-none items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all sm:px-4 sm:text-[0.8125rem] ${
+                          className={`relative inline-flex min-h-9 max-w-[160px] flex-none items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors duration-[230ms] sm:px-4 sm:text-[0.8125rem] ${
                             selected
                               ? "border-iris-500 bg-iris-500/10 text-iris-700 dark:text-iris-300"
                               : "border-fog-200 bg-white text-ink-600 hover:border-iris-300 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-300"
@@ -3962,8 +4046,8 @@ function Chat({
                         </button>
                       );
                     })}
-                    {filterActionId && (
-                      <div
+                    <AnimatePresence initial={false}>{filterActionId && (
+                      <MotionPanel
                         data-filter-actions="true"
                         role="menu"
                         aria-label={`${filterActionList?.name || ({ all: "All", unread: "Unread", groups: "Groups" }[filterActionId] || "Filter")} actions`}
@@ -3992,11 +4076,23 @@ function Chat({
                             <FiTrash2 size={14} />Delete
                           </button>
                         )}
-                      </div>
-                    )}
+                      </MotionPanel>
+                    )}</AnimatePresence>
                   </div>
 
-                  <section aria-label="Conversations">
+                  </div>
+                </div>
+                <HomeFilterPager ref={homePagerRef} filters={pagerFilters} active={homeFilter} onChange={setHomeFilter}
+                  disabled={Boolean(selectedHomeChatNames.length || filterActionId || homeSearchOpen)}
+                  scrollPositions={filterScrollPositions}
+                  onDragStart={() => {
+                    endHomeLongPress();
+                    return !homeLongPress.current.fired;
+                  }}
+                  renderPage={(id, scrollRef, initialScroll) => {
+                    const pageRooms = id === homeFilter ? homeRooms : getFilterRooms(id);
+                    return (
+                      <div className="page-gutter mx-auto max-w-[calc(800px+var(--page-gutter)+var(--page-gutter))] pb-[calc(var(--safe-bottom)+6.5rem)]">
                     {roomsLoadError && (
                       <p
                         role="status"
@@ -4015,36 +4111,30 @@ function Chat({
                         </button>
                       </p>
                     )}
-                    {homeRooms.length ? (
-                      <ul className="space-y-1.5">
-                        {homeRooms.map((room) => (
-                          <ConversationRow key={room.name} room={room} preview={roomPreviews[room.name]}
-                            selected={selectedHomeChatSet.has(room.name)} actions={homeRowActionsRef} />
-                        ))}
-                      </ul>
-                    ) : (
-                      !roomsLoadError && (
-                        <div className="px-6 py-14 text-center">
-                          <p className="text-sm text-ink-600 dark:text-neutral-400">
-                            {!roomsFetchedRef.current ? "Loading chats…" : homeFilter === "groups"
-                              ? "No groups yet"
-                              : homeFilter === "unread"
-                                ? "No unread chats"
-                                : "No chats yet"}
-                          </p>
-                        </div>
-                      )
+                    {pageRooms.length ? (
+                      <HomeConversationList rooms={pageRooms} previews={roomPreviews} selected={selectedHomeChatSet}
+                        actions={homeRowActionsRef} scrollRef={scrollRef} initialScroll={initialScroll}
+                        listRef={id === homeFilter ? listRef : null} />
+                    ) : !roomsLoadError && (
+                      <div className="px-6 py-14 text-center">
+                        <p className="text-sm text-ink-600 dark:text-neutral-400">
+                          {!roomsFetchedRef.current ? "Loading chats…" : id === "groups"
+                            ? "No groups yet" : id === "unread" ? "No unread chats" : "No chats yet"}
+                        </p>
+                      </div>
                     )}
-                  </section>
-                </div>
+                      </div>
+                    );
+                  }}
+                />
               </main>
               <nav
                 ref={quickActionsRef}
                 aria-label="Quick actions"
                 className="absolute bottom-[calc(var(--safe-bottom)+5rem)] right-7 z-20 sm:right-6"
               >
-                {quickActionsOpen && (
-                  <div className="absolute bottom-full right-0 mb-3 flex flex-col items-center gap-2.5">
+                <AnimatePresence initial={false}>{quickActionsOpen && (
+                  <MotionPanel className="absolute bottom-full right-0 mb-3 flex flex-col items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -4086,8 +4176,8 @@ function Chat({
                     >
                       <FiLogIn size={21} />
                     </button>
-                  </div>
-                )}
+                  </MotionPanel>
+                )}</AnimatePresence>
                 <button
                   type="button"
                   onClick={() => { tapHaptic(); setQuickActionsOpen((open) => !open); }}
@@ -4112,8 +4202,9 @@ function Chat({
         </div>
       </section>
 
+      <AnimatePresence initial={false}>
       {groupMember && (
-        <Modal
+        <Modal key="Modal"
           hideHeader
           hideCloseButton
           title="Member profile"
@@ -4157,14 +4248,14 @@ function Chat({
         </Modal>
       )}
       {showCreate && (
-        <CreatePrivateRoomModal
+        <CreatePrivateRoomModal key="CreatePrivateRoomModal"
           createPrivateRoom={createPrivateRoom}
           onClose={() => setShowCreate(false)}
         />
       )}
 
       {createHomeFilterOpen && (
-        <HomeFilterModal
+        <HomeFilterModal key="HomeFilterModal"
           token={token}
           rooms={rooms}
           viewer={user}
@@ -4174,7 +4265,7 @@ function Chat({
       )}
 
       {showJoinPrivate && (
-        <JoinPrivateRoomModal
+        <JoinPrivateRoomModal key="JoinPrivateRoomModal"
           token={token}
           onJoin={joinPrivateRoomRequest}
           onClose={() => setShowJoinPrivate(false)}
@@ -4182,7 +4273,7 @@ function Chat({
       )}
 
       {showDirectMessage && (
-        <DirectMessageModal
+        <DirectMessageModal key="DirectMessageModal"
           token={token}
           initialUsername={directUsername}
           initialResult={directLookup}
@@ -4191,7 +4282,7 @@ function Chat({
         />
       )}
       {forwardingMessage && (
-        <ForwardMessageModal
+        <ForwardMessageModal key="ForwardMessageModal"
           rooms={rooms}
           busy={forwardBusy}
           onForward={forwardMessage}
@@ -4201,6 +4292,7 @@ function Chat({
         />
       )}
 
+      </AnimatePresence>
       {roomConfirmation && (
         <ConfirmationDialog
           title={

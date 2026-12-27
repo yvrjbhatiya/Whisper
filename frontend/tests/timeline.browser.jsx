@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import useViewportHeight from "../src/lib/useViewportHeight";
+import InputBox from "../src/utility/InputBox";
 import Messages from "../src/utility/Messages";
 import { attachmentLease, cacheAttachment, setAttachmentAccount } from "../src/lib/attachmentCache";
 import { ConfirmationContext } from "../src/lib/confirmation";
@@ -16,27 +18,57 @@ function message(index) {
   };
 }
 
+function ComposerFixture() {
+  const [editing, setEditing] = useState(null);
+  const [replying, setReplying] = useState(null);
+  useEffect(() => {
+    const preview = ({ detail }) => {
+      if (detail.edit) setEditing({ text: detail.edit });
+      if (detail.reply) setReplying({ text: detail.reply });
+    };
+    window.addEventListener("composer-preview", preview);
+    return () => window.removeEventListener("composer-preview", preview);
+  }, []);
+  return <ConfirmationContext.Provider value={async () => true}>
+    <InputBox currentRoom="fixture" clipboard={{}} onSendMessage={() => true} onSendMedia={() => true}
+      editing={editing} onSubmitEdit={() => true} onCancelEdit={() => setEditing(null)}
+      replying={replying} onCancelReply={() => setReplying(null)} />
+  </ConfirmationContext.Provider>;
+}
+
 function Fixture() {
+  useViewportHeight();
+  const arrivalHandler = useRef(null);
   const [rows, setRows] = useState(() => Array.from({ length: 6000 }, (_, index) => message(index + 100)));
   const [target, setTarget] = useState(null);
   const [older, setOlder] = useState(true);
   useEffect(() => {
     const update = ({ detail }) => {
       if (detail === "append") setRows((previous) => [...previous, message(6100)]);
-      else setTarget(detail);
+      else if (detail === "live") {
+        arrivalHandler.current?.("fixture", "m6101");
+        setRows((previous) => [...previous, message(6101)]);
+      } else if (Number.isInteger(detail?.burst)) {
+        const item = message(detail.burst);
+        arrivalHandler.current?.("fixture", item._id);
+        setRows((previous) => [...previous, item]);
+      } else if (detail === "receipt") {
+        setRows((previous) => previous.map((row) => row._id === "m6101" ? { ...row, readBy: ["peer"] } : row));
+      } else setTarget(detail);
     };
     window.addEventListener("timeline-fixture", update);
     return () => window.removeEventListener("timeline-fixture", update);
   }, []);
   return (
-    <main style={{ height: "100dvh", display: "flex", flexDirection: "column" }}>
-      <Messages messages={rows} user="me" userId="me" currentRoom="fixture"
+    <main className="h-app flex flex-col">
+      <Messages arrivalHandler={arrivalHandler} messages={rows} user="me" userId="me" currentRoom="fixture"
         targetMessageId={target} onTargetReached={() => setTarget(null)}
         hasOlder={older} onLoadOlder={() => {
           setRows((previous) => [...Array.from({ length: 100 }, (_, index) => message(index)), ...previous]);
           setOlder(false);
         }}
       />
+      {new URLSearchParams(location.search).has("composer") && <ComposerFixture />}
     </main>
   );
 }

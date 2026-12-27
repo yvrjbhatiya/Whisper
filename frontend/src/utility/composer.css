@@ -1,0 +1,235 @@
+.composer {
+  --composer-inset: .5rem;
+  --composer-bottom: calc(var(--safe-bottom) + .25rem);
+  padding: .25rem var(--composer-inset) var(--composer-bottom);
+  --composer-ease: cubic-bezier(.4, 0, .2, 1);
+  --composer-open: cubic-bezier(.16, 1, .3, 1);
+  --composer-close: cubic-bezier(.4, 0, 1, 1);
+}
+
+.composer-row {
+  align-items: center;
+}
+
+.composer-pill {
+  padding: 2px;
+}
+
+.composer-pill textarea,
+.emoji-search input {
+  caret-color: rgb(var(--iris-600));
+}
+
+.composer-row > .composer-icons {
+  align-self: flex-end;
+  width: 46px;
+  height: 46px;
+}
+
+.composer-clip svg {
+  transform: rotate(-45deg);
+}
+
+.composer-slot {
+  height: 0;
+  overflow: hidden;
+  overflow-anchor: none;
+  margin-inline: calc(-1 * var(--composer-inset));
+}
+
+.composer-slot[data-expanded="true"] {
+  height: clamp(0px, var(--app-h, 100dvh) - var(--composer-bottom) - var(--panel-offset) - var(--pull, 0px), var(--panel-size));
+}
+
+.composer-slot[data-expanded="true"][data-searching="true"] {
+  height: var(--panel-size);
+}
+
+.composer-panel {
+  height: calc(var(--panel-size) - 4px);
+  margin-top: 4px;
+}
+
+.composer-grip {
+  display: grid;
+  place-items: center;
+  width: 100px;
+  height: 24px;
+  margin: 0 auto -7px;
+  flex-shrink: 0;
+  z-index: 1;
+  cursor: grab;
+  touch-action: none;
+}
+
+.composer-slot[data-dragging="true"] {
+  transition: none !important;
+}
+
+.composer-slot[data-dragging="true"] .composer-grip { cursor: grabbing; }
+
+.composer-slot[data-motion="snap"] {
+  transition: height 165ms var(--composer-open);
+}
+
+.composer-slot[data-motion="open"] {
+  transition: height 200ms var(--composer-open);
+}
+
+.composer-slot[data-motion="close"] {
+  transition: height 165ms var(--composer-close);
+}
+
+.composer-slot[data-motion="open"] .composer-panel {
+  animation: composer-reveal 200ms var(--composer-open);
+}
+
+.composer-slot[data-motion="close"] .composer-panel {
+  transform: translateY(8px);
+  opacity: 0;
+  transition: transform 165ms var(--composer-close), opacity 165ms var(--composer-close);
+}
+
+@keyframes composer-reveal {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+.composer-indicator {
+  transition: transform 140ms var(--composer-ease);
+}
+
+.composer-tabs {
+  padding: 1px 3px 3px;
+  color: #41475c;
+}
+
+.dark .composer-tabs { color: #eff4f6; }
+
+.composer-tabs button {
+  display: grid;
+  place-items: center;
+}
+
+.composer-tabs > button {
+  width: 44px;
+  height: 42px;
+}
+
+.composer-segments {
+  width: 59%;
+  height: 30px;
+}
+
+.composer-segments button + button {
+  border-left: 1px solid rgb(128 140 151 / 30%);
+}
+
+.composer-actions {
+  padding: 13px 0 15px;
+  row-gap: 14px;
+  font-size: clamp(.75rem, 3.3vw, .875rem);
+}
+
+.composer-actions span {
+  width: 68%;
+  max-width: 86px;
+  height: 34px;
+}
+
+.emoji-grid {
+  --emoji-bg: #f5f7fd;
+  --emoji-label: #4b536d;
+}
+
+.dark .emoji-grid {
+  --emoji-bg: #13191c;
+  --emoji-label: #c1c8cd;
+}
+
+.composer-slot .emoji-grid .EmojiPickerReact {
+  --epr-header-padding: 3px 2px;
+  --epr-category-navigation-button-size: clamp(31px, 8.9vw, 37px);
+  --epr-category-label-height: 31px;
+  --epr-category-label-bg-color: var(--emoji-bg);
+  --epr-category-label-text-color: var(--emoji-label);
+  --epr-category-label-padding: 0 10px;
+  --epr-bg-color: var(--emoji-bg);
+  --epr-picker-border-color: transparent;
+  --epr-picker-border-radius: 0px;
+  --epr-highlight-color: rgb(var(--iris-600));
+  --epr-category-icon-active-color: rgb(var(--iris-600));
+  --epr-category-icon-inactive-color: #8b939b;
+  --epr-emoji-variation-indicator-color: #899299;
+  --epr-horizontal-padding: 5px;
+  --epr-emoji-size: clamp(25px, 8vw, 34px);
+  --epr-emoji-padding: clamp(6px, 1.9vw, 9px);
+  border: 0;
+}
+
+.emoji-grid .EmojiPickerReact .epr-header { order: 2; }
+.emoji-grid .EmojiPickerReact .epr-body { overscroll-behavior: contain; scrollbar-width: none; }
+.emoji-grid .EmojiPickerReact .epr-emoji-category-label { font-size: .875rem; backdrop-filter: none; }
+.emoji-grid .EmojiPickerReact .epr-cat-btn {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.emoji-grid .EmojiPickerReact .epr-cat-btn svg { width: 21px; height: 21px; }
+.emoji-grid .EmojiPickerReact .epr-cat-btn[aria-selected="true"] {
+  background: rgb(var(--iris-500) / .13);
+  color: rgb(var(--iris-600));
+}
+
+.composer-slot[data-compact="true"] .composer-tabs > button { height: 36px; }
+.composer-slot[data-search-open="true"] .composer-panel { border-radius: 0; }
+
+.emoji-results {
+  flex: 1;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  font-size: 34px;
+  line-height: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .emoji-results > div { animation: emoji-matches-in 145ms var(--composer-open); }
+}
+
+@keyframes emoji-matches-in {
+  from { opacity: .35; transform: translateX(22px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@media (min-width: 640px) {
+  .composer { --composer-inset: 1rem; }
+}
+
+.composer-icons > svg {
+  grid-area: 1 / 1;
+  transition: transform 110ms var(--composer-ease), opacity 110ms var(--composer-ease);
+}
+
+.composer-icons[data-alternate="true"] > svg:first-of-type,
+.composer-icons[data-alternate="false"] > svg:last-of-type {
+  opacity: 0;
+  transform: scale(.8);
+}
+
+.composer-clip svg {
+  transition: transform 110ms var(--composer-ease), color 110ms var(--composer-ease);
+}
+
+.composer-clip[aria-expanded="true"] svg {
+  transform: rotate(-24deg);
+  color: rgb(var(--iris-600));
+}
+
+.composer button:enabled:active {
+  transition-duration: 90ms;
+}
+
+@media (max-height: 440px) {
+  .composer textarea[aria-label="Message"] { max-height: 80px; }
+}

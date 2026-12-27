@@ -251,6 +251,123 @@ async function startWeb() {
   return { origin: "http://127.0.0.1:" + web.address().port, out };
 }
 
+async function verifyHomePager(origin, db, account, signIn) {
+  await db.collection("rooms").insertMany(Array.from({ length: 120 }, (_, index) => ({
+    roomName: "Pager fixture " + String(index).padStart(3, "0"), members: [account._id], owner: account._id,
+  })));
+  const context = await browser.newContext({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });
+  await context.addInitScript((id) => {
+    const key = "whisperHomeFilters:" + id;
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify([{ id: "empty-fixture", name: "Empty filter", groupNames: [], peopleIds: [] }]));
+  }, String(account._id));
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const tab = (name) => page.getByRole("tab", { name: new RegExp("^" + name) });
+  const activePage = page.locator("[data-filter-page]:not([aria-hidden])");
+  const pager = page.locator(".home-filter-pager");
+  const countPages = () => page.locator("[data-filter-page]").count();
+  const expectTab = async (name) => {
+    await until(async () => (await tab(name).getAttribute("aria-selected")) === "true" && await countPages() === 1,
+      "Filter did not settle on " + name);
+  };
+  const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: x === undefined ? [] : [{ x, y, id: 0 }],
+  });
+  await page.goto(origin);
+  await signIn(page, account);
+  await activePage.locator('[data-room^="Pager fixture"]').first().waitFor({ state: "attached" });
+  await expectTab("All");
+  assert.ok(await activePage.locator("[data-room]").count() < 45, "Long filter mounted too many rows");
+  const y = Math.round((await pager.boundingBox()).y + 100);
+  const pills = await page.getByRole("tablist", { name: "Chat filters" }).boundingBox();
+  await touch("touchStart", 315, y);
+  await touch("touchMove", 266, y);
+  await touch("touchMove", 218, y);
+  await until(async () => {
+    const adjacent = await page.locator('[data-filter-page="unread"]').boundingBox();
+    return adjacent?.x > 0 && adjacent.x < 390;
+  }, "Adjacent filter did not enter the viewport during drag");
+  assert.deepEqual(await page.getByRole("tablist", { name: "Chat filters" }).boundingBox(), pills);
+  await touch("touchMove", 120, y);
+  await touch("touchEnd");
+  await expectTab("Unread");
+
+  await touch("touchStart", 130, y);
+  await touch("touchMove", 154, y);
+  await delay(120);
+  await touch("touchEnd");
+  await expectTab("Unread");
+
+  await tab("Groups").click();
+  await expectTab("Groups");
+  await touch("touchStart", 180, y + 190);
+  for (const dy of [36, 72, 108, 144]) await touch("touchMove", 177, y + 190 - dy);
+  await delay(200);
+  await touch("touchEnd");
+  await until(async () => await activePage.evaluate((node) => node.scrollTop) > 40, "Vertical drag did not scroll");
+  await expectTab("Groups");
+  await delay(180);
+  await activePage.evaluate((node) => { node.scrollTop = 680; });
+  await until(async () => Math.abs(await activePage.evaluate((node) => node.scrollTop) - 680) <= 4, "Groups did not reach saved offset");
+
+  await tab("All").click();
+  await expectTab("All");
+  assert.ok(await activePage.evaluate((node) => node.scrollTop) < 20);
+  await activePage.evaluate((node) => { node.scrollTop = 320; });
+  await tab("Groups").click();
+  await expectTab("Groups");
+  const groupOffset = await activePage.evaluate((node) => node.scrollTop);
+  assert.ok(Math.abs(groupOffset - 680) < 15, "Restored Groups offset: " + groupOffset);
+  await tab("All").click();
+  await expectTab("All");
+  const allOffset = await activePage.evaluate((node) => node.scrollTop);
+  assert.ok(Math.abs(allOffset - 320) < 15, "Restored All offset: " + allOffset);
+
+  await page.evaluate(async () => {
+    const tabs = [...document.querySelectorAll('[data-filter-trigger="true"]')];
+    for (const index of [1, 2, 0, 3]) {
+      tabs[index].click();
+      await new Promise((resolve) => setTimeout(resolve, 28));
+    }
+  });
+  await expectTab("Empty filter");
+  await page.getByText("No chats yet", { exact: true }).waitFor();
+
+  await touch("touchStart", 350, y);
+  await touch("touchMove", 215, y);
+  await touch("touchMove", 75, y);
+  await touch("touchEnd");
+  await expectTab("Empty filter");
+  await touch("touchStart", 10, y);
+  await touch("touchMove", 140, y);
+  await touch("touchMove", 290, y);
+  await touch("touchEnd");
+  await expectTab("Empty filter");
+
+  await tab("Groups").click();
+  await expectTab("Groups");
+  const rowPoint = await activePage.evaluate((node) => {
+    const viewport = node.getBoundingClientRect();
+    const row = [...node.querySelectorAll("button[data-chat-selection-row]")].map((button) => button.getBoundingClientRect())
+      .find((rect) => rect.top >= viewport.top && rect.bottom <= viewport.bottom);
+    return { x: row.left + 20, y: row.top + 20 };
+  });
+  await page.mouse.click(rowPoint.x, rowPoint.y, { button: "right" });
+  assert.equal(await pager.getAttribute("data-swipe"), "false");
+  await page.evaluate(() => window.dispatchEvent(new Event("whisper:backbutton")));
+  await until(async () => await pager.getAttribute("data-swipe") === "true", "Back did not clear selection");
+  await page.getByRole("button", { name: "Search messages and people" }).click();
+  await pager.waitFor({ state: "detached" });
+  await page.evaluate(() => window.dispatchEvent(new Event("whisper:backbutton")));
+  await expectTab("Groups");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await tab("All").click();
+  await expectTab("All");
+  assert.equal(await pager.evaluate((node) => node.getAnimations({ subtree: true }).filter((item) => item.effect?.target?.classList.contains("home-filter-track")).length), 0);
+  await context.close();
+  console.log("Mobile filter touch, snap, independent vertical offsets, long-list virtualization, rapid taps, empty filters, selection, back event and reduced motion passed.");
+}
+
 async function browserJourney(api, { origin, out }, db, [alice, bob, carol]) {
   const build = launch(process.execPath, [path.join(frontend, "node_modules/vite/bin/vite.js"),
     "build", "--outDir", out], { VITE_API_URL: api }, frontend);
@@ -319,6 +436,7 @@ async function browserJourney(api, { origin, out }, db, [alice, bob, carol]) {
   await first.page.getByText(bob.displayName, { exact: true }).first().waitFor();
   assert.equal(await first.page.getByText(pending, { exact: true }).count(), 0);
   assert.equal(await first.page.getByText(alice.displayName, { exact: true }).count(), 0);
+  await verifyHomePager(origin, db, alice, signIn);
   console.log("Production browser sign-in, live messaging, document upload/download, offline reload and outbox drain passed.");
   console.log("Browser logout revoked the bearer and a different account reopened without the previous timeline.");
 }

@@ -1,3 +1,6 @@
+import { AnimatePresence } from "framer-motion";
+import MotionPanel from "./MotionPanel";
+import { animateInteraction, createArrivalQueue, motionAllowed } from "../lib/motion";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { estimateMessageHeight, matchesMessage, timelineKey } from "../lib/timelineView";
@@ -91,9 +94,31 @@ function MessageSender({ name, id, onOpen }) {
   </div>;
 }
 
+function TimelineBubbleRow({ message, mine, arrivals, children, className }) {
+  const ref = useRef(null);
+  const previous = useRef(null);
+  const reactions = (message.reactions || []).map((item) => item.userIds?.length ? `${item.emoji}:${item.userIds.length}` : "").join("|");
+  const status = mine && (message.pendingState || (hasOther(message.readBy, message.userId) ? "read" : hasOther(message.deliveredTo, message.userId) ? "delivered" : "sent"));
+  useLayoutEffect(() => {
+    const row = ref.current;
+    const before = previous.current;
+    previous.current = { status, reactions, deleted: message.deleted };
+    if (!motionAllowed()) return;
+    if (!before && arrivals.take(message._id, performance.now())) {
+      animateInteraction(row.querySelector("[data-message-bubble]"), [{ opacity: .55, translate: "0 3px" }, { opacity: 1, translate: "0 0" }], 130);
+    } else if (before) {
+      if (before.status !== status) animateInteraction(row.querySelector(".message-metadata-position,.message-file-footer,.message-visual-overlay,.message-voice .message-metadata,.message-emoji-pill"), [{ opacity: .45 }, { opacity: 1 }], 120);
+      if (message.deleted && !before.deleted) animateInteraction(row.querySelector(".message-deleted"), [{ opacity: .35 }, { opacity: 1 }], 140);
+      if (before.reactions !== reactions) animateInteraction(row.querySelector(".message-reactions"), [{ scale: ".94", opacity: .6 }, { scale: "1.025", offset: .7 }, { scale: "1", opacity: 1 }], 180);
+    }
+  }, [arrivals, message._id, message.deleted, reactions, status]);
+  return <div ref={ref} data-message-id={message._id} className={className}>{children}</div>;
+}
+
 function Messages({
   messages = [],
   lookupMessages = messages,
+  arrivalHandler,
   user,
   userId,
   isDirect = false,
@@ -247,6 +272,16 @@ function Messages({
   const byId = useMemo(() => new Map((messages === lookupMessages ? messages : [...messages, ...lookupMessages])
     .map((row) => [String(row._id), row])), [messages, lookupMessages]);
   const rowIndices = useMemo(() => new Map(visibleMessages.map((row, index) => [String(row._id), index])), [visibleMessages]);
+  const arrivals = useMemo(createArrivalQueue, []);
+  useLayoutEffect(() => () => arrivals.clear(), [arrivals, currentRoom]);
+  useLayoutEffect(() => {
+    if (!arrivalHandler) return undefined;
+    arrivalHandler.current = (room, id) => {
+      if (id && room === currentRoom && !needle && !rowIndices.has(String(id)) && atBottomRef.current && motionAllowed())
+        arrivals.mark(id, performance.now());
+    };
+    return () => { arrivalHandler.current = null; };
+  }, [arrivalHandler, currentRoom, needle, rowIndices, arrivals]);
   const keyIndices = useMemo(() => new Map(visibleMessages.map((row, index) => [timelineKey(row), index])), [visibleMessages]);
   const voiceIndex = playingVoice ? visibleMessages.findIndex((row) => row.voice?.id === playingVoice) : -1;
   const focusIndex = keyIndices.get(focusedKey) ?? -1;
@@ -272,7 +307,7 @@ function Messages({
     if (el) {
       el.scrollTo({
         top: el.scrollHeight,
-        behavior: smooth ? "smooth" : "auto",
+        behavior: smooth && motionAllowed() ? "smooth" : "auto",
       });
     }
   };
@@ -457,6 +492,7 @@ function Messages({
     const list = listRef.current;
     if (!box || !list) return;
     const next = list.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    if (atBottomRef.current) box.scrollTop = box.scrollHeight;
     if (next === listOffset) return;
     if (!atBottomRef.current && box.scrollTop > 0) box.scrollTop += next - listOffset;
     setListOffset(next);
@@ -629,9 +665,8 @@ function Messages({
               );
 
               return positioned(
-                <div
-                  key={msg._id || `${msg.timestamp}-${i}`}
-                  data-message-id={msg._id}
+                <TimelineBubbleRow
+                  message={msg} mine={mine} arrivals={arrivals}
                   className={`w-full rounded-xl transition-colors duration-500 ${highlightedMessage === String(msg._id) ? "bg-iris-500/15" : ""}`}
                 >
                   {showDay && (
@@ -656,7 +691,7 @@ function Messages({
                         : [...previous, id]);
                       setSelected(null);
                     }}
-                    className={`group flex w-full items-start gap-1.5 ${
+                    className={`motion-selection group flex w-full items-start gap-1.5 ${
                       mine ? "justify-end" : "justify-start"
                     } ${selectedMessageIds.includes(String(msg._id)) ? "bg-iris-500/20 dark:bg-iris-500/20" : ""} ${showDay ? "" : groupedWithPrev ? "message-row--grouped" : "message-row--spaced"}`}
                   >
@@ -825,8 +860,8 @@ function Messages({
                         </div>
                         </SwipeToReply>
                       )}
-                      {!msg.deleted && activeReactions.length > 0 && (
-                        <button
+                      <AnimatePresence initial={false}>{!msg.deleted && activeReactions.length > 0 && (
+                        <MotionPanel as="button" duration={.16}
                           type="button"
                           aria-label={`View message reactions${!isDirect ? `, ${reactionCount} total` : ""}`}
                           aria-haspopup="dialog"
@@ -887,8 +922,8 @@ function Messages({
                               {reactionCount}
                             </span>
                           )}
-                        </button>
-                      )}
+                        </MotionPanel>
+                      )}</AnimatePresence>
                       {quickForward && (
                         <button type="button" aria-label="Forward message" title="Forward" onClick={(event) => { event.stopPropagation(); onForwardMessage(msg); }} className={`absolute top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-fog-100 text-ink-600 dark:bg-coal-raised dark:text-neutral-200 ${mine ? "-left-10" : "-right-10"}`}>
                           <GoShareAndroid size={19} />
@@ -896,7 +931,7 @@ function Messages({
                       )}
                     </div>
                   </div>
-                </div>
+                </TimelineBubbleRow>
               );
             })}
           </div>
@@ -906,19 +941,18 @@ function Messages({
       {search.trim() && <div className="pointer-events-auto absolute right-3 top-3 z-10 flex items-center gap-1 rounded-full border border-fog-200 bg-white/95 px-2 py-1 text-xs shadow-sm backdrop-blur dark:border-white/10 dark:bg-coal-raised/95"><span className="min-w-8 text-center font-medium tabular-nums">{searchResults.length ? `${searchIndex + 1}/${searchResults.length}` : "0/0"}</span><button type="button" disabled={!searchResults.length} onClick={() => moveSearchResult(-1)} aria-label="Previous match" className="grid h-7 w-7 place-items-center rounded-full hover:bg-fog-100 disabled:opacity-40 dark:hover:bg-white/10"><FiChevronUp size={16} /></button><button type="button" disabled={!searchResults.length} onClick={() => moveSearchResult(1)} aria-label="Next match" className="grid h-7 w-7 place-items-center rounded-full hover:bg-fog-100 disabled:opacity-40 dark:hover:bg-white/10"><FiChevronDown size={16} /></button></div>}
       {stickyDate && <div className={`pointer-events-none absolute left-1/2 top-2 z-[5] -translate-x-1/2 rounded-full border border-fog-200 bg-white/90 px-3 py-1 text-[0.6875rem] font-semibold text-ink-600 shadow-sm backdrop-blur transition-opacity duration-300 dark:border-white/10 dark:bg-coal-raised/90 dark:text-neutral-200 ${stickyDateVisible ? "opacity-100" : "opacity-0"}`}>{stickyDate}</div>}
 
-      {!atBottom && (
-        <button
+      <button
+          data-visible={!atBottom} aria-hidden={atBottom} tabIndex={atBottom ? -1 : 0} disabled={atBottom}
           type="button"
           onClick={() => { setUnreadWhileAway(0); scrollToEnd(); }}
           aria-label="Jump to latest message"
-          className="absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 animate-pop items-center gap-2 rounded-full border border-fog-200 bg-white px-4 py-2 text-xs font-bold text-ink-700 transition hover:-translate-y-1 dark:border-white/10 dark:bg-coal-raised dark:text-white"
+          className="motion-latest absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-fog-200 bg-white px-4 py-2 text-xs font-bold text-ink-700 transition hover:-translate-y-1 dark:border-white/10 dark:bg-coal-raised dark:text-white"
         >
           <FiArrowDown size={15} />
           {unreadWhileAway ? `${unreadWhileAway} new` : "Latest messages"}
         </button>
-      )}
 
-      {selected &&
+      <AnimatePresence initial={false}>{selected &&
         (() => {
           const { msg: target, rect, mode } = selected;
           const detailReactions = (detailMessage?.reactions || []).filter(
@@ -957,7 +991,7 @@ function Messages({
           );
 
           return (
-            <div
+            <MotionPanel duration={.18}
               className={`fixed inset-0 z-50 ${mode === "reactions" ? "pointer-events-none" : ""}`}
               role="dialog"
               aria-modal={mode === "reactionDetails" || mode === "picker" ? "true" : undefined}
@@ -1120,7 +1154,7 @@ function Messages({
               ) : (
                 <div
                   data-reaction-picker={mode === "reactions" ? "true" : undefined}
-                  className="pointer-events-auto absolute flex max-w-[calc(100vw-1rem)] animate-pop items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
+                  className="pointer-events-auto absolute flex max-w-[calc(100vw-1rem)] items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
                   style={{
                     top,
                     ...(mode === "reactions" ? { left: Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.left)) } : { right }),
@@ -1181,9 +1215,9 @@ function Messages({
                   ) : null}
                 </div>
               )}
-            </div>
+            </MotionPanel>
           );
-        })()}
+        })()}</AnimatePresence>
       {deleteTarget && <div role="dialog" aria-modal="true" aria-labelledby="delete-message-title" className="fixed inset-0 z-[100] flex items-end justify-center bg-black/55 dialog-inset sm:items-center" onPointerDown={(event) => { if (event.target === event.currentTarget) setDeleteTarget(null); }}>
         <section className="max-h-full w-full max-w-sm overflow-y-auto rounded-3xl bg-white p-4 shadow-2xl sm:p-6 dark:bg-coal-raised"><h2 id="delete-message-title" className="text-lg font-bold">Delete {deleteTarget.bulk ? `${deleteTarget.messages.length} messages` : "message"}?</h2><p className="mt-2 text-sm text-ink-600 dark:text-neutral-300">Choose who these messages are deleted for.</p><div className="mt-4 space-y-2">
           <button type="button" onClick={() => { (deleteTarget.bulk ? deleteTarget.messages : [deleteTarget]).forEach((message) => onHideMessage?.(message)); setDeleteTarget(null); }} className="w-full rounded-xl border border-fog-200 px-4 py-3 text-left text-sm font-semibold hover:bg-fog-100 dark:border-white/10 dark:hover:bg-white/10">Delete for me</button>

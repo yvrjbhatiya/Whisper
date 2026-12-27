@@ -78,19 +78,6 @@ input, textarea, [contenteditable="true"] {
   height: 0;
 }
 
-.picker-panel {
-  animation: whisper-picker-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-
-@keyframes whisper-picker-rise {
-  from { opacity: 0.7; transform: translateY(14px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .picker-panel { animation: none; }
-}
-
 .dark .scroll-thin {
   scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
@@ -468,4 +455,76 @@ input, textarea, [contenteditable="true"] {
 .conversation-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 68px;
+}
+
+.home-filter-pager {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: clip;
+}
+
+.home-filter-pager[data-swipe="true"],
+.home-filter-pager[data-swipe="true"] .home-filter-page { touch-action: pan-y pinch-zoom; }
+.home-filter-pager[data-dragging="true"] { user-select: none; }
+
+.home-filter-track { position: absolute; inset: 0; }
+
+.home-filter-page {
+  position: absolute;
+  inset-block: 0;
+  width: 100%;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+}
+
+.home-chat-window-row {
+  position: absolute;
+  top: 0;
+  width: 100%;
+}
+
+.motion-latest {
+  transition: opacity 140ms ease-out, scale 140ms ease-out, visibility 140ms;
+}
+.motion-latest[data-visible="false"] {
+  opacity: 0;
+  scale: .97;
+  visibility: hidden;
+  pointer-events: none;
+}
+.motion-selection { transition: background-color 110ms ease-out; }
+.message-metadata svg { transition: color 120ms ease-out; }
+
+@media (prefers-reduced-motion: no-preference) {
+  button:enabled:active:not([data-message-bubble], [data-chat-selection-row]) {
+    scale: .975;
+    transition: scale 90ms ease-out;
+  }
+  .motion-typing { animation: whisper-typing 1.35s ease-in-out infinite alternate; }
+  [role="switch"] ~ span { transition-duration: 120ms; }
+  details[open] > p { animation: whisper-icon 150ms ease-out; }
+
+  @supports (interpolate-size: allow-keywords) {
+    details::details-content {
+      interpolate-size: allow-keywords;
+      block-size: 0;
+      overflow: clip;
+      transition: block-size 170ms ease-out, content-visibility 170ms allow-discrete;
+    }
+    details[open]::details-content { block-size: auto; }
+  }
+}
+
+@keyframes whisper-icon {
+  from { opacity: .5; scale: .96; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes whisper-typing {
+  from { opacity: .72; }
+  to { opacity: 1; }
+}
+
+html[data-motion-paused] *, html[data-motion-paused] *::before, html[data-motion-paused] *::after {
+  animation-play-state: paused !important;
 }
