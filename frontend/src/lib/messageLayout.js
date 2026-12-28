@@ -5,7 +5,7 @@ const emoji = /^(?:\p{Regional_Indicator}{2}|[#*0-9]\uFE0F?\u20E3|\p{Extended_Pi
 
 export function standaloneEmojiCount(text) {
   const value = String(text || "").trim();
-  if (!value || !segmenter) return 0;
+  if (!segmenter || !/^[#*0-9\p{Regional_Indicator}\p{Extended_Pictographic}]/u.test(value)) return 0;
   let count = 0;
   for (const { segment } of segmenter.segment(value)) {
     if (!segment.trim()) continue;

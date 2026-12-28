@@ -31,14 +31,14 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
   const [cachedPoster, setCachedPoster] = useState(null);
   const poster = cachedPoster?.id === attachment.id && cachedPoster.accountId === accountId ? cachedPoster.url : "";
   const [aspect, setAspect] = useState(null);
-  const dimensions = aspect?.id === attachment.id ? aspect : attachment;
+  const dimensions = attachment.width > 0 && attachment.height > 0 ? attachment : aspect?.id === attachment.id ? aspect : attachment;
   const ratio = dimensions.width > 0 && dimensions.height > 0 ? dimensions.width / dimensions.height : 0;
   const frameStyle = timeline && {
     width: ratio ? Math.max(112, Math.min(dimensions.width, 320, 340 * ratio)) : 300,
     aspectRatio: ratio || (video ? "16 / 9" : "4 / 3"),
   };
   const rememberSize = (width, height) => {
-    if (timeline && width > 0 && height > 0) setAspect({ id: attachment.id, width, height });
+    if (timeline && !(attachment.width > 0 && attachment.height > 0) && width > 0 && height > 0 && (dimensions.width !== width || dimensions.height !== height)) setAspect({ id: attachment.id, width, height });
   };
   const overlay = imageOverlay && <span className="message-visual-overlay">{imageOverlay}</span>;
   const readingPoster = video || (timeline && !image);
@@ -47,10 +47,12 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
   const [loading, setLoading] = useState(false);
   const [percent, setPercent] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
   const getFile = useCallback((thumbnail, progress) => downloadAttachment(accountId,
     thumbnail ? `${attachment.id}:preview` : attachment.id,
-    (signal) => authenticatedFetch(`${API_URL}/api/messages/attachment/${attachment.id}${thumbnail ? "?preview=1" : ""}`, { signal, token }),
-    progress), [accountId, attachment.id, token]);
+    (signal) => authenticatedFetch(`${API_URL}/api/messages/attachment/${attachment.id}${thumbnail ? "?preview=1" : ""}`, { signal, token: tokenRef.current }),
+    progress), [accountId, attachment.id]);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 

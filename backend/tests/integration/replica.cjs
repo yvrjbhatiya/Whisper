@@ -364,6 +364,21 @@ async function verifyHomePager(origin, db, account, signIn) {
   await tab("All").click();
   await expectTab("All");
   assert.equal(await pager.evaluate((node) => node.getAnimations({ subtree: true }).filter((item) => item.effect?.target?.classList.contains("home-filter-track")).length), 0);
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByText("Appearance", { exact: true }).click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  for (const [mode, dark] of [["Light", false], ["Dark", true], ["System", true]]) {
+    await page.getByRole("button", { name: mode, exact: true }).first().click();
+    await page.waitForFunction(expected => document.documentElement.classList.contains("dark") === expected, dark);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForFunction(() => !document.documentElement.classList.contains("dark"));
+  await page.getByText("Large", { exact: true }).click();
+  await page.waitForFunction(() => getComputedStyle(document.documentElement).fontSize === "19px");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await tab("All").waitFor();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "19px");
+  console.log("Appearance navigation, explicit and system theme changes, and saved text size across reload passed.");
   await context.close();
   console.log("Mobile filter touch, snap, independent vertical offsets, long-list virtualization, rapid taps, empty filters, selection, back event and reduced motion passed.");
 }

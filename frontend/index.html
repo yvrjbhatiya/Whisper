@@ -10,15 +10,19 @@
     <meta name="theme-color" content="#161617" />
     <meta name="referrer" content="no-referrer" />
     <title>Whisper</title>
-    <style>html { background: #f5f7fd; } html.dark { background: #000; }</style>
+    <style>html { background: #f5f7fd; } html.dark { background: #141414; color-scheme: dark; }</style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <script>
       let theme = null;
-      try { theme = localStorage.getItem("whisperTheme"); } catch {}
+      try { theme = localStorage.getItem("whisperThemeMode"); } catch {}
       const dark = theme === "dark" || (theme !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+      try {
+        const size = { small: 14, medium: 17, large: 19 }[localStorage.getItem("whisperFontSize")];
+        if (size) document.documentElement.style.fontSize = size + "px";
+      } catch {}
       document.documentElement.classList.toggle("dark", Boolean(dark));
-      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#141416" : "#f5f7fd");
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#141414" : "#f5f7fd");
     </script>
     <link
       href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=DM+Sans:opsz,wght@9..40,400..700&display=swap"

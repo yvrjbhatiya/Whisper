@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useCallback, useRef } from "react";
+import { lazy, Suspense, useLayoutEffect, useState, useEffect, useCallback, useRef } from "react";
 import { Capacitor, SystemBars, SystemBarsStyle, registerPlugin } from "@capacitor/core";
 import { FiArrowDown, FiDownload } from "react-icons/fi";
 import logo from "./images/logo.svg";
@@ -30,6 +30,7 @@ const revokeRemoteSession = (token) => {
   void fetch(`${API_URL}/api/users/logout`, { method: "POST",
     headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) }).catch(() => {});
 };
+const windowTheme = registerPlugin("WindowTheme");
 const systemFontScalePlugin = registerPlugin("SystemFontScale");
 
 function initialThemeMode() {
@@ -161,7 +162,7 @@ function App() {
   useEffect(() => {
     let active = true;
     const readAndroidFontScale = async () => {
-      if (Capacitor.getPlatform() !== "android") return;
+      if (document.hidden || Capacitor.getPlatform() !== "android") return;
       try {
         const { scale } = await systemFontScalePlugin.getScale();
         if (active && Number.isFinite(scale) && scale > 0) setSystemFontScale(scale);
@@ -245,20 +246,21 @@ function App() {
     return () => window.removeEventListener("whisper:token-refreshed", onToken);
   }, [saveSession]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle("dark", isDarkTheme);
 
     try { localStorage.setItem("whisperTheme", isDarkTheme ? "dark" : "light"); } catch { /* empty */ }
 
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", isDarkTheme ? "#141416" : "#f7f8fc");
+      ?.setAttribute("content", isDarkTheme ? "#141414" : "#f5f7fd");
 
     if (Capacitor.getPlatform() === "android") {
+      windowTheme.setMode({ mode: themeMode }).catch(() => {});
       SystemBars.setStyle({ style: isDarkTheme ? SystemBarsStyle.Dark : SystemBarsStyle.Light })
         .catch(() => console.warn("Couldn't update Android system bar style."));
     }
-  }, [isDarkTheme]);
+  }, [isDarkTheme, themeMode]);
 
   useEffect(() => {
     const onUnauthorized = (event) => {

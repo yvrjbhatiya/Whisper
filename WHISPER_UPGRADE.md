@@ -1,5 +1,43 @@
 # Whisper upgrade roadmap
 
+## UI rendering and Android WebView verification
+
+### Changes and evidence
+
+| Area | Finding and change | Affected files |
+| --- | --- | --- |
+| First paint | The bootstrap used the last resolved theme while Settings used the saved mode. A system-theme change could briefly show the wrong background. Bootstrap now resolves the same preference as React and applies the explicit text size before mounting. The theme metadata and dark launch color match the shell. Android persists the mode for the next activity launch and applies the color to the window and WebView. | `frontend/index.html`, `src/App.jsx`, Android `MainActivity.java`, `WindowThemePlugin.java`, `values-night/colors.xml` |
+| Navigation and live chat | Each screen change faded the whole content tree, including content already available locally. Removed that animation and a second assignment of the room's cached message list. Typing heartbeats now refresh a timer in the room header. Identical presence values retain their state identity. Room changes clean up the typing subscription and timers. | `src/components/Chat.jsx` |
+| Timeline | Visible rows repeatedly formatted their own and neighboring timestamps, including dates with no separator. Reused date/time formatters, compute day labels only at date boundaries, skip grapheme segmentation when text cannot start with an emoji, and reuse unchanged timestamp components. Combined virtual row lookup work and skipped selection scans when the selection is empty. The optimistic identity and history anchoring paths remain in use. | `src/utility/Messages.jsx`, `src/lib/config.js`, `src/lib/messageLayout.js` |
+| Keyboard and viewport | The shell and composer subscribed independently to browser resize signals. The shell now writes changed viewport dimensions before paint and emits one notification per distinct size. The composer consumes that signal alongside the native keyboard events. Android retains its existing resize and inset configuration. | `src/lib/useViewportHeight.js`, `src/lib/useComposerSurface.js` |
+| Filter pager and media | Search or selection could start during a pending filter snap. Disabling the pager now clears an interrupted snap as well as an active drag. Image/video previews retain supplied dimensions when a thumbnail decodes. Renewing a token no longer invalidates the download callback and releases a displayed preview solely because credentials changed. | `src/utility/HomeFilterPager.jsx`, `src/utility/AttachmentMessage.jsx` |
+
+Paths starting with `src/` are relative to `frontend/`. This pass added no runtime dependencies and requires no data migration or backend configuration change.
+
+### Local measurements
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| React Profiler aggregate render duration, 6,000-message timeline, 15 inserts over 90 animation frames, 390 × 800 | 1,340 ms across 56 commits | 581 ms across 58 commits |
+| 95th-percentile animation frame interval in the same run | 83.3 ms | 50.0 ms |
+| Frame interval, 360 px mobile viewport, same burst without the profiler, median / p95 | 16.7 / 100.0 ms | 16.7 / 33.3 ms |
+| Frame interval, 1,280 px desktop viewport, same burst without the profiler, median / p95 | 16.7 / 66.8 ms | 16.7 / 33.4 ms |
+| Formatting 1,000 historical timestamps and day labels, median of three local Node runs | 285 ms | 35 ms |
+
+The browser figures are individual headless Edge development runs on Windows. An intermediate run reached 1,485 ms and a 116.6 ms frame interval, illustrating run-to-run variability. The final run still missed the 16.7 ms frame budget. Aggregate React render duration excludes browser painting. The formatter comparison checked the displayed output of both versions for all 1,000 inputs, normalizing whitespace. None of these figures measure Android GPU frames or network delivery latency. `frontend/tests/timeline.browser.jsx?profile` enables React profiling in the timeline fixture.
+
+### Regression coverage and release limits
+
+- To repeat the 390 px React measurement, run `node tests/composer.browser.cjs --profile-timeline` from `frontend` with `PLAYWRIGHT_MODULE` pointing to Playwright Core and `CHROMIUM_PATH` pointing to a local Chromium or Edge executable. The same command without the flag runs the interaction suite.
+- A repeat with that command recorded 56 commits, 493 ms aggregate React render time and a 33.3 ms p95 frame interval. Slow-network paint continuity, a full visual sweep of custom accent combinations and Android background-to-foreground frame capture remain unmeasured.
+- Timeline and media geometry passed at 320, 360, 390, 430 and 1,280 px, with light/dark themes and font sizes from 14 to 19 px. The 6,000-message fixture preserved the reading anchor on append and prepend, supported jumps, and played no entrance animation on cached rows or receipts. The burst ended with 17 mounted rows at 360 px and 19 at 1,280 px. The IndexedDB fixture passed indexed search and account isolation.
+- Composer interaction checks passed at 390 × 810, 320 × 620, 800 × 360 and 1,280 × 780, including simulated keyboard events, emoji search, draft selection, attachments, multiline input and reply previews. Initial development fixture navigations timed out during module loading. The composer test now uses its own Vite dependency cache and an explicit test entry.
+- Frontend ESLint and 26 Node tests passed, including a new first-paint preference regression in `frontend/tests/themeStartup.test.js`. Unit coverage includes duplicate receipts, offline recovery, history merging, gesture direction and composer geometry.
+- The local MongoDB and production Edge integration passed live sending, idempotent retries, receipts, offline edits, delta reconnect, document transfer, offline reload, outbox draining, logout and account isolation. The mobile pager test passed rapid taps, empty filters, selection, back events, separate vertical offsets, virtualization and reduced motion.
+- The extended `backend/tests/integration/replica.cjs` browser journey opened search and returned to the active filter, navigated to Appearance, switched through light, dark and system modes, followed an emulated system theme change and restored the large font after reload.
+- The production web build and Capacitor sync succeeded. Gradle assembled the debug APK and completed its unit-test target. The Android unit suite contains one example test. All 14 web assets in the APK matched the production output byte for byte. Build warnings included an outdated Browserslist database and a 598 kB minified Chat chunk.
+- Physical Android verification remains open. Check cold launch with a saved theme opposite to the system theme, background return after a system theme change, short and tall keyboards, keyboard-to-panel handoff, status/navigation bars and gestures on a real phone. Android selects its earliest system splash before the activity reads its saved mode. Verify media-heavy scrolling, nested settings/profile navigation and rapid reply/reaction/edit/delete interactions on low-end hardware with a WebView frame trace. No physical-device frame rate, battery measurement or zero-flash result is available.
+
 ## Scope and checkpoint
 
 Keep React, Tailwind CSS, Capacitor, Node.js, Express, MongoDB, Socket.IO and Firebase. Keep the current screens, light and graphite themes, navigation, chat gestures, typography and behavior. The upgrade changes how the existing screens load, store and synchronize data. Preserve direct requests and blocking, room membership and moderation, group activity, pin and mute, notifications, edit/delete/reactions/replies/forwarding, voice and attachments, search, account and device management, and Android update and share flows.

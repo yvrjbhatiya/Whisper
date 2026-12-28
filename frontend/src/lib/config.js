@@ -11,9 +11,12 @@ export function colorFor(name = "") {
 
 export const initials = (name = "") => name.trim().slice(0, 2).toUpperCase() || "?";
 
+const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" });
+
 export function formatTime(ts) {
   const d = new Date(ts);
-  return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+  return Number.isNaN(d.getTime()) ? "Invalid Date" : timeFormat.format(d);
 }
 
 export function dayLabel(ts) {
@@ -23,7 +26,7 @@ export function dayLabel(ts) {
   y.setDate(today.getDate() - 1);
   if (d.toDateString() === today.toDateString()) return "Today";
   if (d.toDateString() === y.toDateString()) return "Yesterday";
-  return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  return Number.isNaN(d.getTime()) ? "Invalid Date" : dayFormat.format(d);
 }
 
 export function formatLastSeen(ts) {

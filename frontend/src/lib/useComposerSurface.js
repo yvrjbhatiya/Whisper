@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Keyboard } from "@capacitor/keyboard";
 import { motionAllowed } from "./motion";
+import { viewportHeight } from "./useViewportHeight";
 import { panelLayout } from "./composerLayout";
 
 const android = Capacitor.getPlatform() === "android";
@@ -25,7 +26,7 @@ export default function useComposerSurface(composer, input, mobile) {
     const view = window.visualViewport;
     if (view && view.scale !== 1) return;
     const width = window.innerWidth;
-    const available = Math.round((view?.height ?? window.innerHeight) - parseFloat(getComputedStyle(composer.current).paddingBottom));
+    const available = Math.round(viewportHeight() - parseFloat(getComputedStyle(composer.current).paddingBottom));
     const m = metrics.current;
     const { mode, panel } = current.current;
     const focused = document.activeElement;
@@ -136,7 +137,6 @@ export default function useComposerSurface(composer, input, mobile) {
   }, [surface, measure, update]);
 
   useLayoutEffect(() => {
-    const viewport = window.visualViewport;
     const m = metrics.current;
     let active = true;
     const onResize = () => measure();
@@ -160,14 +160,12 @@ export default function useComposerSurface(composer, input, mobile) {
     };
     const subscriptions = android ? ["keyboardWillShow", "keyboardDidShow", "keyboardWillHide", "keyboardDidHide"]
       .map((event) => Keyboard.addListener(event, (info) => onKeyboard(event, info?.keyboardHeight))) : [];
-    viewport?.addEventListener("resize", onResize);
-    window.addEventListener("resize", onResize);
+    window.addEventListener("whisper:viewport-resize", onResize);
     window.addEventListener("keydown", onHardwareKey);
 
     return () => {
       active = false;
-      viewport?.removeEventListener("resize", onResize);
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("whisper:viewport-resize", onResize);
       window.removeEventListener("keydown", onHardwareKey);
       subscriptions.forEach((handle) => handle.then((listener) => listener.remove()).catch(() => {}));
     };

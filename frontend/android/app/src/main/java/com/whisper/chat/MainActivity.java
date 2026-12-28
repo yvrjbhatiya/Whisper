@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
+        registerPlugin(WindowThemePlugin.class);
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(MicrophonePermissionPlugin.class);
         registerPlugin(SaveImagePlugin.class);
@@ -19,6 +20,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ChatNotificationPlugin.class);
         registerPlugin(LocalStoragePlugin.class);
         super.onCreate(savedInstanceState);
+        WindowThemePlugin.apply(this);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override

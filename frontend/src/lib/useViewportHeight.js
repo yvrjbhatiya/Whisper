@@ -1,28 +1,33 @@
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
+
+export function viewportHeight() {
+  return Math.round(window.visualViewport?.height ?? window.innerHeight);
+}
 
 export default function useViewportHeight() {
-  useEffect(() => {
-    const vv = window.visualViewport;
+  useLayoutEffect(() => {
+    const view = window.visualViewport;
     const root = document.documentElement;
-
+    let height, width, top;
     const update = () => {
-      const height = vv ? vv.height : window.innerHeight;
-      const top = vv ? vv.offsetTop : 0;
-      root.style.setProperty("--app-h", `${Math.round(height)}px`);
-      root.style.setProperty("--app-top", `${Math.round(top)}px`);
+      const nextHeight = viewportHeight();
+      const nextTop = Math.round(view?.offsetTop || 0);
+      const resized = height !== nextHeight || width !== window.innerWidth;
+      if (height !== nextHeight) root.style.setProperty("--app-h", nextHeight + "px");
+      if (top !== nextTop) root.style.setProperty("--app-top", nextTop + "px");
+      height = nextHeight;
+      width = window.innerWidth;
+      top = nextTop;
+      if (resized) window.dispatchEvent(new Event("whisper:viewport-resize"));
     };
-
     update();
-    vv?.addEventListener("resize", update);
-    vv?.addEventListener("scroll", update);
+    view?.addEventListener("resize", update);
+    view?.addEventListener("scroll", update);
     window.addEventListener("resize", update);
-    window.addEventListener("orientationchange", update);
-
     return () => {
-      vv?.removeEventListener("resize", update);
-      vv?.removeEventListener("scroll", update);
+      view?.removeEventListener("resize", update);
+      view?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
-      window.removeEventListener("orientationchange", update);
       root.style.removeProperty("--app-h");
       root.style.removeProperty("--app-top");
     };

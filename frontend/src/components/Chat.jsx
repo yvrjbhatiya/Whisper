@@ -251,6 +251,79 @@ function HomeConversationList({ rooms, previews, selected, actions, scrollRef, l
   );
 }
 
+function RoomActivity({ currentRoom, userId, direct, peerStatus, activePeerOnline }) {
+  const [typingUsers, setTypingUsers] = useState({});
+  useEffect(() => {
+    const timers = new Map();
+    const remove = (source) => {
+      clearTimeout(timers.get(source));
+      timers.delete(source);
+      setTypingUsers((previous) => {
+        if (!previous[source]) return previous;
+        const next = { ...previous };
+        delete next[source];
+        return next;
+      });
+    };
+    const onTyping = (event) => {
+      if (
+        !event ||
+        event.room !== currentRoom ||
+        !event.source ||
+        !event.userId ||
+        !event.username
+      )
+        return;
+      if (!event.active) return remove(event.source);
+      clearTimeout(timers.get(event.source));
+      setTypingUsers((previous) => previous[event.source]?.userId === event.userId &&
+        previous[event.source]?.username === event.username ? previous : ({
+        ...previous,
+        [event.source]: { userId: event.userId, username: event.username },
+      }));
+      timers.set(
+        event.source,
+        setTimeout(() => remove(event.source), 5000),
+      );
+    };
+    const onDisconnect = () => {
+      timers.forEach(clearTimeout);
+      timers.clear();
+      setTypingUsers({});
+    };
+    socket.on("typing", onTyping);
+    socket.on("disconnect", onDisconnect);
+    return () => {
+      socket.off("typing", onTyping);
+      socket.off("disconnect", onDisconnect);
+      timers.forEach(clearTimeout);
+    };
+  }, [currentRoom]);
+  const typingNames = [
+    ...new Set(
+      Object.values(typingUsers)
+        .filter((entry) => String(entry.userId) !== String(userId))
+        .map((entry) => entry.username),
+    ),
+  ];
+  const typingStatus = typingNames.length
+    ? direct
+      ? "typing…"
+      : typingNames.length === 1
+        ? `${typingNames[0]} is typing…`
+        : `${typingNames.slice(0, 2).join(", ")} are typing…`
+    : "";
+
+  const status = typingStatus || peerStatus;
+  if (!status) return null;
+  const color = typingStatus || activePeerOnline ? "text-iris-600 dark:text-iris-300" : "text-ink-800 dark:text-neutral-400";
+  return (
+    <span className={`block truncate text-xs ${color} ${direct ? "ml-0.5 leading-none" : ""} ${direct && (typingStatus || activePeerOnline) ? "font-medium" : ""}`}>
+      {typingStatus ? <span className="motion-typing">{typingStatus}</span> : peerStatus}
+    </span>
+  );
+}
+
 function Chat({
   user,
   token,
@@ -332,53 +405,6 @@ function Chat({
   const [privateRoomPage, setPrivateRoomPage] = useState("");
   const [presence, setPresence] = useState({});
   const [lastSeen, setLastSeen] = useState({});
-  const [typingUsers, setTypingUsers] = useState({});
-  useEffect(() => {
-    const timers = new Map();
-    const remove = (source) => {
-      clearTimeout(timers.get(source));
-      timers.delete(source);
-      setTypingUsers((previous) => {
-        if (!previous[source]) return previous;
-        const next = { ...previous };
-        delete next[source];
-        return next;
-      });
-    };
-    const onTyping = (event) => {
-      if (
-        !event ||
-        event.room !== currentRoom ||
-        !event.source ||
-        !event.userId ||
-        !event.username
-      )
-        return;
-      if (!event.active) return remove(event.source);
-      clearTimeout(timers.get(event.source));
-      setTypingUsers((previous) => ({
-        ...previous,
-        [event.source]: { userId: event.userId, username: event.username },
-      }));
-      timers.set(
-        event.source,
-        setTimeout(() => remove(event.source), 5000),
-      );
-    };
-    const onDisconnect = () => {
-      timers.forEach(clearTimeout);
-      timers.clear();
-      setTypingUsers({});
-    };
-    setTypingUsers({});
-    socket.on("typing", onTyping);
-    socket.on("disconnect", onDisconnect);
-    return () => {
-      socket.off("typing", onTyping);
-      socket.off("disconnect", onDisconnect);
-      timers.forEach(clearTimeout);
-    };
-  }, [currentRoom]);
   const [notifications, setNotifications] = useState([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationTab, setNotificationTab] = useState("activity");
@@ -431,7 +457,6 @@ function Chat({
   const pendingChatPreferencesRef = useRef(new Map());
   const receivedMessagesRef = useRef({ sequence: 0, versions: {} });
   const arrivalHandler = useRef(null);
-  const screenRef = useRef(null);
   const outboxRef = useRef(null);
   const [outboxJobs, setOutboxJobs] = useState([]);
   const localDbRef = useRef(null);
@@ -1335,9 +1360,9 @@ function Chat({
     };
 
     const onPresence = ({ userId, online, lastSeen: seenAt }) => {
-      setPresence((previous) => ({ ...previous, [userId]: online }));
+      setPresence((previous) => previous[userId] === online ? previous : { ...previous, [userId]: online });
       if (!online && seenAt) {
-        setLastSeen((previous) => ({ ...previous, [userId]: seenAt }));
+        setLastSeen((previous) => previous[userId] === seenAt ? previous : { ...previous, [userId]: seenAt });
       }
     };
 
@@ -1936,7 +1961,6 @@ function Chat({
     const canUseCache = Array.isArray(cachedMessages);
     setLoadingMessages(!canUseCache);
     setHistoryLoadError("");
-    setMessages(cachedMessages?.slice(-40) || []);
     if (localDbRef.current) {
       localDbRef.current.then((store) => Promise.all([
         store.recentMessages(currentRoom, 41), store.readHistoryPage(currentRoom),
@@ -3038,21 +3062,6 @@ function Chat({
     ? lastSeen[String(activeRoom.peerId)] || activeRoom.peerLastSeen
     : null;
   const peerStatus = activePeerOnline ? "online" : formatLastSeen(peerLastSeen);
-  const typingNames = [
-    ...new Set(
-      Object.values(typingUsers)
-        .filter((entry) => String(entry.userId) !== String(user?.id))
-        .map((entry) => entry.username),
-    ),
-  ];
-  const typingStatus = typingNames.length
-    ? activeRoomIsDirect
-      ? "typing…"
-      : typingNames.length === 1
-        ? `${typingNames[0]} is typing…`
-        : `${typingNames.slice(0, 2).join(", ")} are typing…`
-    : "";
-
   const unreadNotifications = notifications.reduce(
     (sum, item) => sum + (item.count || 1),
     0,
@@ -3142,16 +3151,6 @@ function Chat({
       ? people.has(String(room.peerId)) : groups.has(room.name));
   }, [sortedHomeRooms, homeFilterLists]);
   const homeRooms = useMemo(() => getFilterRooms(homeFilter), [getFilterRooms, homeFilter]);
-
-  const screenKey = homeSearchOpen ? "search" : viewProfileId ? `profile:${viewProfileId}` : showProfile ? "profile" : accountOpen ? `settings:${settingsSection}` : privateRoomPage || currentRoom || "home";
-  const priorScreen = useRef(screenKey);
-  useLayoutEffect(() => {
-    const changed = priorScreen.current !== screenKey;
-    priorScreen.current = screenKey;
-    if (!changed) return undefined;
-    const animation = animateInteraction(screenRef.current, [{ opacity: .82, translate: `${screenKey === "home" ? -3 : 3}px 0` }, { opacity: 1, translate: "0 0" }], 215);
-    return () => animation?.cancel();
-  }, [screenKey]);
 
   const listRef = useRef(null);
   const positions = useRef(null);
@@ -3448,13 +3447,7 @@ function Chat({
                             ?.displayName || chatTitle(activeRoom)}
                         </span>
 
-                        {(typingStatus || peerStatus) && (
-                          <span
-                            className={`ml-0.5 block truncate text-xs leading-none ${typingStatus || activePeerOnline ? "font-medium text-iris-600 dark:text-iris-300" : "text-ink-800 dark:text-neutral-400"}`}
-                          >
-                            {typingStatus ? <span className="motion-typing">{typingStatus}</span> : peerStatus}
-                          </span>
-                        )}
+                        <RoomActivity key={currentRoom} direct currentRoom={currentRoom} userId={user?.id} peerStatus={peerStatus} activePeerOnline={activePeerOnline} />
                       </span>
                     </button>
                   ) : activeRoom && !activeRoomIsDirect ? (
@@ -3470,11 +3463,7 @@ function Chat({
                         <span className="block truncate text-sm font-bold tracking-tight text-ink-900 dark:text-white sm:text-base">
                           {chatTitle(activeRoom)}
                         </span>
-                        {typingStatus && (
-                          <span className="block truncate text-xs text-iris-600 dark:text-iris-300">
-                            <span className="motion-typing">{typingStatus}</span>
-                          </span>
-                        )}
+                        <RoomActivity key={currentRoom} currentRoom={currentRoom} userId={user?.id} />
                       </span>
                     </button>
                   ) : (
@@ -3585,7 +3574,7 @@ function Chat({
           )}
         </header>
 
-        <div ref={screenRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <AnimatePresence initial={false}>{!homeSearchOpen &&
             currentRoom &&
             chatSearchOpen &&

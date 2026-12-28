@@ -69,7 +69,7 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
   }, [stage, filters, onChange]);
 
   useLayoutEffect(() => {
-    if (!disabled || !gesture.current) return;
+    if (!disabled) return;
     gesture.current = null;
     setStage(null);
   }, [disabled]);
@@ -147,7 +147,8 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
       drag.x = event.clientX;
     }
     drag.offset = motionAllowed() ? swipeOffset(dx, drag.width, drag.index > 0, drag.index < filters.length - 1) : 0;
-    track.current.style.transform = translate(drag.offset);
+    const transform = translate(drag.offset);
+    if (track.current.style.transform !== transform) track.current.style.transform = transform;
   };
 
   const finish = (event, cancelled = false) => {

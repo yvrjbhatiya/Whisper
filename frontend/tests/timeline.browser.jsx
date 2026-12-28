@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Profiler, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import useViewportHeight from "../src/lib/useViewportHeight";
 import InputBox from "../src/utility/InputBox";
@@ -133,4 +133,9 @@ async function renderLayoutFixture() {
 }
 
 if (new URLSearchParams(location.search).has("layout")) void renderLayoutFixture();
-else createRoot(document.querySelector("#root")).render(<Fixture />);
+else {
+  const profiling = new URLSearchParams(location.search).has("profile");
+  createRoot(document.querySelector("#root")).render(profiling
+    ? <Profiler id="timeline" onRender={(_, phase, duration) => window.dispatchEvent(new CustomEvent("timeline-profile", { detail: { phase, duration } }))}><Fixture /></Profiler>
+    : <Fixture />);
+}

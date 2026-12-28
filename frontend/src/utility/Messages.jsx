@@ -1,7 +1,7 @@
 import { AnimatePresence } from "framer-motion";
 import MotionPanel from "./MotionPanel";
 import { animateInteraction, createArrivalQueue, motionAllowed } from "../lib/motion";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { estimateMessageHeight, matchesMessage, timelineKey } from "../lib/timelineView";
 import { Capacitor } from "@capacitor/core";
@@ -69,11 +69,11 @@ function Ticks({ msg }) {
   );
 }
 
-function MessageTimestamp({ msg, mine }) {
+const MessageTimestamp = memo(function MessageTimestamp({ msg, mine }) {
   return <span className="message-metadata">
     {msg.edited && "Edited · "}{formatTime(msg.timestamp)}{mine && <Ticks msg={msg} />}
   </span>;
-}
+});
 
 function MessageBody({ timestamp, children }) {
   return <div className="message-body">
@@ -183,7 +183,7 @@ function Messages({
   const onVoicePlayback = useCallback((id, active) => {
     setPlayingVoice((previous) => active ? id : previous === id ? null : previous);
   }, []);
-  const selectedMessages = useMemo(() => messages.filter((message) => selectedMessageIds.includes(String(message._id))), [messages, selectedMessageIds]);
+  const selectedMessages = useMemo(() => selectedMessageIds.length ? messages.filter((message) => selectedMessageIds.includes(String(message._id))) : [], [messages, selectedMessageIds]);
   useEffect(() => {
     if (!selectedMessages.length) { onSelectionChange?.(null); return undefined; }
     const message = selectedMessages.length === 1 ? selectedMessages[0] : null;
@@ -269,9 +269,23 @@ function Messages({
     ? messages.filter((message) => matchesMessage(message, needle))
     : messages, [messages, needle]);
   const searchResults = needle ? visibleMessages : [];
-  const byId = useMemo(() => new Map((messages === lookupMessages ? messages : [...messages, ...lookupMessages])
-    .map((row) => [String(row._id), row])), [messages, lookupMessages]);
-  const rowIndices = useMemo(() => new Map(visibleMessages.map((row, index) => [String(row._id), index])), [visibleMessages]);
+  const byId = useMemo(() => {
+    const index = new Map();
+    for (const row of messages) index.set(String(row._id), row);
+    if (lookupMessages !== messages) {
+      for (const row of lookupMessages) index.set(String(row._id), row);
+    }
+    return index;
+  }, [messages, lookupMessages]);
+  const { rowIndices, keyIndices } = useMemo(() => {
+    const rowIndices = new Map();
+    const keyIndices = new Map();
+    visibleMessages.forEach((row, index) => {
+      rowIndices.set(String(row._id), index);
+      keyIndices.set(timelineKey(row), index);
+    });
+    return { rowIndices, keyIndices };
+  }, [visibleMessages]);
   const arrivals = useMemo(createArrivalQueue, []);
   useLayoutEffect(() => () => arrivals.clear(), [arrivals, currentRoom]);
   useLayoutEffect(() => {
@@ -282,7 +296,6 @@ function Messages({
     };
     return () => { arrivalHandler.current = null; };
   }, [arrivalHandler, currentRoom, needle, rowIndices, arrivals]);
-  const keyIndices = useMemo(() => new Map(visibleMessages.map((row, index) => [timelineKey(row), index])), [visibleMessages]);
   const voiceIndex = playingVoice ? visibleMessages.findIndex((row) => row.voice?.id === playingVoice) : -1;
   const focusIndex = keyIndices.get(focusedKey) ?? -1;
   const virtualizer = useVirtualizer({
@@ -620,8 +633,10 @@ function Messages({
 
               const prev = visibleMessages[i - 1];
 
-              const currentDay = dayLabel(msg.timestamp);
-              const showDay = !prev || currentDay !== dayLabel(prev.timestamp);
+              const date = new Date(msg.timestamp);
+              const previousDate = prev && new Date(prev.timestamp);
+              const showDay = !previousDate || date.toDateString() !== previousDate.toDateString();
+              const currentDay = showDay ? dayLabel(msg.timestamp) : null;
 
               if (msg.system) return positioned(
                 <div key={msg._id || `${msg.timestamp}-${i}`} data-message-id={msg._id} className="w-full">
@@ -647,7 +662,7 @@ function Messages({
               const groupedWithPrev = sameMediaGroupWithPrev || (
                 !showDay &&
                 sameSender(prev, msg) &&
-                new Date(msg.timestamp).getTime() - new Date(prev.timestamp).getTime() < 5 * 60 * 1000);
+                date - previousDate < 5 * 60 * 1000);
               const hasGroupAvatar = !mine && !isDirect;
               const showSenderInsideBubble = hasGroupAvatar && !groupedWithPrev;
               const sender = showSenderInsideBubble && <MessageSender id={msg.userId} name={senderUsername} onOpen={canOpenProfile ? openProfile : undefined} />;

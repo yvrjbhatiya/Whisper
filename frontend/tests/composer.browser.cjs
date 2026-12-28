@@ -218,8 +218,35 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
   console.log(`Composer checks passed at ${width} × ${height}`);
 }
 
+async function profileTimeline(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+  await page.goto(origin + "fixture.html?profile", { waitUntil: "commit" });
+  await page.locator('[data-message-id="m6099"]').waitFor({ timeout: 120000 });
+  const result = await page.evaluate(async () => {
+    const frames = [];
+    let commits = 0, renderMs = 0, previous;
+    const onRender = ({ detail }) => { commits++; renderMs += detail.duration; };
+    await new Promise(requestAnimationFrame);
+    window.addEventListener("timeline-profile", onRender);
+    for (let frame = 0; frame < 90; frame++) {
+      const now = await new Promise(requestAnimationFrame);
+      if (previous !== undefined) frames.push(now - previous);
+      previous = now;
+      if (frame % 6 === 0) window.dispatchEvent(new CustomEvent("timeline-fixture", { detail: { burst: 6200 + frame } }));
+    }
+    window.removeEventListener("timeline-profile", onRender);
+    frames.sort((a, b) => a - b);
+    return { commits, renderMs, frameP50Ms: frames[44], frameP95Ms: frames[84] };
+  });
+  assert.ok(result.commits > 0);
+  console.log(JSON.stringify(result));
+  await page.close();
+}
+
 async function run() {
   const server = await createServer({
+    optimizeDeps: { entries: ["tests/timeline.browser.jsx"] },
+    cacheDir: "node_modules/.cache/whisper-composer-vite",
     server: { host: "127.0.0.1", port: 0, hmr: false },
     plugins: [{
       name: "composer-test",
@@ -236,6 +263,10 @@ async function run() {
   try {
     await server.listen();
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+    if (process.argv.includes("--profile-timeline")) {
+      await profileTimeline(browser, server.resolvedUrls.local[0]);
+      return;
+    }
     const url = server.resolvedUrls.local[0] + "fixture.html?composer";
     for (const config of [[390, 810, 345, true, false], [320, 620, 230, false, true],
       [800, 360, 0, true, false], [1280, 780, 0, false, false]]) {
