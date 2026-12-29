@@ -159,6 +159,7 @@ function Messages({
   const listRef = useRef(null);
   const [listOffset, setListOffset] = useState(0);
   const atBottomRef = useRef(true);
+  const scrollGeometry = useRef({ height: 0, top: 0, limit: 0 });
   const lastMessageIdRef = useRef(null);
   const stickyTimerRef = useRef(null);
   const onTargetReachedRef = useRef(onTargetReached);
@@ -329,7 +330,13 @@ function Messages({
     const el = boxRef.current;
     if (!el) return;
 
-    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 32;
+    const limit = el.scrollHeight - el.clientHeight;
+    const previous = scrollGeometry.current;
+    const resized = previous.height !== el.clientHeight || previous.limit !== limit;
+    const followedLayout = atBottomRef.current && resized && el.scrollTop >= previous.top - 1;
+    if (followedLayout && limit - el.scrollTop > 1) el.scrollTop = limit;
+    scrollGeometry.current = { height: el.clientHeight, top: el.scrollTop, limit };
+    atBottomRef.current = limit - el.scrollTop <= 32;
     setAtBottom(atBottomRef.current);
     if (atBottomRef.current) setUnreadWhileAway(0);
     else {
@@ -492,7 +499,7 @@ function Messages({
     const el = boxRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (atBottomRef.current) scrollToEnd(false);
+      if (atBottomRef.current && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) > 1) scrollToEnd(false);
     });
 
     observer.observe(el);
@@ -505,7 +512,7 @@ function Messages({
     const list = listRef.current;
     if (!box || !list) return;
     const next = list.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-    if (atBottomRef.current) box.scrollTop = box.scrollHeight;
+    if (atBottomRef.current && box.scrollHeight - box.clientHeight - box.scrollTop > 1) box.scrollTop = box.scrollHeight;
     if (next === listOffset) return;
     if (!atBottomRef.current && box.scrollTop > 0) box.scrollTop += next - listOffset;
     setListOffset(next);

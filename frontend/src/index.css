@@ -3,6 +3,22 @@
 @tailwind components;
 @tailwind utilities;
 
+html[data-navigation] { view-transition-name: none; }
+html[data-navigation] .screen-content { view-transition-name: whisper-screen; }
+html[data-navigation]::view-transition { pointer-events: none; }
+html[data-navigation]::view-transition-old(whisper-screen) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+html[data-navigation]::view-transition-new(whisper-screen) {
+  animation: screen-enter var(--screen-duration) cubic-bezier(.2,.75,.3,1) both;
+  mix-blend-mode: normal;
+}
+html[data-navigation="back"] { --screen-offset: -12px; }
+@keyframes screen-enter {
+  from { opacity: .86; transform: translateX(var(--screen-offset, 12px)); }
+}
+
 :root {
   color-scheme: light;
   --iris-300: 125 211 252;

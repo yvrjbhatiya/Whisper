@@ -233,3 +233,13 @@
 @media (max-height: 440px) {
   .composer textarea[aria-label="Message"] { max-height: 80px; }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion-paused]) .composer-slot[data-expanded="true"] .composer-panel-content:not([hidden]) {
+    animation: composer-content-in 135ms var(--composer-ease);
+  }
+}
+
+@keyframes composer-content-in {
+  from { opacity: .75; transform: translateY(2px); }
+}

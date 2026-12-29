@@ -1,3 +1,4 @@
+import { navigateScreen } from "../lib/screenMotion";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import HomeFilterPager from "../utility/HomeFilterPager";
 import MotionPanel from "../utility/MotionPanel";
@@ -2325,6 +2326,8 @@ function Chat({
       const canUseCache = Array.isArray(cachedMessages);
       setMessages(cachedMessages?.slice(-40) || []);
       setLoadingMessages(!canUseCache);
+      setEditingMessage(null);
+      setReplyingTo(null);
       setHomeSearchOpen(false);
       setCurrentRoom(roomName);
       setShowProfile(false);
@@ -2453,30 +2456,32 @@ function Chat({
         searchKeyboardVisible.current = false;
         document.activeElement?.blur?.();
         Keyboard.hide().catch(() => {});
-      } else setHomeSearchOpen(false);
+      } else navigateScreen("back", () => setHomeSearchOpen(false));
     } else if (groupMember) {
       setGroupMember(null);
     } else if (viewProfileId) {
-      setViewProfileId(null);
+      navigateScreen("back", () => setViewProfileId(null));
     } else if (showJoinPrivate) {
       setShowJoinPrivate(false);
     } else if (showCreate) {
       setShowCreate(false);
     } else if (showProfile) {
-      setShowProfile(false);
+      navigateScreen("back", () => setShowProfile(false));
     } else if (accountOpen) {
-      if (settingsSection) setSettingsSection("");
-      else setAccountOpen(false);
+      if (settingsSection) navigateScreen("back", () => setSettingsSection(""));
+      else navigateScreen("back", () => setAccountOpen(false));
     } else if (privateRoomPage) {
-      setPrivateRoomPage("");
+      navigateScreen("back", () => setPrivateRoomPage(""));
     } else if (chatSearchOpen) {
       setChatSearchOpen(false);
       setChatSearch("");
     } else if (currentRoom) {
       socket.emit("leaveRoom", currentRoom);
-      setCurrentRoom("");
-      setMessages([]);
-      setPrivateRoomPage("");
+      navigateScreen("back", () => {
+        setCurrentRoom("");
+        setMessages([]);
+        setPrivateRoomPage("");
+      });
     }
   }, [
     clearHistoryTarget,
@@ -2896,7 +2901,7 @@ function Chat({
         homeLongPress.current.fired = false;
         return;
       }
-      if (!selectedHomeChatSet.size) return joinRoom(room);
+      if (!selectedHomeChatSet.size) return navigateScreen("forward", () => joinRoom(room));
       setSelectedHomeChatNames((previous) => previous.includes(room.name)
         ? previous.filter((name) => name !== room.name) : [...previous, room.name]);
     },
@@ -3262,6 +3267,8 @@ function Chat({
     },
   };
 
+  const chatVisible = Boolean(currentRoom && !homeSearchOpen && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage);
+
   return (
     <div className="h-app flex min-h-0 overflow-hidden bg-fog-50 text-ink-900 dark:bg-coal dark:text-neutral-100">
       <section className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden">
@@ -3358,14 +3365,14 @@ function Chat({
               privateRoomPage ? (
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={() => navigateScreen("back", () => {
                     if (viewProfileId) setViewProfileId(null);
                     else if (showProfile) setShowProfile(false);
                     else if (accountOpen && settingsSection)
                       setSettingsSection("");
                     else if (accountOpen) setAccountOpen(false);
                     else setPrivateRoomPage("");
-                  }}
+                  })}
                   aria-label="Back"
                   className="-ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 hover:text-iris-600 active:scale-95 dark:text-neutral-200 dark:hover:bg-white/10 dark:hover:text-iris-300"
                 >
@@ -3374,7 +3381,7 @@ function Chat({
               ) : currentRoom ? (
                 <button
                   type="button"
-                  onClick={leaveRoom}
+                  onClick={() => navigateScreen("back", leaveRoom)}
                   aria-label="Back to chats"
                   title="Back to chats"
                   className="-ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"
@@ -3424,7 +3431,7 @@ function Chat({
                   activeRoomIsDirect && activeRoom?.peerId ? (
                     <button
                       type="button"
-                      onClick={() => setViewProfileId(activeRoom.peerId)}
+                      onClick={() => navigateScreen("forward", () => setViewProfileId(activeRoom.peerId))}
                       title="View profile"
                       className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
                     >
@@ -3453,7 +3460,7 @@ function Chat({
                   ) : activeRoom && !activeRoomIsDirect ? (
                     <button
                       type="button"
-                      onClick={() => openPrivateRoom(activeRoom)}
+                      onClick={() => navigateScreen("forward", () => openPrivateRoom(activeRoom))}
                       title="View group details"
                       className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
                     >
@@ -3552,12 +3559,12 @@ function Chat({
                 <div className="relative shrink-0" ref={accountRef}>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={() => navigateScreen("forward", () => {
                       setHomeSearchOpen(false);
                       setAccountOpen((open) => !open);
                       setShowProfile(false);
                       setSettingsSection("");
-                    }}
+                    })}
                     aria-expanded={accountOpen}
                     aria-label="Account menu"
                     className="flex h-10 items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-white/10 sm:px-2"
@@ -3574,7 +3581,7 @@ function Chat({
           )}
         </header>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="screen-content relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <AnimatePresence initial={false}>{!homeSearchOpen &&
             currentRoom &&
             chatSearchOpen &&
@@ -3623,11 +3630,11 @@ function Chat({
               <div className="shrink-0 bg-fog-50 page-gutter pt-1 pb-2 dark:bg-coal">
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={() => navigateScreen("forward", () => {
                     setHomeSearchOpen(true);
                     searchKeyboardVisible.current =
                       Capacitor.getPlatform() === "android";
-                  }}
+                  })}
                   aria-label="Search messages and people"
                   className="mx-auto flex min-h-12 w-full max-w-[800px] items-center gap-3 rounded-full border border-fog-200 bg-white px-4 text-left text-sm text-ink-500 shadow-sm transition hover:border-iris-300 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-400 sm:text-base"
                 >
@@ -3724,14 +3731,14 @@ function Chat({
               onForward={(message) => {
                 setForwardingMessage(message);
               }}
-              onBack={() => setViewProfileId(null)}
+              onBack={() => navigateScreen("back", () => setViewProfileId(null))}
             />
           ) : showProfile ? (
             <ProfilePage
               user={user}
               token={token}
               onSave={onProfileChange}
-              onBack={() => setShowProfile(false)}
+              onBack={() => navigateScreen("back", () => setShowProfile(false))}
             />
           ) : accountOpen ? (
             <SettingsPage
@@ -3740,7 +3747,7 @@ function Chat({
               rooms={rooms}
               storageCacheRef={storageCacheRef}
               onSave={onProfileChange}
-              onProfile={() => setShowProfile(true)}
+              onProfile={() => navigateScreen("forward", () => setShowProfile(true))}
               onLogout={onLogout}
               toggleTheme={toggleTheme}
               themeMode={themeMode}
@@ -3749,7 +3756,7 @@ function Chat({
               setFontSizeMode={setFontSizeMode}
               onCheckUpdate={onCheckUpdate}
               section={settingsSection}
-              setSection={setSettingsSection}
+              setSection={(section) => navigateScreen(section ? "forward" : "back", () => setSettingsSection(section))}
             />
           ) : privateRoomPage ? (
             <PrivateRoomPage
@@ -3792,173 +3799,7 @@ function Chat({
               }}
               onHideMessage={hideMessage}
             />
-          ) : currentRoom ? (
-            <>
-              <Messages
-                arrivalHandler={arrivalHandler}
-                onSelectionChange={setMessageSelection}
-                selectionActionsRef={messageActionsRef}
-                onCopy={clipboard.copy}
-                messages={timelineRows}
-                lookupMessages={messages}
-                hasOlder={Boolean(searchTerm ? searchPage?.nextCursor : olderCursor)}
-                hasNewer={!searchTerm && Boolean(newerCursor)}
-                loadingPage={searchTerm ? searchLoadingMore : loadingPage}
-                pageError={searchTerm ? searchPageError : pageError}
-                onLoadOlder={searchTerm ? loadOlderMatches : () => loadHistoryPage({ before: olderCursor })}
-                onLoadNewer={() => loadHistoryPage({ after: newerCursor })}
-                onJumpMissing={(id) => {
-                  setChatSearch("");
-                  setSearchMessageTarget({ room: currentRoom, id: String(id) });
-                }}
-                targetMessageId={
-                  searchMessageTarget?.room === currentRoom
-                    ? searchMessageTarget.id
-                    : null
-                }
-                onTargetReached={() => setSearchMessageTarget(null)}
-                search={chatSearch}
-                user={username}
-                userId={user?.id}
-                currentRoom={currentRoom}
-                loading={loadingMessages}
-                canModerateMessages={Boolean(!activeRoomIsDirect && activeRoom?.isAdmin)}
-                loadError={historyLoadError}
-                onRetryLoad={() => retryHistoryRef.current()}
-                onStartEdit={setEditingMessage}
-                onDeleteMessage={deleteMessage}
-                onReply={(message) => {
-                  setReplyingTo(message);
-                  const input = composerInputRef.current;
-                  if (!input) return;
-                  if (
-                    Capacitor.getPlatform() === "android" &&
-                    document.activeElement === input
-                  )
-                    input.blur();
-                  input.focus({ preventScroll: true });
-                  if (Capacitor.getPlatform() === "android")
-                    Keyboard.show().catch(() => {});
-                }}
-                onReact={reactToMessage}
-                onRetryMessage={(message) => outboxRef.current?.retry(message.outboxId).catch((error) => notify.fail(error, "Couldn't retry this operation."))}
-                onDiscardPending={(message) => outboxRef.current?.discard(message.outboxId).catch((error) => notify.fail(error, "Couldn't remove this operation."))}
-                onForwardMessage={(message) => {
-                  setForwardingMessage(message);
-                }}
-                onHideMessage={hideMessage}
-                isDirect={activeRoomIsDirect}
-                profiles={allProfiles}
-                mentionMembers={
-                  activeRoomIsDirect
-                    ? []
-                    : (activeRoom?.memberIds || [])
-                        .map((id) => allProfiles[String(id)])
-                        .filter((member) => member?.username)
-                }
-                onEnsureProfiles={ensureProfiles}
-                onOpenProfile={async (id, profile) => {
-                  if (activeRoomIsDirect) {
-                    setViewProfileId(id);
-                    return;
-                  }
-                  const roomName = currentRoom;
-                  const sequence = ++memberOpenSequenceRef.current;
-                  const memberId = String(id);
-                  try {
-                    const roomDetails =
-                      roomDetailsCacheRef.current.get(roomName) ||
-                      (!(roomDetailsVersionsRef.current.get(roomName) || 0) &&
-                      Array.isArray(activeRoom?.memberIds) &&
-                      Array.isArray(activeRoom?.adminIds)
-                        ? {
-                            ownerId: activeRoom.ownerId,
-                            isAdmin: activeRoom.isAdmin,
-                            members: activeRoom.memberIds.includes(memberId)
-                              ? [
-                                  {
-                                    id: memberId,
-                                    isAdmin:
-                                      activeRoom.adminIds.includes(memberId),
-                                  },
-                                ]
-                              : [],
-                          }
-                        : await getRoomDetails(roomName));
-                    if (
-                      sequence !== memberOpenSequenceRef.current ||
-                      roomRef.current !== roomName ||
-                      privateRoomPageRef.current ||
-                      showProfileRef.current
-                    )
-                      return;
-                    const member = roomDetails.members?.find(
-                      (item) => String(item.id) === memberId,
-                    );
-                    setGroupMember({
-                      id,
-                      room: roomName,
-                      profile: { ...member, ...profile },
-                      roomDetails,
-                    });
-                  } catch (error) {
-                    if (
-                      sequence === memberOpenSequenceRef.current &&
-                      roomRef.current === roomName
-                    )
-                      notify.fail(
-                        error,
-                        "Couldn't open this member. Try again.",
-                      );
-                  }
-                }}
-                token={token}
-              />
-
-              {activeRoom?.blockedByYou ||
-              activeRoom?.blockedByPeer ||
-              activeRoom?.canSend === false ? (
-                <div
-                  role="status"
-                  className="border-t border-fog-200 bg-white page-content text-center text-sm text-ink-500 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-400"
-                >
-                  {activeRoom?.blockedByYou
-                    ? "You blocked this user. Unblock them to send messages."
-                    : activeRoom?.blockedByPeer
-                      ? "This user blocked you. You can't send messages."
-                      : "You cannot send messages in this group."}
-                </div>
-              ) : (
-                <InputBox
-                  key={currentRoom}
-                  currentRoom={currentRoom}
-                  token={token}
-                  inputRef={composerInputRef}
-                  mentionMembers={
-                    activeRoomIsDirect
-                      ? []
-                      : (activeRoom?.memberIds || [])
-                          .map((id) => allProfiles[String(id)])
-                          .filter(
-                            (member) =>
-                              member?.username &&
-                              String(member.id || member._id) !==
-                                String(user?.id),
-                          )
-                  }
-                  clipboard={clipboard}
-                  onLeave={leaveRoom}
-                  editing={editingMessage}
-                  onCancelEdit={() => setEditingMessage(null)}
-                  onSubmitEdit={editMessage}
-                  onSendMessage={sendImmediateMessage}
-                  onSendMedia={sendMedia}
-                  replying={replyingTo}
-                  onCancelReply={() => setReplyingTo(null)}
-                />
-              )}
-            </>
-          ) : (
+          ) : currentRoom ? null : (
             <div className="relative flex min-h-0 flex-1">
               <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-fog-50 dark:bg-coal">
                 <div className="page-gutter shrink-0 pt-[var(--page-gutter)]">
@@ -4188,6 +4029,168 @@ function Chat({
               </nav>
             </div>
           )}
+          {currentRoom && <div aria-hidden={chatVisible ? undefined : true} inert={chatVisible ? undefined : ""}
+            className={`flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f2f2f2] dark:bg-coal ${chatVisible ? "" : "invisible absolute inset-0 pointer-events-none"}`}>
+              <Messages
+                arrivalHandler={arrivalHandler}
+                onSelectionChange={setMessageSelection}
+                selectionActionsRef={messageActionsRef}
+                onCopy={clipboard.copy}
+                messages={timelineRows}
+                lookupMessages={messages}
+                hasOlder={Boolean(searchTerm ? searchPage?.nextCursor : olderCursor)}
+                hasNewer={!searchTerm && Boolean(newerCursor)}
+                loadingPage={searchTerm ? searchLoadingMore : loadingPage}
+                pageError={searchTerm ? searchPageError : pageError}
+                onLoadOlder={searchTerm ? loadOlderMatches : () => loadHistoryPage({ before: olderCursor })}
+                onLoadNewer={() => loadHistoryPage({ after: newerCursor })}
+                onJumpMissing={(id) => {
+                  setChatSearch("");
+                  setSearchMessageTarget({ room: currentRoom, id: String(id) });
+                }}
+                targetMessageId={
+                  searchMessageTarget?.room === currentRoom
+                    ? searchMessageTarget.id
+                    : null
+                }
+                onTargetReached={() => setSearchMessageTarget(null)}
+                search={chatSearch}
+                user={username}
+                userId={user?.id}
+                currentRoom={currentRoom}
+                loading={loadingMessages}
+                canModerateMessages={Boolean(!activeRoomIsDirect && activeRoom?.isAdmin)}
+                loadError={historyLoadError}
+                onRetryLoad={() => retryHistoryRef.current()}
+                onStartEdit={setEditingMessage}
+                onDeleteMessage={deleteMessage}
+                onReply={(message) => {
+                  setReplyingTo(message);
+                  const input = composerInputRef.current;
+                  if (!input) return;
+                  input.focus({ preventScroll: true });
+                  if (Capacitor.getPlatform() === "android")
+                    Keyboard.show().catch(() => {});
+                }}
+                onReact={reactToMessage}
+                onRetryMessage={(message) => outboxRef.current?.retry(message.outboxId).catch((error) => notify.fail(error, "Couldn't retry this operation."))}
+                onDiscardPending={(message) => outboxRef.current?.discard(message.outboxId).catch((error) => notify.fail(error, "Couldn't remove this operation."))}
+                onForwardMessage={(message) => {
+                  setForwardingMessage(message);
+                }}
+                onHideMessage={hideMessage}
+                isDirect={activeRoomIsDirect}
+                profiles={allProfiles}
+                mentionMembers={
+                  activeRoomIsDirect
+                    ? []
+                    : (activeRoom?.memberIds || [])
+                        .map((id) => allProfiles[String(id)])
+                        .filter((member) => member?.username)
+                }
+                onEnsureProfiles={ensureProfiles}
+                onOpenProfile={async (id, profile) => {
+                  if (activeRoomIsDirect) {
+                    setViewProfileId(id);
+                    return;
+                  }
+                  const roomName = currentRoom;
+                  const sequence = ++memberOpenSequenceRef.current;
+                  const memberId = String(id);
+                  try {
+                    const roomDetails =
+                      roomDetailsCacheRef.current.get(roomName) ||
+                      (!(roomDetailsVersionsRef.current.get(roomName) || 0) &&
+                      Array.isArray(activeRoom?.memberIds) &&
+                      Array.isArray(activeRoom?.adminIds)
+                        ? {
+                            ownerId: activeRoom.ownerId,
+                            isAdmin: activeRoom.isAdmin,
+                            members: activeRoom.memberIds.includes(memberId)
+                              ? [
+                                  {
+                                    id: memberId,
+                                    isAdmin:
+                                      activeRoom.adminIds.includes(memberId),
+                                  },
+                                ]
+                              : [],
+                          }
+                        : await getRoomDetails(roomName));
+                    if (
+                      sequence !== memberOpenSequenceRef.current ||
+                      roomRef.current !== roomName ||
+                      privateRoomPageRef.current ||
+                      showProfileRef.current
+                    )
+                      return;
+                    const member = roomDetails.members?.find(
+                      (item) => String(item.id) === memberId,
+                    );
+                    setGroupMember({
+                      id,
+                      room: roomName,
+                      profile: { ...member, ...profile },
+                      roomDetails,
+                    });
+                  } catch (error) {
+                    if (
+                      sequence === memberOpenSequenceRef.current &&
+                      roomRef.current === roomName
+                    )
+                      notify.fail(
+                        error,
+                        "Couldn't open this member. Try again.",
+                      );
+                  }
+                }}
+                token={token}
+              />
+
+              {activeRoom?.blockedByYou ||
+              activeRoom?.blockedByPeer ||
+              activeRoom?.canSend === false ? (
+                <div
+                  role="status"
+                  className="border-t border-fog-200 bg-white page-content text-center text-sm text-ink-500 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-400"
+                >
+                  {activeRoom?.blockedByYou
+                    ? "You blocked this user. Unblock them to send messages."
+                    : activeRoom?.blockedByPeer
+                      ? "This user blocked you. You can't send messages."
+                      : "You cannot send messages in this group."}
+                </div>
+              ) : (
+                <InputBox
+                  active={chatVisible}
+                  key={currentRoom}
+                  currentRoom={currentRoom}
+                  token={token}
+                  inputRef={composerInputRef}
+                  mentionMembers={
+                    activeRoomIsDirect
+                      ? []
+                      : (activeRoom?.memberIds || [])
+                          .map((id) => allProfiles[String(id)])
+                          .filter(
+                            (member) =>
+                              member?.username &&
+                              String(member.id || member._id) !==
+                                String(user?.id),
+                          )
+                  }
+                  clipboard={clipboard}
+                  onLeave={leaveRoom}
+                  editing={editingMessage}
+                  onCancelEdit={() => setEditingMessage(null)}
+                  onSubmitEdit={editMessage}
+                  onSendMessage={sendImmediateMessage}
+                  onSendMedia={sendMedia}
+                  replying={replyingTo}
+                  onCancelReply={() => setReplyingTo(null)}
+                />
+              )}
+          </div>}
         </div>
       </section>
 

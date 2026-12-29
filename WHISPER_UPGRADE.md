@@ -1,5 +1,30 @@
 # Whisper upgrade roadmap
 
+## Android composer and navigation follow-up
+
+The Whisper recording shows the composer separated from the moving keyboard around 7.2 s and 16.2 s. In the reference recording, the picker remains visible in the space above a partially shown keyboard around 7.7 s. The recordings establish the visible symptom. They do not provide frame timings for the rebuilt app.
+
+| Area | Implementation |
+| --- | --- |
+| Android IME | Capacitor SystemBars determines the final inset. On API 30 and later, `AnimatedKeyboardPlugin.java` interpolates that same window padding using Android's IME animation progress. It preserves the Keyboard event names and sends lifecycle events only at transition boundaries. `MainActivity.java` selects the implementation by API level. Earlier releases use the installed Capacitor Keyboard plugin. |
+| Input surfaces | `useViewportHeight.js` measures the resized layout viewport on native Android and the visual viewport on web. `useComposerSurface.js` tracks the active surface, tab, keyboard visibility and measured resting height. Custom content occupies the portion of the reserved height still available above the IME. `InputBox.jsx` and `ComposerPanel.jsx` keep input focus explicit and retain the emoji grid after first use in the current conversation. |
+| Navigation and drafts | `Chat.jsx` retains the active chat and draft beneath profile and settings views, making the covered chat inert. It clears the previous room's edit and reply targets when entering a different conversation. Explicit navigation uses directional browser View Transitions in `screenMotion.js` and `index.css`; reduced motion and unsupported browsers switch directly. |
+| Timeline and gestures | `Messages.jsx` avoids redundant end-scroll writes. The virtualizer keeps its existing message keys, end-follow and prepend correction. `HomeFilterPager.jsx` and `motion.js` use release velocity and sampled spring offsets for compositor-driven settling. `ZoomableImage.jsx` uses motion values during pinch, pan and drag-to-dismiss. `AttachmentMessage.jsx` retains the thumbnail until the original decodes and supplies thumbnail bounds for the viewer transition. |
+
+The final phone acceptance check is a repeat recording of keyboard, emoji and attachment switching on the affected phone, including gesture navigation, system Back and the user's keyboard. The API 24–29 keyboard fallback also requires a device run.
+
+The production two-account browser regression passed. On chat entry the composer was available and unfocused. A typed draft and its original textarea survived opening the peer profile and returning. Receiving a live message retained the header and composer nodes. Chromium recorded five layouts, 13 style recalculations and 123 ms of aggregate main-thread task time on the receiving page during that single send window. This is a local diagnostic sample and does not measure message delivery latency. Offline reload and outbox drain, account isolation, settings, search and the filter pager also passed. The extended journey is in `backend/tests/integration/replica.cjs`.
+
+### Verification of this follow-up
+
+- The composer interaction suite passed at 390 × 810, 320 × 620, 800 × 360 and 1280 × 780. It exercised light and dark themes, reduced motion, keyboard replacement, selection and emoji insertion, sheet dragging, attachment selection and timeline anchoring while reading older messages. Mobile keyboard resizing in these browser tests was simulated.
+- Frontend lint, 26 unit tests, the Vite production build and Capacitor Android sync passed. Gradle assembled both the debug and unsigned release APKs and passed the debug unit-test task. In each APK, all 14 files from the Vite output matched the packaged web files byte for byte.
+- The mobile-width media viewer regression passed with the original image request forced to fail. The cached thumbnail remained usable, zoom and reset worked, dragging closed the viewer, and the original thumbnail element stayed mounted.
+- On an API 36 emulator, the debug APK cold-launched and the composer fixture ran inside its WebView with the real Android soft keyboard. Tapping the initially unfocused input reduced the viewport from 867 to 554 CSS px. The emoji picker replaced the keyboard, attachments opened, and the keyboard returned after reopening emoji. The textarea kept its identity and the final timeline bottom gap was 1 px. The sampled WebView frames captured only the two endpoint heights. This verifies the handoff states; visual continuity between them and physical-device frame pacing remain open.
+- For the 390 × 800 Chromium fixture with 6,000 messages and 15 arrivals over 90 frames, the pre-change sample recorded 67 React commits, 310.7 ms aggregate render time, 16.7 ms median frame interval and 16.8 ms p95. The rebuilt sample recorded 56 commits, 609.5 ms aggregate render time, 16.7 ms median and 49.9 ms p95. Frames over 25 ms increased from zero to 11. Both samples reported zero observed long tasks and zero cumulative layout shift. Other workloads were running during the rebuilt sample. These runs do not establish a frame-rate improvement or a sustained Android frame rate.
+
+- Repeating the rebuilt fixture with the emulator closed and Gradle finished produced 56 commits, 638.4 ms aggregate render time, 16.7 ms median, 33.4 ms p95, 16 intervals over 25 ms, one long task and zero cumulative layout shift. Tail frame times and aggregate render time were worse than the pre-change sample on both rebuilt runs. Profile React render cost and virtualizer measurement during bursts on target hardware before making a performance claim.
+
 ## UI rendering and Android WebView verification
 
 ### Changes and evidence

@@ -1,4 +1,5 @@
 let preference;
+export const motionTiming = { screen: 210, media: 260, snap: 245, easeOut: "cubic-bezier(.2,.75,.3,1)" };
 
 export function motionAllowed() {
   preference ??= window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -7,7 +8,16 @@ export function motionAllowed() {
 
 export function animateInteraction(element, frames, duration) {
   if (!element?.animate || !motionAllowed()) return;
-  return element.animate(frames, { duration, easing: "cubic-bezier(.2,.75,.3,1)" });
+  return element.animate(frames, { duration, easing: motionTiming.easeOut });
+}
+
+export function springOffsets(start, end, velocity = 0) {
+  const distance = end - start;
+  const seconds = motionTiming.snap / 1000;
+  const speed = distance ? Math.max(0, Math.min(24, velocity / distance)) : 0;
+  const progress = t => 1 - (1 + (24 - speed) * t) * Math.exp(-24 * t);
+  const final = progress(seconds);
+  return Array.from({ length: 16 }, (_, i) => start + distance * progress(seconds * i / 15) / final);
 }
 
 export function createArrivalQueue() {

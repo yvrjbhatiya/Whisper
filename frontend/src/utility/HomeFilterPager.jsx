@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { isSystemEdge, swipeAxis, swipeOffset, swipeStep } from "../lib/filterSwipe";
-import { motionAllowed } from "../lib/motion";
+import { motionAllowed, motionTiming, springOffsets } from "../lib/motion";
 
 const translate = (fraction) => `translate3d(${fraction * 100}%, 0, 0)`;
 
@@ -57,8 +57,10 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
       setStage(null);
       return undefined;
     }
-    const run = node.animate([{ transform: node.style.transform }, { transform: end }], {
-      duration: 250, easing: "cubic-bezier(.22,.7,.27,1)", fill: "forwards",
+    const frames = springOffsets(stage.offset, -stage.positions[stage.target], stage.velocity)
+      .map(offset => ({ transform: translate(offset) }));
+    const run = node.animate(frames, {
+      duration: motionTiming.snap, easing: "linear", fill: "forwards",
     });
     run.onfinish = () => {
       node.style.transform = end;
@@ -160,7 +162,8 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
     const step = cancelled ? 0 : swipeStep(event.clientX - drag.startX, drag.width,
       event.timeStamp - drag.lastMove < 90 ? drag.velocity : 0);
     const target = filters[drag.index + step] ?? active;
-    setStage({ positions: drag.pages, offset: drag.offset, target });
+    const velocity = !cancelled && event.timeStamp - drag.lastMove < 90 ? 1000 * drag.velocity / drag.width : 0;
+    setStage({ positions: drag.pages, offset: drag.offset, target, velocity });
   };
 
   return (

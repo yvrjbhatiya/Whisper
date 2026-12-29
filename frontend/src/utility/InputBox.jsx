@@ -161,7 +161,7 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onSendMedia, mentionMembers = [], inputRef }) {
+function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onSendMedia, mentionMembers = [], inputRef }) {
   const confirm = useConfirm();
   const mobileMultiline = Capacitor.isNativePlatform() || (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches);
   const [message, setMessage] = useState("");
@@ -215,6 +215,10 @@ function InputBox({ currentRoom, clipboard, token, onLeave, editing, onCancelEdi
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
   const surface = useComposerSurface(composerRef, textareaRef, mobileMultiline);
+  const closeSurface = surface.close;
+  useLayoutEffect(() => {
+    if (!active && surface.mode !== "none") closeSurface();
+  }, [active, closeSurface, surface.mode]);
   const showEmoji = surface.mode === "emoji";
   const showAttachments = surface.mode === "attachments";
   const pendingCursor = useRef(null);
@@ -318,7 +322,8 @@ function InputBox({ currentRoom, clipboard, token, onLeave, editing, onCancelEdi
   useEffect(() => {
     if (!editing) return;
     setMessage(editing.text);
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    const frame = requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
   }, [editing]);
 
   useEffect(() => {

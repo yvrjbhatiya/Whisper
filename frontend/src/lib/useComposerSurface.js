@@ -16,7 +16,10 @@ export default function useComposerSurface(composer, input, mobile) {
   const restoreKeyboard = useRef(false);
   const metrics = useRef({ width: 0, resting: 0, covered: 0, ime: 0, visible: false });
   const update = useCallback((mode, panel, motion, tab = 0, search = false) => {
-    current.current = { mode, panel, motion, tab, search };
+    const previous = current.current;
+    if (mode === previous.mode && panel === previous.panel && motion === previous.motion &&
+        tab === previous.tab && search === previous.search) return;
+    current.current = { mode, panel, motion, tab, search, direction: Math.sign(tab - (previous.tab ?? 0)) };
     setSurface(current.current);
   }, []);
 
@@ -42,7 +45,7 @@ export default function useComposerSurface(composer, input, mobile) {
       m.resting = available;
     }
     const reduction = m.resting - available;
-    if (reduction > 80 && typing && !m.hiding && (!panel || searching || m.visible)) {
+    if (reduction > 80 && typing && !m.hiding && !panel && (!android || m.visible)) {
       if (remembered.size > 4) remembered.clear();
       remembered.set(width, reduction);
     }
@@ -50,14 +53,16 @@ export default function useComposerSurface(composer, input, mobile) {
     m.covered = reduction > 0 && (m.covered || typing || m.visible || m.ime) ? reduction : 0;
 
     if (!panel) return;
-    if (mode === "keyboard" && m.covered > 80 && (!android || (m.visible && !m.hiding))) {
+    const reserved = remembered.get(width) || m.ime;
+    if (mode === "keyboard" && m.covered > 0 &&
+        (android ? m.visible && !m.hiding : reserved > 0 && m.covered >= reserved - 2)) {
       remembered.set(width, m.covered);
       update("keyboard", null, "follow");
       return;
     }
     if (wasCovered !== m.covered) node.dataset.motion = "follow";
     const layout = panelLayout({
-      resting: m.resting, available, measured: remembered.get(width) || m.ime, searching,
+      resting: m.resting, available, measured: reserved, searching,
     });
     node.style.setProperty("--panel-offset", layout.offset + "px");
     node.style.setProperty("--panel-size", layout.content + "px");
@@ -86,6 +91,7 @@ export default function useComposerSurface(composer, input, mobile) {
   };
 
   const openSearch = (tab) => update("emoji", "emoji", "follow", tab, true);
+  const switchTab = (tab) => update("emoji", "emoji", "follow", tab);
 
   const exitSearch = useCallback(() => {
     const { search, tab } = current.current;
@@ -99,7 +105,7 @@ export default function useComposerSurface(composer, input, mobile) {
     const { mode, panel } = current.current;
     if (mode === "keyboard") return;
     const follow = mobile && custom(mode) && (android || remembered.has(window.innerWidth));
-    update("keyboard", panel, follow ? "follow" : "close");
+    update("keyboard", panel, follow ? "follow" : "close", current.current.tab);
   };
 
   const showKeyboard = () => {
@@ -146,10 +152,14 @@ export default function useComposerSurface(composer, input, mobile) {
     };
     const onKeyboard = (event, height) => {
       if (!active) return;
-      m.hiding = event === "keyboardWillHide";
+      if (event === "keyboardWillShow" || event === "keyboardWillHide") {
+        m.hiding = event === "keyboardWillHide";
+        m.visible = false;
+      }
       if (height > 0) m.ime = height;
       if (event === "keyboardDidShow") {
         m.visible = true;
+        m.hiding = false;
         if (custom(current.current.mode) && !document.activeElement?.matches("textarea, input")) dismissKeyboard();
       }
       if (event === "keyboardDidHide") {
@@ -200,5 +210,5 @@ export default function useComposerSurface(composer, input, mobile) {
     };
   }, [surface.mode, close, composer, exitSearch]);
 
-  return { ...surface, slot, close, openPanel, toggleAttachments, openSearch, exitSearch, focusInput, blurInput, showKeyboard };
+  return { ...surface, slot, close, openPanel, toggleAttachments, switchTab, openSearch, exitSearch, focusInput, blurInput, showKeyboard };
 }

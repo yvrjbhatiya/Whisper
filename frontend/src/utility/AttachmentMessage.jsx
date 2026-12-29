@@ -207,8 +207,13 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
     let current = true;
     let original = "";
     setPreviewError(false);
-    getFile(false).then((blob) => {
-      if (current) { original = URL.createObjectURL(blob); setPreviewUrl(original); }
+    getFile(false).then(async (blob) => {
+      if (!current) return;
+      original = URL.createObjectURL(blob);
+      const full = new Image();
+      full.src = original;
+      await full.decode();
+      if (current) setPreviewUrl(original);
     }).catch(() => { if (current) setPreviewError(true); });
     return () => { current = false; if (original) URL.revokeObjectURL(original); setPreviewUrl(""); };
   }, [preview, smallPreview, getFile]);
@@ -219,20 +224,16 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
   </button>;
   if (image) return <>
     <div className={timeline ? "message-visual" : `relative w-fit max-w-full overflow-hidden ${specialRound ? "rounded-xl" : "rounded-md"}`} style={frameStyle || { maxWidth: "min(100%, 300px)" }}>
-      <button type="button" data-reply-swipe="true" aria-label="Open image preview" className={timeline ? "absolute inset-0 block w-full" : `block max-w-full overflow-hidden ${specialRound ? "rounded-xl" : "rounded-md"}`} onClick={(event) => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect();
-        previewOrigin.current = {
-          origin: `${rect.left + rect.width / 2}px ${rect.top + rect.height / 2}px`,
-          scale: Math.max(.65, Math.min(.95, rect.width / window.innerWidth)),
-        };
+      <button type="button" data-reply-swipe="true" aria-label="Open image preview" className={timeline ? "absolute inset-0 block w-full" : `block max-w-full overflow-hidden ${specialRound ? "rounded-xl" : "rounded-md"}`} onClick={(event) => { event.stopPropagation(); previewOrigin.current = event.currentTarget;
         setPreview(true); }}>
         <img src={url} alt={attachment.name} loading="lazy" decoding="async" onLoad={({ currentTarget }) => rememberSize(currentTarget.naturalWidth, currentTarget.naturalHeight)} className={timeline ? "block h-full w-full object-contain" : compact ? "h-24 w-full object-cover sm:h-28" : "block h-auto max-h-[340px] max-w-full w-auto object-contain"} />
       </button>
       {overlay}
     </div>
-    <AnimatePresence>{preview && <MotionPanel portal duration={.26} origin={previewOrigin.current?.origin} fromScale={previewOrigin.current?.scale} role="dialog" aria-modal="true" aria-label="Image preview" className="fixed inset-0 z-[90] flex flex-col bg-black/95 text-white" onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
+    <AnimatePresence>{preview && <MotionPanel portal duration={.26} fromScale={1} role="dialog" aria-modal="true" aria-label="Image preview" className="fixed inset-0 z-[90] flex flex-col bg-black/95 text-white" onPointerDown={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
       <header className="flex items-center gap-2 px-4 pt-[calc(var(--safe-top)+0.75rem)] pb-3"><button type="button" aria-label="Close image" onClick={() => setPreview(false)} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiX size={21} /></button><span className="min-w-0 flex-1 truncate text-sm font-semibold">{attachment.name}</span>{onCopy && <button type="button" onClick={() => { onCopy(); setPreview(false); }} aria-label="Copy image" title="Copy image" className="grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-white/10"><FiCopy size={20} /></button>}<button type="button" onClick={saveFile} aria-label="Save image" title="Save image" className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiDownload size={20} /></button><button type="button" aria-label="Forward image" title="Forward image" onClick={() => { setPreview(false); onForward?.(); }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiShare2 size={20} /></button><button type="button" aria-label="Delete image" title="Delete image" onClick={async () => { if (onRequestDelete) { setPreview(false); onRequestDelete(); } else if (await confirm({ title: "Remove image?", description: "Remove this image for you? Others keep their copy.", confirmLabel: "Remove image" })) { setPreview(false); onDelete?.(); } }} className="grid h-11 w-11 place-items-center rounded-full hover:bg-white/10"><FiTrash2 size={20} /></button></header>
-      {smallPreview && !previewUrl && <p role="status" className="text-center text-sm">{previewError ? "Original unavailable. Close and reopen to retry." : "Loading original…"}</p>}
-      <ZoomableImage src={previewUrl || url} alt={attachment.name} />
+      {smallPreview && !previewUrl && <p role="status" className="pointer-events-none absolute inset-x-0 top-[calc(var(--safe-top)+3.5rem)] z-10 text-center text-sm">{previewError ? "Original unavailable. Close and reopen to retry." : "Loading original…"}</p>}
+      <ZoomableImage src={previewUrl || url} thumbnail={previewOrigin.current} alt={attachment.name} onDismiss={() => setPreview(false)} />
     </MotionPanel>}</AnimatePresence>
   </>;
   if (timeline && video) return (

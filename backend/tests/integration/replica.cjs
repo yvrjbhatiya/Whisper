@@ -402,11 +402,27 @@ async function browserJourney(api, { origin, out }, db, [alice, bob, carol]) {
     await page.goto(origin, { waitUntil: "domcontentloaded" });
     await signIn(page, account);
     await page.getByText(peer, { exact: true }).first().click({ timeout: 20000 });
-    await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    await composer.waitFor();
+    assert.equal(await composer.evaluate(el => el === document.activeElement), false);
     return { context, page };
   }
   const first = await open(alice, bob.displayName);
   const second = await open(bob, alice.displayName);
+  const draftField = first.page.getByRole("textbox", { name: "Message", exact: true });
+  await draftField.fill("Draft survives profile navigation");
+  const draftNode = await draftField.elementHandle();
+  await first.page.getByTitle("View profile", { exact: true }).click();
+  await draftField.waitFor({ state: "hidden" });
+  await first.page.getByRole("button", { name: "Back", exact: true }).first().click();
+  await draftField.waitFor();
+  assert.ok(await draftNode.evaluate(el => el.isConnected && el.value === "Draft survives profile navigation"));
+  const receivingComposer = await second.page.getByRole("textbox", { name: "Message", exact: true }).elementHandle();
+  const receivingHeader = await second.page.locator("header").first().elementHandle();
+  const diagnostics = await second.context.newCDPSession(second.page);
+  await diagnostics.send("Performance.enable");
+  const metrics = async () => Object.fromEntries((await diagnostics.send("Performance.getMetrics")).metrics.map(m => [m.name, m.value]));
+  const start = await metrics();
   const submit = async (page, message) => {
     const input = page.getByRole("textbox", { name: "Message", exact: true });
     await input.fill(message);
@@ -415,6 +431,13 @@ async function browserJourney(api, { origin, out }, db, [alice, bob, carol]) {
   };
   await submit(first.page, "Integration browser online");
   await second.page.getByText("Integration browser online", { exact: true }).waitFor();
+  const end = await metrics();
+  assert.ok(await receivingComposer.evaluate(el => el.isConnected));
+  assert.ok(await receivingHeader.evaluate(el => el.isConnected));
+  console.log("Production receiver during one send", {
+    layouts: end.LayoutCount - start.LayoutCount, styleRecalculations: end.RecalcStyleCount - start.RecalcStyleCount,
+    taskMs: Math.round((end.TaskDuration - start.TaskDuration) * 1000),
+  });
   const document = Buffer.from("Browser attachment with exact bytes\n");
   await first.page.locator('input[accept^="application/pdf"]').setInputFiles({
     name: "browser-fixture.txt", mimeType: "text/plain", buffer: document,

@@ -1,12 +1,15 @@
 import { useLayoutEffect } from "react";
+import { Capacitor } from "@capacitor/core";
+
+const nativeResize = Capacitor.getPlatform() === "android";
 
 export function viewportHeight() {
-  return Math.round(window.visualViewport?.height ?? window.innerHeight);
+  return Math.round(nativeResize ? window.innerHeight : window.visualViewport?.height ?? window.innerHeight);
 }
 
 export default function useViewportHeight() {
   useLayoutEffect(() => {
-    const view = window.visualViewport;
+    const view = nativeResize ? null : window.visualViewport;
     const root = document.documentElement;
     let height, width, top;
     const update = () => {

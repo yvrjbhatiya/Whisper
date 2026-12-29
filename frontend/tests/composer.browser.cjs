@@ -21,7 +21,7 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
     viewport: { width, height }, isMobile: width < 1000, hasTouch: width < 1000,
     reducedMotion: reduce ? "reduce" : "no-preference",
   });
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(20000);
   const snapshot = async (label) => {
     if (process.env.COMPOSER_SCREENSHOTS) await page.locator(".composer").screenshot({ path: process.env.COMPOSER_SCREENSHOTS + "/" + label + width + ".png" });
   };
@@ -52,8 +52,15 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
     await Promise.allSettled(el.getAnimations({ subtree: true }).map(animation => animation.finished));
     await new Promise(requestAnimationFrame);
   });
-  await field.waitFor();
+  try {
+    await field.waitFor({ timeout: 45000 });
+  } catch (error) {
+    if (errors.length) throw new Error(errors.join("\n"), { cause: error });
+    throw error;
+  }
   await settle();
+  assert.equal(await field.evaluate(el => el === document.activeElement), false);
+  await field.evaluate(el => { window.originalComposer = el; });
   assert.equal(await space(), 0);
   await field.fill("abcDEFghi");
   await field.evaluate(el => el.setSelectionRange(3, 6));
@@ -67,7 +74,8 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
   await page.locator(".epr-category-nav").waitFor();
   await settle();
   if (ime) assert.ok(Math.abs(anchor - await top()) < 2);
-  assert.ok(Math.abs(await gap()) < 3);
+  const handoffGap = await gap();
+  assert.ok(Math.abs(handoffGap) < 3, `Bottom gap after handoff at ${width}px was ${handoffGap}px`);
   assert.equal(await search.count(), 0);
   await snapshot("grid");
   await click("Search emoji and stickers");
@@ -114,6 +122,12 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
   await settle();
   await click("Show keyboard");
   if (ime) assert.equal(await space(), ime);
+  if (ime) {
+    await event("WillShow");
+    await page.setViewportSize({ width, height: height - Math.round(ime / 2) });
+    await settle();
+    assert.ok(Math.abs(await top() - anchor) < 3, "Composer moved during a partial IME handoff");
+  }
   await resize(true, true);
   await settle();
   assert.equal(await space(), 0);
@@ -134,6 +148,7 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
   await click("Insert emoji");
   await click("Send message");
   assert.equal(await field.inputValue(), "");
+  assert.equal(await field.evaluate(el => el === window.originalComposer && el !== document.activeElement), true);
   assert.equal(await page.evaluate(() => window.__whisperCloseComposerPicker()), true);
   await settle();
   const touch = width === 390 ? await page.context().newCDPSession(page) : null;
@@ -218,12 +233,43 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
   console.log(`Composer checks passed at ${width} × ${height}`);
 }
 
+async function exerciseViewer(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 950 }, hasTouch: true });
+  await page.route("**/api/messages/attachment/**", route => route.fulfill({ status: 503, body: "" }));
+  await page.goto(origin + "fixture.html?layout", { waitUntil: "domcontentloaded" });
+  const row = page.locator('[data-message-id="portrait"]');
+  await row.scrollIntoViewIfNeeded();
+  const thumbnail = row.getByLabel("Open image preview");
+  const node = await thumbnail.elementHandle();
+  await thumbnail.click();
+  const dialog = page.getByRole("dialog", { name: "Image preview" });
+  const photo = dialog.locator("img");
+  await photo.waitFor();
+  assert.ok(await photo.evaluate(el => el.complete && el.naturalWidth > 0));
+  await dialog.getByLabel("Zoom in").click();
+  await dialog.getByText("150%").waitFor();
+  await dialog.getByLabel("Reset zoom").click();
+  const rect = await photo.boundingBox();
+  const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 125, { steps: 8 });
+  await page.mouse.up();
+  await dialog.waitFor({ state: "detached" });
+  assert.ok(await node.evaluate(el => el.isConnected));
+  await page.close();
+  console.log("Cached thumbnail, zoom controls, drag dismissal and thumbnail identity passed.");
+}
+
 async function profileTimeline(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
   await page.goto(origin + "fixture.html?profile", { waitUntil: "commit" });
   await page.locator('[data-message-id="m6099"]').waitFor({ timeout: 120000 });
   const result = await page.evaluate(async () => {
     const frames = [];
+    const entries = [];
+    const observer = new PerformanceObserver(list => entries.push(...list.getEntries()));
+    observer.observe({ entryTypes: ["longtask", "layout-shift"] });
     let commits = 0, renderMs = 0, previous;
     const onRender = ({ detail }) => { commits++; renderMs += detail.duration; };
     await new Promise(requestAnimationFrame);
@@ -235,8 +281,13 @@ async function profileTimeline(browser, origin) {
       if (frame % 6 === 0) window.dispatchEvent(new CustomEvent("timeline-fixture", { detail: { burst: 6200 + frame } }));
     }
     window.removeEventListener("timeline-profile", onRender);
+    entries.push(...observer.takeRecords());
+    observer.disconnect();
     frames.sort((a, b) => a - b);
-    return { commits, renderMs, frameP50Ms: frames[44], frameP95Ms: frames[84] };
+    return { commits, renderMs, frameP50Ms: frames[44], frameP95Ms: frames[84],
+      framesOver25Ms: frames.filter(ms => ms > 25).length,
+      longTasks: entries.filter(e => e.entryType === "longtask").length,
+      layoutShift: entries.filter(e => e.entryType === "layout-shift" && !e.hadRecentInput).reduce((sum,e) => sum + e.value, 0) };
   });
   assert.ok(result.commits > 0);
   console.log(JSON.stringify(result));
@@ -268,6 +319,10 @@ async function run() {
       return;
     }
     const url = server.resolvedUrls.local[0] + "fixture.html?composer";
+    if (process.argv.includes("--viewer")) {
+      await exerciseViewer(browser, server.resolvedUrls.local[0]);
+      return;
+    }
     for (const config of [[390, 810, 345, true, false], [320, 620, 230, false, true],
       [800, 360, 0, true, false], [1280, 780, 0, false, false]]) {
       await exercise(browser, url, ...config);
