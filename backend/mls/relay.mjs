@@ -1,0 +1,271 @@
+import express from "express";
+import { randomUUID } from "node:crypto";
+import Room from "../models/Room.js";
+import User from "../models/User.js";
+import Session from "../models/Session.js";
+import controller from "../controllers/userController.js";
+import permissions from "../services/roomPermissions.js";
+import { rateLimiter } from "../services/redisEphemeral.js";
+import { userRoom } from "../config/socketRooms.js";
+import { accountsOf, accountOf, changeRoster } from "./roster.mjs";
+import { validateFrame, validId } from "./wire.mjs";
+import { mountArchives } from "./archive.mjs";
+
+const cursor = seq => seq ? seq.toString(16).padStart(24,"0") : "";
+const allowed = (chat,id) => (chat?.isPrivate || chat?.isDirect) && permissions.canReadRoom(chat,id);
+const fail = status => { throw Object.assign(new Error("MLS request refused"),{mlsStatus:status}); };
+const route = handler => (req,res,next) => Promise.resolve(handler(req,res,next)).catch(error =>
+  res.sendStatus(error.mlsStatus || (error.code === 11000 ? 409 : 503)));
+const validate = (...args) => { try { validateFrame(...args); } catch { fail(400); } };
+const same = (a,b) => a.length === b.length && a.every(id => b.includes(id));
+
+export async function mountMls({db,router,io,sendPush}) {
+  const rooms = db.collection("mls_rooms"), events = db.collection("mls_events");
+  const endpoints = db.collection("mls_endpoints"), media = db.collection("mls_media");
+  const setup = db.collection("mls_setup");
+  await Promise.all([
+    endpoints.createIndex({room:1,device:1},{unique:true}),
+    events.createIndex({room:1,id:1},{unique:true}),
+    events.createIndex({room:1,seq:1},{unique:true}),
+    setup.createIndex({room:1,device:1}),
+    media.createIndex({room:1,sender:1}),
+  ]);
+  const transact = fn => db.getClient().withSession(session => session.withTransaction(
+    () => fn(session),{readConcern:{level:"snapshot"},writeConcern:{w:"majority",j:true}}));
+  const setupId = (room,kind,id) => room+":"+kind+":"+id;
+  const notify = (members,room,id) => io.to(members.map(userRoom)).emit("mls:hint",{room,id});
+
+  async function endpoint(room,user,sessionId) {
+    const _id = room+":"+sessionId;
+    let row = await endpoints.findOne({_id});
+    if (!row) {
+      try {
+        await endpoints.insertOne({_id,room,sessionId,device:user});
+        return user;
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        row = await endpoints.findOneAndUpdate({_id},{$setOnInsert:{room,sessionId,device:user+"."+randomUUID()}},
+          {upsert:true,returnDocument:"after",includeResultMetadata:false});
+      }
+    }
+    if (accountOf(row.device) !== user) fail(403);
+    return row.device;
+  }
+
+  router.use(rateLimiter("mls-ip",1200),route(async (req,res,next) => {
+    const token = req.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+    const auth = await controller.getSession(token,"",true);
+    if (!auth) fail(401);
+    if (!auth.firebaseAuthenticated) fail(403);
+    req.owner = String(auth.user._id);
+    req.user = auth.user;
+    req.sessionId = String(auth.session._id);
+    res.set("Cache-Control","no-store");
+    next();
+  }),rateLimiter("mls",480));
+
+  router.get("/directory",route(async (req,res) => {
+    const chats = await Room.find({members:req.owner,$or:[{isPrivate:true},{isDirect:true}]})
+      .select("roomName displayName owner admins adminsOnlyMessages mutedMembers members bannedMembers requestStatus isPrivate isDirect").sort({_id:1}).lean();
+    const ids = [...new Set(chats.flatMap(chat => chat.members.map(String)))];
+    const users = await User.find({_id:{$in:ids},isDeleted:{$ne:true}}).select("username blockedUsers").lean();
+    const names = new Map(users.map(user => [String(user._id),user.username]));
+    const blocked = new Map(users.map(user => [String(user._id),new Set((user.blockedUsers || []).map(String))]));
+    const rows = [];
+    for (const chat of chats) {
+      if (!allowed(chat,req.owner) || permissions.protectedDestination(chat.roomName)) continue;
+      const members = chat.members.map(String).filter(id => allowed(chat,id));
+      if (members.length < 2 || members.length > 8 || members.some(id => !names.has(id) ||
+          members.some(other => blocked.get(id).has(other)))) continue;
+      const admin = chat.isDirect ? members[0] : String(chat.owner);
+      if (!members.includes(admin)) continue;
+      const room = "mls:"+chat._id;
+      const initial = [admin,...members.filter(id => id !== admin)];
+      const state = await rooms.findOneAndUpdate({_id:room},{$setOnInsert:{
+        initial,admin,group:!chat.isDirect,devices:initial,seq:0,epoch:1,revoked:[],admissions:[],
+        memberSince:initial.map(user => [user,1]),
+      }},{upsert:true,returnDocument:"after",includeResultMetadata:false});
+      if (state.admin !== admin || state.group !== !chat.isDirect) continue;
+      const device = await endpoint(room,req.owner,req.sessionId);
+      if (state.revoked.includes(device)) continue;
+      const known = [...new Set([...state.initial,...state.devices.map(accountOf),...members])];
+      const peer = state.initial.find(user => user !== req.owner);
+      rows.push({room,source:chat.roomName,device,admin,participants:state.initial,known,peer,
+        canSend:permissions.permitsPosting(chat,req.owner),
+        group:state.group,creator:device === admin,title:chat.isDirect ? names.get(peer) : chat.displayName || chat.roomName,
+        names:Object.fromEntries(known.map(id => [id,members.includes(id) ? names.get(id) : "Former member"]))});
+    }
+    res.json({version:1,owner:req.owner,session:req.sessionId,rows});
+  }));
+
+  router.use("/:room",route(async (req,res,next) => {
+    const room = req.params.room;
+    if (!/^mls:[a-f0-9]{24}$/.test(room)) fail(404);
+    const [state,chat,record] = await Promise.all([rooms.findOne({_id:room}),
+      Room.findById(room.slice(4)).lean(),endpoints.findOne({_id:room+":"+req.sessionId})]);
+    if (!state || !allowed(chat,req.owner) || !record || accountOf(record.device) !== req.owner ||
+        state.revoked.includes(record.device) || chat.isDirect === state.group ||
+        (state.group && String(chat.owner) !== state.admin)) fail(403);
+    const sender = record.device;
+    const members = chat.members.map(String).filter(id => allowed(chat,id));
+    if (!state.devices.includes(sender) && !(req.method === "GET" && req.path === "/admission" ||
+        req.method === "PUT" && req.path === "/package")) fail(403);
+    if (await User.countDocuments({_id:{$in:members},isDeleted:{$ne:true},blockedUsers:{$nin:members}}) !== members.length) fail(403);
+    req.sender = sender;
+    req.mls = {room,state,chat,members,admissions:new Map(state.admissions)};
+    next();
+  }));
+
+  async function current(req) {
+    const {room,state,chat} = req.mls;
+    return Boolean(await rooms.findOne({_id:room,epoch:state.epoch},{projection:{_id:1}}) &&
+      await Room.exists({_id:chat._id,members:req.owner,bannedMembers:{$ne:req.owner}}));
+  }
+  await mountArchives({db,app:router,path:"/:room/backup/:id",media,backups:db.collection("mls_backups"),
+    files:db.collection("mls_backup_files"),inspect:()=>{},allowed:(_,req)=>current(req),
+    floor:(_,owner,req)=>req.mls.admissions.get(req.sender)?.epoch ?? new Map(req.mls.state.memberSince).get(owner)});
+
+  async function liveDevices(room,devices,session) {
+    const records = await endpoints.find({room,device:{$in:devices}},{session}).toArray();
+    return records.length === devices.length && await Session.countDocuments({
+      _id:{$in:records.map(r=>r.sessionId)},revokedAt:null}).session(session || null) === devices.length;
+  }
+  async function writable(req,session) {
+    const {room,chat,state,members} = req.mls;
+    if (!state.established || !permissions.permitsPosting(chat,req.owner)) fail(403);
+    if (!same(accountsOf(state.devices),members) || !await liveDevices(room,state.devices,session)) fail(409);
+  }
+
+  router.put("/:room/media/:id",express.raw({type:"application/octet-stream",limit:3145728,inflate:false}),route(async(req,res)=>{
+    const {id} = req.params;
+    if (!validId(id) || !Buffer.isBuffer(req.body) || !req.body.length) fail(400);
+    await writable(req);
+    const {room,state} = req.mls;
+    if (!await current(req)) fail(409);
+    const key = {_id:id,room,sender:req.sender,epoch:state.epoch};
+    try { await media.insertOne({...key,bytes:req.body}); res.sendStatus(201); }
+    catch(error) {
+      if (error.code !== 11000) throw error;
+      const previous = await media.findOne(key,{promoteBuffers:true});
+      res.sendStatus(previous?.bytes.equals(req.body) ? 200 : 409);
+    }
+  }));
+  router.get("/:room/media/:id",route(async(req,res)=>{
+    if (!validId(req.params.id)) fail(400);
+    const {room,state,admissions} = req.mls;
+    const floor = admissions.get(req.sender)?.epoch ?? new Map(state.memberSince).get(req.owner);
+    const row = await media.findOne({_id:req.params.id,room,epoch:{$gte:floor}},{promoteBuffers:true});
+    if (!row || !await current(req)) fail(404);
+    res.type("application/octet-stream").send(row.bytes);
+  }));
+
+  router.use(express.json({limit:"80kb",inflate:false}));
+  router.put("/:room/:kind",route(async(req,res)=>{
+    const {kind} = req.params;
+    const {room,state,chat,members} = req.mls;
+    const {sender} = req;
+    const {wire,id,target,operation,welcome} = req.body || {};
+    const fields = Object.keys(req.body || {}).sort().join();
+    if (["package","welcome"].includes(kind)) {
+      if (fields !== "wire" || (kind === "welcome" && sender !== state.admin)) fail(403);
+      validate(kind,wire,room,sender,undefined,{recipients:state.initial.length-1});
+      const key = {_id:setupId(room,kind,sender),room};
+      const stored = await setup.findOneAndUpdate(key,{$setOnInsert:{wire,...(kind === "package" && {device:sender})}},
+        {upsert:true,returnDocument:"after",includeResultMetadata:false});
+      if (stored.wire !== wire) fail(409);
+      if (kind === "welcome") await rooms.updateOne({_id:room,epoch:1},{$set:{established:true}});
+      return res.sendStatus(200);
+    }
+    const change = kind === "change", add = operation === "add";
+    if (!validId(id) || !(change || kind === "send") || fields !== (change ?
+        add ? "cursor,id,operation,target,welcome,wire" : "cursor,id,operation,target,wire" : "id,wire")) fail(400);
+    const previous = await events.findOne({room,id});
+    if (previous) {
+      if (previous.sender !== sender || previous.wire !== wire || previous.target !== target || previous.operation !== operation) fail(409);
+      return res.json({status:200,id,seq:previous.seq,duplicate:true});
+    }
+    if (!state.established) fail(409);
+    const event = {room,id,wire,sender,seq:state.seq+1};
+    const changes = {seq:event.seq};
+    if (change) {
+      const last = await events.findOne({room,sender:{$ne:sender}},{sort:{seq:-1}});
+      if (req.body.cursor !== cursor(last?.seq)) fail(409);
+      let next,removed;
+      try { ({next,removed}=changeRoster({devices:state.devices,actor:sender,target,operation,admin:state.admin,group:state.group})); }
+      catch { fail(409); }
+      validate(operation,wire,room,sender,id,{epoch:state.epoch});
+      const admissions = new Map(state.admissions), joins = new Map(state.memberSince);
+      if (add) {
+        validate("welcome",welcome,room,sender);
+        const user = accountOf(target);
+        const record = await setup.findOne({_id:setupId(room,"package",target)});
+        if (!members.includes(user) || state.revoked.includes(target) || !record || !await liveDevices(room,[target])) fail(409);
+        event.package = record.wire;
+        if (!joins.has(user)) joins.set(user,state.epoch+1);
+        admissions.set(target,{wire:welcome,devices:next,epoch:state.epoch+1,cursor:cursor(event.seq)});
+      }
+      for (const device of removed) admissions.delete(device);
+      Object.assign(event,{target,operation});
+      Object.assign(changes,{devices:next,epoch:state.epoch+1,admissions:[...admissions],memberSince:[...joins],
+        revoked:state.revoked.concat(removed)});
+    } else {
+      try { validateFrame("application",wire,room,sender,id,{epoch:state.epoch}); }
+      catch { fail(state.epoch > 1 ? 409 : 400); }
+    }
+    await transact(async session => {
+      if (!change) await writable(req,session);
+      if (!await liveDevices(room,[sender],session)) fail(403);
+      const match = {_id:chat._id,updatedAt:chat.updatedAt,members:chat.members};
+      const update = { $inc:{mlsWrites:1} };
+      if (operation === "remove" && members.includes(accountOf(target))) {
+        const removed = chat.members.find(member => String(member) === accountOf(target));
+        update.$pull = {members:removed,admins:removed};
+        update.$addToSet = {removedMembers:removed};
+        update.$set = {updatedAt:new Date()};
+      }
+      if (!(await Room.collection.updateOne(match,update,{session})).matchedCount) fail(409);
+      if (!(await rooms.updateOne({_id:room,epoch:state.epoch,seq:state.seq},{$set:changes},{session})).matchedCount) fail(409);
+      await events.insertOne(event,{session});
+    });
+    notify(members,room,id);
+    if (!change && sendPush) {
+      const message = {_id:event._id,timestamp:Date.now()};
+      void endpoints.distinct("sessionId",{room,device:{$in:state.devices}})
+        .then(sessions=>sendPush(chat,req.owner,message,sessions)).catch(()=>{});
+    }
+    res.json({status:200,id,seq:event.seq});
+  }));
+
+  router.get("/:room/:kind",route(async(req,res)=>{
+    const {room,state,members,admissions} = req.mls;
+    const {sender} = req;
+    const {kind} = req.params;
+    if (kind === "admission") return res.json(admissions.get(sender) || {pending:true});
+    if (kind === "events") {
+      const after = req.query.after ?? "";
+      if (typeof after !== "string" || (after && !/^[a-f0-9]{24}$/.test(after))) fail(400);
+      if (after < (admissions.get(sender)?.cursor || "")) fail(403);
+      const seq = after ? parseInt(after,16) : 0;
+      if (!Number.isSafeInteger(seq) || seq > state.seq) fail(400);
+      const rows = await events.find({room,sender:{$ne:sender},seq:{$gt:seq,$lte:state.seq}}).sort({seq:1}).limit(40).toArray();
+      return res.json(rows.map(row=>({...row,_id:cursor(row.seq)})));
+    }
+    const eligible = target => {
+      if (state.revoked.includes(target) || !members.includes(accountOf(target))) return false;
+      try { changeRoster({devices:state.devices,actor:sender,target,operation:"add",admin:state.admin,group:state.group}); return true; }
+      catch { return false; }
+    };
+    if (kind === "candidates") {
+      const list = await setup.distinct("device",{room});
+      return res.json({candidates:list.filter(eligible)});
+    }
+    if (!["welcome","package"].includes(kind)) fail(404);
+    const who = kind === "welcome" ? state.admin : req.query.member || state.initial.find(user=>user!==sender);
+    if (typeof who !== "string" || who === sender || state.revoked.includes(who) ||
+        (kind === "welcome" && !state.initial.includes(sender)) ||
+        (!state.devices.includes(who) && !eligible(who))) fail(403);
+    const entry = await setup.findOne({_id:setupId(room,kind,who)});
+    if (!entry) fail(404);
+    res.json({wire:entry.wire});
+  }));
+}

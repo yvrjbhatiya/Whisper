@@ -58,11 +58,12 @@ async function stop({ child }) {
   await exited;
 }
 
-async function server(directory, mongo, allowedOrigin = "") {
+async function server(directory, mongo, allowedOrigin = "", mode = "off") {
   const port = await freePort();
   const url = "http://127.0.0.1:" + port;
   const info = launch(process.execPath, [path.join(directory, "index.js")], {
     MONGO: mongo, NODE_PATH: path.join(backend, "node_modules"), PORT: String(port),
+    MONGO_AUTO_INDEX: "true", WHISPER_MLS_MODE: mode,
     REDIS_URL: "", SOCKET_IO_REDIS_ADAPTER: "false", FIREBASE_SERVICE_ACCOUNT_JSON: "",
     ACCOUNT_DELETION_SINGLE_INSTANCE: "true", WHISPER_ALLOWED_ORIGINS: allowedOrigin,
   });
@@ -543,6 +544,26 @@ async function run() {
   const db = client.db("whisper_fixture");
   const accounts = await seed(db);
   const uri = "mongodb://" + endpoint + "/whisper_fixture?replicaSet=whisper-fixture";
+  if (process.argv.includes("--mls-required")) {
+    const token = accounts[0].token;
+    const body = {room:dm,text:"synthetic legacy operation"};
+    for (const mode of ["required","off"]) {
+      const instance = await server(backend,uri,"",mode);
+      const {url} = instance;
+      await request(url,token,"/api/mls/v1/directory",{status:mode==="required" ? 403 : 404});
+      const first = await request(url,token,history(dm,"?limit=40"));
+      assert.equal(first.data.messages.length,40);
+      await send(url,token,{...body,id:"legacy-plain"},403);
+      const socket = await connect(url,token,1,["websocket"]);
+      for (const message of [body,{...body,clientMessageId:"legacy-outbox"}])
+        assert.equal((await ack(socket,"sendMessage",{message})).ok,false);
+      assert.equal(await db.collection("messages").countDocuments({text:body.text}),0);
+      socket.disconnect();
+      await stop(instance.info);
+    }
+    console.log("PASS mounted MLS router, legacy REST and socket rejection, read access and restart freeze");
+    return;
+  }
   const ui = process.env.PLAYWRIGHT_MODULE ? await startWeb() : null;
   const current = await server(backend, uri, ui?.origin);
   await until(async () => (await db.collection("messages").indexes()).some((index) => index.name === "room_1_timestamp_-1__id_-1"), "Timeline index did not build");
