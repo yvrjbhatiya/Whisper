@@ -25,6 +25,7 @@ import org.json.JSONObject;
 final class ChatAlerts {
     static final String PREFIX = "com.whisper.chat.NOTIFICATION_";
     static final String REPLY = PREFIX + "REPLY";
+    static final String MUTE = PREFIX + "MUTE";
     static final String READ = PREFIX + "READ";
     static final String DISMISS = PREFIX + "DISMISS";
     static final String OPEN = PREFIX + "OPEN";
@@ -32,11 +33,25 @@ final class ChatAlerts {
     private static final long RETENTION = 2L * 24 * 60 * 60 * 1000;
     private static final String PREFS = "whisper_notifications";
 
+    static synchronized boolean accepts(Context context, NotificationSession binding, Map<String, String> data) throws Exception {
+        String room = data.get("room"), id = data.get("messageId");
+        if (!canNotify(context) || room == null || id == null || !id.matches("[a-f0-9]{24}") ||
+            !allows(policy(context, binding.owner), "room".equals(data.get("kind")), room)) return false;
+        JSONObject state = read(context, room);
+        JSONObject through = state.optJSONObject("through");
+        long sent;
+        try { sent = Long.parseLong(data.get("timestamp")); } catch (NumberFormatException ignored) { return false; }
+        return sent >= System.currentTimeMillis() - RETENTION && (through == null || compare(sent, id, through) > 0)
+            && history(state).stream().noneMatch(item -> id.equals(item.optString("id")));
+    }
+
     static synchronized void receive(Context context, NotificationSession binding, Map<String, String> data) throws Exception {
         if (!NotificationSession.isCurrent(context, binding.lease) || !canNotify(context)) return;
         String room = data.get("room");
         String id = data.get("messageId");
         if (room == null || room.length() > 128 || id == null || !id.matches("[0-9a-f]{24}")) return;
+        if (NotificationActionReceiver.protectedDestination(room) || !"legacy".equals(data.getOrDefault("protocol", "legacy"))) return;
+        if (AppLock.protectedChat(context, binding.owner, room)) return;
         JSONObject policy = policy(context, binding.owner);
         boolean group = "room".equals(data.get("kind"));
         if (!allows(policy, group, room)) return;
@@ -49,13 +64,14 @@ final class ChatAlerts {
         List<JSONObject> history = history(state);
         if (history.stream().anyMatch(item -> id.equals(item.optString("id")))) return;
         boolean older = !history.isEmpty() && compare(sent, id, history.get(history.size() - 1)) < 0;
-        boolean preview = !"0".equals(data.get("preview")) && policy.optBoolean("previews", true) &&
-            (!older || state.optBoolean("preview", true));
-        if (!preview) stripPreviews(history);
+        boolean unlocked = !AppLock.enabled(context);
+        boolean preview = unlocked && "1".equals(data.get("preview")) && policy.optBoolean("previews", true);
+        boolean sender = unlocked && "1".equals(data.getOrDefault("sender", data.get("preview"))) && policy.optBoolean("sender", true);
+        redact(history, sender, preview);
         JSONObject row = new JSONObject().put("id", id).put("timestamp", sent)
-            .put("sender", preview ? text(data.get("senderName"), "Whisper") : "Whisper")
-            .put("senderId", preview ? text(data.get("senderId"), "") : "")
-            .put("avatar", preview ? text(data.get("senderAvatar"), "") : "")
+            .put("sender", sender ? text(data.get("senderName"), "Whisper") : "Whisper")
+            .put("senderId", sender ? text(data.get("senderId"), "") : "")
+            .put("avatar", sender ? text(data.get("senderAvatar"), "") : "")
             .put("body", preview ? text(data.get("body"), "New message") : "New message");
         history.add(row);
         history.sort((a, b) -> compare(a.optLong("timestamp"), a.optString("id"), b));
@@ -63,9 +79,9 @@ final class ChatAlerts {
             JSONObject removed = history.remove(0);
             state.put("through", new JSONObject().put("id", removed.optString("id")).put("timestamp", removed.optLong("timestamp")));
         }
-        state.put("history", new JSONArray(history)).put("title", preview ? text(data.get("title"), "Whisper") : "Whisper")
-            .put("group", group);
-        if (!older) state.put("preview", preview);
+        state.put("history", new JSONArray(history)).put("group", group)
+            .put("title", sender ? text(data.get("title"), "Whisper") : "Whisper")
+            .put("roomIcon", sender ? text(data.get("roomIcon"), "") : "");
         save(context, room, state, false);
         render(context, binding, room, state, history, older);
     }
@@ -90,7 +106,10 @@ final class ChatAlerts {
             .put("history", new JSONArray(history));
         save(context, room, state, true);
         NotificationManager manager = context.getSystemService(NotificationManager.class);
-        if (history.isEmpty()) manager.cancel(room, 0);
+        if (history.isEmpty()) {
+            manager.cancel(room, 0);
+            ConversationShortcut.remove(context, room);
+        }
         else render(context, binding, room, state, history, true);
     }
 
@@ -112,8 +131,25 @@ final class ChatAlerts {
         } catch (Exception ignored) {}
     }
 
+    static synchronized void muted(Context context, NotificationSession binding, String room) throws Exception {
+        if (!NotificationSession.isCurrent(context, binding.lease)) return;
+        JSONObject current = policy(context, binding.owner);
+        JSONArray rooms = current.optJSONArray("muted");
+        if (rooms == null) rooms = new JSONArray();
+        if (!muted(current, room)) rooms.put(room);
+        setPolicy(context, binding.owner, current.put("muted", rooms));
+        forget(context, room);
+    }
+
+    static synchronized void forget(Context context, String room) {
+        context.getSystemService(NotificationManager.class).cancel(room, 0);
+        ConversationShortcut.remove(context, room);
+        prefs(context).edit().remove("room:" + room).apply();
+    }
+
     static synchronized void clear(Context context) {
         context.getSystemService(NotificationManager.class).cancelAll();
+        ConversationShortcut.remove(context, null);
         prefs(context).edit().clear().apply();
     }
 
@@ -128,15 +164,9 @@ final class ChatAlerts {
             if (room == null || item.getId() != 0) continue;
             JSONObject state = read(context, room);
             boolean group = state.optBoolean("group");
-            boolean previewOff = previous.optBoolean("previews", true) && !next.optBoolean("previews", true);
-            if (!allows(next, group, room) || previewOff) {
-                manager.cancel(room, 0);
-                if (previewOff) {
-                    List<JSONObject> rows = history(state);
-                    stripPreviews(rows);
-                    save(context, room, state.put("history", new JSONArray(rows)).put("title", "Whisper").put("preview", false), true);
-                }
-            }
+            boolean stricter = previous.optBoolean("previews", true) && !next.optBoolean("previews", true)
+                || previous.optBoolean("sender", true) && !next.optBoolean("sender", true);
+            if (!allows(next, group, room) || stricter) forget(context, room);
         }
     }
 
@@ -161,28 +191,35 @@ final class ChatAlerts {
 
     private static void render(Context context, NotificationSession binding, String room, JSONObject state,
                                List<JSONObject> history, boolean silent) throws Exception {
-        if (!canNotify(context)) return;
+        if (!canNotify(context) || AppLock.protectedChat(context, binding.owner, room) ||
+            NotificationActionReceiver.protectedDestination(room)) return;
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         boolean group = state.optBoolean("group");
         JSONObject currentPolicy = policy(context, binding.owner);
         if (!allows(currentPolicy, group, room)) return;
-        if (!currentPolicy.optBoolean("previews", true)) stripPreviews(history);
+        boolean unlocked = !AppLock.enabled(context);
+        boolean names = unlocked && currentPolicy.optBoolean("sender", true);
+        redact(history, names, unlocked && currentPolicy.optBoolean("previews", true));
         String channel = group ? "group_messages" : "direct_messages";
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             manager.createNotificationChannel(new NotificationChannel(channel, group ? "Group messages" : "Direct messages",
                 NotificationManager.IMPORTANCE_HIGH));
-        String title = state.optString("title", "Whisper");
         JSONObject tip = history.get(history.size() - 1);
+        String title = names ? (group ? state.optString("title", "Whisper") : tip.optString("sender", "Whisper")) : "Whisper";
+        IconCompat picture = names ? NotificationAvatar.forId(context, group ? state.optString("roomIcon") : tip.optString("avatar")) : null;
         String id = tip.optString("id");
         long timestamp = tip.optLong("timestamp");
         NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(new Person.Builder().setName("You").build())
-            .setConversationTitle(title).setGroupConversation(group);
+            .setGroupConversation(group);
+        if (group && names && !"Whisper".equals(title)) style.setConversationTitle(title);
+        Person latestSender = null;
         for (JSONObject item : history) {
             Person.Builder person = new Person.Builder().setName(item.optString("sender", "Whisper"));
             if (!item.optString("senderId").isEmpty()) person.setKey(item.optString("senderId"));
             IconCompat avatar = NotificationAvatar.forId(context, item.optString("avatar"));
             if (avatar != null) person.setIcon(avatar);
-            style.addMessage(item.optString("body", "New message"), item.optLong("timestamp"), person.build());
+            latestSender = person.build();
+            style.addMessage(item.optString("body", "New message"), item.optLong("timestamp"), latestSender);
         }
         Intent open = intent(context, MainActivity.class, OPEN, binding, room, id, timestamp)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -197,16 +234,24 @@ final class ChatAlerts {
             action(context, READ, binding, room, id, timestamp, PendingIntent.FLAG_IMMUTABLE))
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
             .setAuthenticationRequired(true).build();
+        NotificationCompat.Action mute = new NotificationCompat.Action.Builder(android.R.drawable.ic_lock_silent_mode, "Mute",
+            action(context, MUTE, binding, room, id, timestamp, PendingIntent.FLAG_IMMUTABLE))
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MUTE)
+            .setAuthenticationRequired(true).build();
         Notification generic = new NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Whisper").setContentText("New message").build();
-        Notification notification = new NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.ic_notification)
+        NotificationCompat.Builder notification = new NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title).setContentText(tip.optString("body")).setStyle(style).setWhen(timestamp)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE).setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(generic)
             .setOnlyAlertOnce(silent).setContentIntent(tap)
-            .setDeleteIntent(action(context, DISMISS, binding, room, id, timestamp, PendingIntent.FLAG_IMMUTABLE))
-            .addAction(reply).addAction(read).build();
-        manager.notify(room, 0, notification);
+            .setDeleteIntent(action(context, DISMISS, binding, room, id, timestamp, PendingIntent.FLAG_IMMUTABLE));
+        if (picture != null) notification.setLargeIcon(picture.getBitmap());
+        if (unlocked) notification.addAction(reply).addAction(read).addAction(mute);
+        if (names && !tip.optString("senderId").isEmpty()) {
+            ConversationShortcut.attach(context, notification, room, title, group ? null : latestSender, picture, open);
+        } else ConversationShortcut.remove(context, room);
+        manager.notify(room, 0, notification.build());
     }
 
     private static PendingIntent action(Context context, String action, NotificationSession binding, String room, String id, long timestamp, int flags) {
@@ -227,7 +272,9 @@ final class ChatAlerts {
     }
 
     private static JSONObject read(Context context, String room) throws Exception {
-        return new JSONObject(prefs(context).getString("room:" + room, "{}"));
+        JSONObject saved = new JSONObject(prefs(context).getString("room:" + room, "{}"));
+        if (!saved.has("sealed")) return saved;
+        return new JSONObject(SessionTokenStore.unseal(PREFS, saved.getString("sealed")));
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -249,7 +296,8 @@ final class ChatAlerts {
         });
         retained.sort((a, b) -> Long.compare(updated(b.getValue()), updated(a.getValue())));
         for (int index = 63; index < retained.size(); index++) edit.remove(retained.get(index).getKey());
-        edit.putString("room:" + room, state.put("updated", now).toString());
+        edit.putString("room:" + room, new JSONObject().put("updated", now)
+            .put("sealed", SessionTokenStore.seal(PREFS, state.toString())).toString());
         if (durable) {
             if (!edit.commit()) throw new IllegalStateException("Notification boundary could not be saved.");
         } else edit.apply();
@@ -270,8 +318,11 @@ final class ChatAlerts {
         return result;
     }
 
-    private static void stripPreviews(List<JSONObject> history) throws Exception {
-        for (JSONObject row : history) row.put("sender", "Whisper").put("senderId", "").put("avatar", "").put("body", "New message");
+    private static void redact(List<JSONObject> history, boolean sender, boolean preview) throws Exception {
+        for (JSONObject row : history) {
+            if (!sender) row.put("sender", "Whisper").put("senderId", "").put("avatar", "");
+            if (!preview) row.put("body", "New message");
+        }
     }
 
     private static String text(String value, String fallback) {

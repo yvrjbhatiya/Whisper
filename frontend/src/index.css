@@ -6,17 +6,20 @@
 html[data-navigation] { view-transition-name: none; }
 html[data-navigation] .screen-content { view-transition-name: whisper-screen; }
 html[data-navigation]::view-transition { pointer-events: none; }
+html[data-navigation]::view-transition-group(whisper-screen) {
+  animation-duration: var(--screen-duration);
+}
 html[data-navigation]::view-transition-old(whisper-screen) {
   animation: none;
   mix-blend-mode: normal;
 }
 html[data-navigation]::view-transition-new(whisper-screen) {
-  animation: screen-enter var(--screen-duration) cubic-bezier(.2,.75,.3,1) both;
+  animation: screen-enter var(--screen-duration) var(--motion-easeOut, ease-out) both;
   mix-blend-mode: normal;
 }
 html[data-navigation="back"] { --screen-offset: -12px; }
 @keyframes screen-enter {
-  from { opacity: .86; transform: translateX(var(--screen-offset, 12px)); }
+  from { opacity: .72; transform: translateX(var(--screen-offset, 12px)); }
 }
 
 :root {
@@ -513,10 +516,20 @@ input, textarea, [contenteditable="true"] {
 .message-metadata svg { transition: color 120ms ease-out; }
 
 @media (prefers-reduced-motion: no-preference) {
+  :where(button:enabled:not([data-message-bubble], [data-chat-selection-row], [style])) {
+    transition-property: scale;
+    transition-duration: var(--motion-icon, 110ms);
+  }
   button:enabled:active:not([data-message-bubble], [data-chat-selection-row]) {
     scale: .975;
-    transition: scale 90ms ease-out;
+    transition-duration: var(--motion-press, 95ms);
   }
+  .motion-dialog { animation: whisper-icon var(--motion-modal, 200ms) var(--motion-easeOut, ease-out); }
+  .motion-media { animation: whisper-icon var(--motion-media, 260ms) var(--motion-easeOut, ease-out); }
+  .motion-surface { animation: screen-enter var(--motion-screen, 220ms) var(--motion-easeOut, ease-out); }
+  .motion-tab, .message-upload { animation: whisper-fade var(--motion-tab, 135ms) ease-out; }
+  .sheet-host > [aria-hidden="true"]:first-child { animation: whisper-fade var(--motion-modal, 200ms) ease-out; }
+  .sheet-host[inert] > [aria-hidden="true"]:first-child { animation: whisper-dismiss var(--motion-close, 180ms) ease-in forwards; }
   .motion-typing { animation: whisper-typing 1.35s ease-in-out infinite alternate; }
   [role="switch"] ~ span { transition-duration: 120ms; }
   details[open] > p { animation: whisper-icon 150ms ease-out; }
@@ -532,6 +545,8 @@ input, textarea, [contenteditable="true"] {
   }
 }
 
+@keyframes whisper-fade { from { opacity: 0; } }
+@keyframes whisper-dismiss { to { opacity: 0; } }
 @keyframes whisper-icon {
   from { opacity: .5; scale: .96; }
   to { opacity: 1; scale: 1; }

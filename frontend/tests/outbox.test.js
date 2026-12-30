@@ -52,6 +52,21 @@ const job = (id, room = "chat", kind = "text") => ({
   id, room, command: { kind, text: id }, display: { _id: `pending-${id}`, clientMessageId: id, userId: "actor" },
 });
 
+test("legacy outbox rejects protected destinations before storage and on recovery", async t => {
+  const f = fixture(t);
+  const box = f.start();
+  for (const room of ["mls-fixture-test","mls:room","!" + "a".repeat(43), "!old:whisper.test", "matrix:v1:room"]) {
+    assert.throws(() => box.enqueue([{ job: job("new", room) }]), /different transport/);
+  }
+  assert.throws(() => box.enqueue([{ job: { ...job("new"), protocol: "matrix" } }]));
+  assert.equal(f.jobs.size, 0);
+  f.jobs.set("saved", { ...job("saved", "matrix:v1:room"), state: "pending" });
+  f.connect();
+  box.wake();
+  await until(() => f.jobs.get("saved").state === "failed");
+  assert.equal(f.attempts.length, 0);
+});
+
 test("offline text and large attachment survive restart and drain in order", async (t) => {
   const f = fixture(t);
   const before = f.start();

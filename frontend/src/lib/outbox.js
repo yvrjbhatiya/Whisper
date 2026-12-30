@@ -1,6 +1,14 @@
 const partSize = 96 * 1024; 
 const maxWireBytes = 3 * 1024 * 1024;
 
+function assertLegacy(job) {
+  for (const item of [job, job.command]) {
+    if ((item?.protocol != null && item.protocol !== "legacy") ||
+        /^(?:mls-fixture-|mls:|matrix:|![^\s:]+:|![\w-]{43}$)/i.test(String(item?.room || "").trim()))
+      throw Object.assign(new Error("This conversation requires a different transport."), { permanent: true });
+  }
+}
+
 export function newOperationId() {
   return globalThis.crypto.randomUUID?.() ||
     Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -79,6 +87,7 @@ export function createOutbox({ account, storage, send, sendMedia, onChange, onCo
     const { ready: job, wait } = nextOutboxAttempt(jobs, clock());
     if (!job) return wait;
     try {
+      assertLegacy(job);
       let binary, parts;
       if (job.mediaParts) {
         parts = await store.outboxMedia(job.id);
@@ -170,6 +179,7 @@ export function createOutbox({ account, storage, send, sendMedia, onChange, onCo
     enqueue(entries, { restoring = false } = {}) {
       if (!active()) throw new Error("This session has ended.");
       const jobs = entries.map(({ job }) => {
+        assertLegacy(job);
         order = Math.max(clock(), order + 1);
         return { ...job, queuedAt: restoring ? job.queuedAt : order, state: "pending", retryAt: 0, attempts: 0 };
       });

@@ -11,6 +11,7 @@ export default function RoomMemberPage({ userId, roomName, viewerId, token, onDi
   const [room, setRoom] = useState(initialRoom || null);
   const [profileError, setProfileError] = useState("");
   const [roomError, setRoomError] = useState("");
+  const [opening, setOpening] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const loadRoom = useCallback((force = false) => loadDetails(roomName, force), [loadDetails, roomName]);
@@ -72,7 +73,7 @@ export default function RoomMemberPage({ userId, roomName, viewerId, token, onDi
       <div className="identity-row">
         <span className="identity-avatar"><Avatar avatar={profile.avatar} size="100%" /></span>
         <div className="min-w-0 flex-1"><h2 className="break-words font-display text-lg font-bold leading-tight sm:text-xl">{profile.displayName || profile.username || "Member"}</h2>{profile.username && <p className="mt-1 truncate text-sm font-medium text-iris-600 dark:text-iris-300">@{profile.username}</p>}</div>
-        {!isSelf && member && !profile.isDeleted && profile.username && <button type="button" disabled={busy} onClick={async () => { setBusy(true); try { await onDirectMessage(profile); } catch (err) { notify.fail(err, "Couldn't open a direct message."); } finally { setBusy(false); } }} aria-label={`Message ${profile.displayName || profile.username}`} title="Direct message" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-iris-600 text-ink-950 transition hover:bg-iris-500 disabled:opacity-50"><FiMessageCircle size={20} /></button>}
+        {!isSelf && member && !profile.isDeleted && profile.username && <button type="button" disabled={opening} onClick={async () => { setOpening(true); try { await onDirectMessage(profile); } catch (err) { notify.fail(err, "Couldn't open a direct message."); } finally { setOpening(false); } }} aria-label={`Message ${profile.displayName || profile.username}`} title="Direct message" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-iris-600 text-ink-950 transition hover:bg-iris-500 disabled:opacity-50"><FiMessageCircle size={20} /></button>}
       </div>
       <div className="mt-4 border-t border-fog-200 pt-3 dark:border-white/10"><p className="mb-1 text-xs font-medium text-ink-500 dark:text-neutral-400">About</p><p className="min-h-5 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200">{profile.bio === undefined ? "" : profile.bio || "No bio available."}</p></div>
     </section>

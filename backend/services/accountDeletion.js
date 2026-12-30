@@ -51,7 +51,7 @@ async function cleanup(userId, io) {
       await Voice.deleteMany({ $or: [{ userId }, { room: { $in: directNames } }] }, { session });
       await Attachment.deleteMany({ $or: [{ userId }, { room: { $in: directNames } }] }, { session });
       await Room.deleteMany({ isDirect: true, members: userId }, { session });
-      await Message.updateMany({ $or: [{ readBy: userId }, { deliveredTo: userId }, { "reactions.userIds": userId }] }, { $pull: { readBy: userId, deliveredTo: userId, "reactions.$[].userIds": userId } }, { session });
+      await Message.updateMany({ $or: [{ readBy: userId }, { privatelyReadBy: userId }, { deliveredTo: userId }, { "reactions.userIds": userId }] }, { $pull: { readBy: userId, privatelyReadBy: userId, deliveredTo: userId, "reactions.$[].userIds": userId } }, { session });
       await User.updateMany({}, { $pull: { blockedUsers: userId, pinnedRooms: { $in: directNames }, mutedRooms: { $in: directNames }, clearedRooms: { room: { $in: directNames } } } }, { session });
       await Session.deleteMany({ userId }, { session });
       await MessageCommand.deleteMany({ userId }, { session });

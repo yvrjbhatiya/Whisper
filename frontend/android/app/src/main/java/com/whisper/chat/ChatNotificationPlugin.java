@@ -40,7 +40,9 @@ public class ChatNotificationPlugin extends Plugin {
         if (parts.size() != 4 || !ChatAlerts.OPEN.equals(parts.get(0)) || parts.get(2).isEmpty()) return null;
         try {
             NotificationSession binding = NotificationSession.load(context);
-            if (binding == null || !binding.lease.equals(parts.get(1))) return null;
+            if (binding == null || !binding.lease.equals(parts.get(1)) ||
+                NotificationActionReceiver.protectedDestination(parts.get(2)) ||
+                AppLock.protectedChat(context, binding.owner, parts.get(2))) return null;
             return new JSObject().put("room", parts.get(2)).put("owner", binding.owner);
         } catch (Exception ignored) { return null; }
     }

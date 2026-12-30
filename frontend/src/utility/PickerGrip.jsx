@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { pullDistance, pullStart, shouldDismiss } from "../lib/motion";
 
 export default function PickerGrip({ slot, close }) {
   const drag = useRef(null);
@@ -20,14 +21,14 @@ export default function PickerGrip({ slot, close }) {
     const height = node.clientHeight;
     if (!height) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { id: event.pointerId, y: event.clientY, time: event.timeStamp, height };
+    drag.current = pullStart(event, height);
     node.dataset.dragging = "true";
   };
 
   const move = event => {
     const gesture = drag.current;
     if (gesture?.id !== event.pointerId) return;
-    const distance = Math.min(gesture.height - 4, Math.max(0, event.clientY - gesture.y));
+    const distance = Math.min(gesture.height - 4, pullDistance(gesture, event));
     slot.current.style.setProperty("--pull", distance + "px");
   };
 
@@ -36,10 +37,7 @@ export default function PickerGrip({ slot, close }) {
     if (gesture?.id !== event.pointerId) return;
     drag.current = null;
     const node = slot.current;
-    const distance = event.clientY - gesture.y;
-    const speed = distance / Math.max(1, event.timeStamp - gesture.time);
-    const dismiss = event.type === "pointerup" && (distance >= Math.min(68, gesture.height * .25) ||
-      (distance > 18 && speed > .55));
+    const dismiss = shouldDismiss(gesture, event);
     delete node.dataset.dragging;
     node.dataset.motion = dismiss ? "close" : "snap";
     node.style.removeProperty("--pull");

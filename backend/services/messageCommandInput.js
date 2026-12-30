@@ -1,4 +1,5 @@
 const { createHash } = require("node:crypto");
+const { protectedDestination } = require("./roomPermissions");
 const { promisify } = require("node:util");
 const gunzip = promisify(require("node:zlib").gunzip);
 
@@ -23,6 +24,8 @@ async function decompressMedia(input) {
 
 async function parseMessageCommand(body, wireBytes) {
   const { id, kind, room, targetId, replyToId, mediaGroupId, baseText } = body || {};
+  if (protectedDestination(room) || (body?.protocol != null && body.protocol !== "legacy"))
+    throw commandError(400, "Unsupported room protocol.");
   if (typeof id !== "string" || !operationId.test(id) || typeof room !== "string" || !room || room.length > 200 ||
       !["text", "attachment", "voice", "forward", "edit", "delete", "hide"].includes(kind))
     throw commandError(400, "Invalid message operation.");

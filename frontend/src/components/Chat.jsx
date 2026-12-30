@@ -1,17 +1,21 @@
+import { ownReaction, projectReaction } from "../lib/reactionState";
+import { useActions } from "../lib/useActions";
 import { navigateScreen } from "../lib/screenMotion";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import HomeFilterPager from "../utility/HomeFilterPager";
 import MotionPanel from "../utility/MotionPanel";
 import { AnimatePresence } from "framer-motion";
 import { animateInteraction, motionAllowed } from "../lib/motion";
-import { useState, useLayoutEffect, useEffect, useRef, useCallback, useMemo, memo } from "react";
+import { lazy, Suspense, startTransition, useState, useLayoutEffect, useEffect, useRef, useCallback, useMemo, memo } from "react";
+import useMlsDirectory from "../lib/useMlsDirectory";
 import PropTypes from "prop-types";
 import { Capacitor } from "@capacitor/core";
-import { Haptics, ImpactStyle } from "@capacitor/haptics";
+import { tapHaptic } from "../lib/feedback";
 import { Keyboard } from "@capacitor/keyboard";
 import logo from "../images/logo.svg";
 import {
   FiMessageCircle,
+  FiShield,
   FiBell,
   FiX,
   FiUsers,
@@ -70,6 +74,8 @@ import ForwardMessageModal from "../utility/ForwardMessageModal";
 import PrivateRoomPage from "../utility/PrivateRoomPage";
 import { startPushNotifications, clearChatNotification, setForegroundNotificationAccount, setChatNotificationPolicy } from "../lib/pushNotifications";
 import { chatTitle } from "../lib/chatTitle";
+import useChatLocks from "../lib/chatLocks";
+import { chatAuthorized, ordinaryChat, ordinaryItems } from "../lib/chatLockPolicy";
 import { useMessageClipboard } from "../lib/useMessageClipboard";
 
 const APP_TITLE = "Whisper";
@@ -86,6 +92,9 @@ const deletedPlaceholder = (message, deletedByUserId = message.deletedByUserId, 
   deletedByAdmin: Boolean(message.deletedByAdmin),
 });
 
+const MlsRoom = import.meta.env.MODE === "mls-stage"
+  ? lazy(() => import("../utility/MlsRoom")) : null;
+const protectedRoom = room => room.protocol === "matrix" || room.protocol === "mls";
 const isDirectRoom = (room) =>
   Boolean(
     room?.isDirect ||
@@ -183,7 +192,9 @@ const ConversationRow = memo(function ConversationRow({ room, preview, selected,
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-[0.8125rem] leading-5 text-ink-600/80 dark:text-neutral-400">
-              {subtitle}
+              {import.meta.env.MODE === "mls-stage"
+                ? protectedRoom(room) ? (room.protocol === "mls" ? "Private · MLS staging" : "Private · Unavailable") : "Legacy · " + (subtitle || "Server-readable")
+                : subtitle}
             </span>
             {(room.pinned || room.muted) && (
               <span className="inline-flex shrink-0 items-center gap-1 text-ink-500 dark:text-neutral-400">
@@ -338,10 +349,6 @@ function Chat({
   onLogout,
 }) {
   const confirm = useConfirm();
-  const tapHaptic = () => {
-    if (Capacitor.isNativePlatform()) Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
-    else { try { navigator.vibrate?.(8); } catch { /* empty */ } }
-  };
   const username = user?.username || "";
   const displayName = user?.displayName || username || "there";
 
@@ -389,6 +396,10 @@ function Chat({
   const previewsRef = useRef(roomPreviews);
   previewsRef.current = roomPreviews;
   const [currentRoom, setCurrentRoom] = useState("");
+  const [mlsEntry, setMlsEntry] = useState(null);
+  const locks = useChatLocks(user.id, rooms, currentRoom);
+  const mls = useMlsDirectory(user?.id, token, locks.locked);
+  const { access: chatAccess, action: lockAction, visible: ordinaryRooms, listOpen, setListOpen } = locks;
   const [showCreate, setShowCreate] = useState(false);
   const [showJoinPrivate, setShowJoinPrivate] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -402,7 +413,9 @@ function Chat({
   const [messageRequests, setMessageRequests] = useState([]);
   const [requestsLoading, setRequestsLoading] = useState(false);
   const [requestsError, setRequestsError] = useState("");
-  const [requestBusy, setRequestBusy] = useState("");
+  const requestActions = useActions();
+  const preferencesRef = useRef(user?.notificationSettings);
+  preferencesRef.current = user?.notificationSettings;
   const [privateRoomPage, setPrivateRoomPage] = useState("");
   const [presence, setPresence] = useState({});
   const [lastSeen, setLastSeen] = useState({});
@@ -415,14 +428,15 @@ function Chat({
   const [editingMessage, setEditingMessage] = useState(null);
   const [replyingTo, setReplyingTo] = useState(null);
   const [forwardingMessage, setForwardingMessage] = useState(null);
-  const clipboard = useMessageClipboard(user?.id, token);
+  const clipboard = useMessageClipboard(user?.id, token, locks.locked?.has(currentRoom) ? currentRoom : "");
   const [forwardBusy, setForwardBusy] = useState(false);
   const deletingRoomRef = useRef(false);
   const [clearHistoryTarget, setClearHistoryTarget] = useState(null);
   const [selectedHomeChatNames, setSelectedHomeChatNames] = useState([]);
   const selectedHomeChatSet = useMemo(() => new Set(selectedHomeChatNames), [selectedHomeChatNames]);
   const homeRowActionsRef = useRef(null);
-  const [pendingChatPreferences, setPendingChatPreferences] = useState({});
+  const chatPreferences = useActions();
+  const reactions = useActions();
   const [deletingChatForMe, setDeletingChatForMe] = useState(false);
   const [deleteHistoryTarget, setDeleteHistoryTarget] = useState(null);
   const [deletingHistory, setDeletingHistory] = useState(false);
@@ -455,7 +469,8 @@ function Chat({
   const storageCacheRef = useRef({ files: null, savedAt: 0, revision: 0 });
   useEffect(() => () => historyCacheRef.current.clear(), [user?.id]);
   const historyGenerationRef = useRef(0);
-  const pendingChatPreferencesRef = useRef(new Map());
+  const pendingChatPreferencesRef = useRef(chatPreferences.pending);
+  pendingChatPreferencesRef.current = chatPreferences.pending;
   const receivedMessagesRef = useRef({ sequence: 0, versions: {} });
   const arrivalHandler = useRef(null);
   const outboxRef = useRef(null);
@@ -667,11 +682,9 @@ function Chat({
     if (!token) return;
     if (!navigator.onLine) return;
     const sequence = ++requestsSequenceRef.current;
-    setRequestsLoading(true);
+    if (background !== true || !requestsFetchedRef.current) setRequestsLoading(true);
     try {
-      const data = await (background === true
-        ? apiRead("/api/rooms/requests", token, historyGenerationRef.current)
-        : apiFetch("/api/rooms/requests", { token }));
+      const data = await apiRead("/api/rooms/requests", token, historyGenerationRef.current);
       if (sequence === requestsSequenceRef.current) {
         requestsFetchedRef.current = true;
         setMessageRequests(data.requests || []);
@@ -839,9 +852,10 @@ function Chat({
       const room = roomsRef.current.find((item) => item.name === notice.room);
       const isAndroidApp = Capacitor.getPlatform() === "android";
       const directNotice = room ? room.isDirect : notice.kind !== "room";
-      const muted = mutedRoomsRef.current.has(notice.room) ||
-        user?.notificationSettings?.enabled === false ||
-        (directNotice ? user?.notificationSettings?.direct === false : user?.notificationSettings?.rooms === false);
+      const muted = !ordinaryChat(chatAccess.current.locked, notice.room) ||
+        mutedRoomsRef.current.has(notice.room) ||
+        preferencesRef.current?.enabled === false ||
+        (directNotice ? preferencesRef.current?.direct === false : preferencesRef.current?.rooms === false);
       const title = chatTitle({
         displayName:
           room?.displayName ||
@@ -850,10 +864,11 @@ function Chat({
         isPrivate: !directNotice,
       });
       const body = notice.text || "Sent you a message";
-      const hidePreview = user?.notificationSettings?.previews === false;
+      const hidePreview = preferencesRef.current?.previews === false;
+      const hideSender = preferencesRef.current?.sender === false;
       const text = hidePreview
         ? "New message"
-        : notice.senderName && !directNotice
+        : !hideSender && notice.senderName && !directNotice
           ? `${notice.senderName}: ${body}`
           : body;
 
@@ -865,7 +880,7 @@ function Chat({
             {
               id: notice.room,
               room: notice.room,
-              title: hidePreview ? "Whisper" : title,
+              title: hideSender ? "Whisper" : title,
               text,
               count: (existing?.count || 0) + 1,
               at: Date.now(),
@@ -890,7 +905,7 @@ function Chat({
 
       if (muted) return;
 
-      notify.message(`${hidePreview ? "Whisper" : title}: ${text}`.slice(0, 140), {
+      notify.message(`${hideSender ? "Whisper" : title}: ${text}`.slice(0, 140), {
         toastId: `message-${notice.room}`,
         action: {
           label: "Open",
@@ -905,7 +920,7 @@ function Chat({
         Notification.permission === "granted"
       ) {
         try {
-          const system = new Notification(title, {
+          const system = new Notification(hideSender ? "Whisper" : title, {
             body: text,
             tag: `room-${notice.room}`,
             icon: logo,
@@ -1310,11 +1325,12 @@ function Chat({
           setReplyingTo(null);
         }
       }
-      loadRoomsRef.current();
+      if (deleted || cleared) loadRoomsRef.current();
     };
     const onMessageRequestsUpdated = () => {
-      loadRequestsRef.current();
-      loadRoomsRef.current();
+      historyGenerationRef.current++;
+      loadRequestsRef.current(true);
+      loadRoomsRef.current(true);
     };
     const onRoomPermissionsUpdated = ({ room } = {}) => {
       if (room) historyCacheRef.current.delete(room);
@@ -1390,6 +1406,30 @@ function Chat({
       ["messageDelivered", orSync(onMessageDelivered)],
       ["roomRead", orSync(onRoomRead, onReadNotification)],
       ["profileUpdated", orSync(onProfileUpdated)],
+      ["accountSettingsUpdated", (account) => onProfileChange?.(account)],
+      ["privacyUpdated", ({ id }) => {
+        if (!id || String(id) === String(user?.id)) return;
+        const version = (profileVersionsRef.current.get(id) || 0) + 1;
+        profileVersionsRef.current.set(id, version);
+        setPresence((previous) => ({ ...previous, [id]: false }));
+        setLastSeen((previous) => {
+          if (!Object.hasOwn(previous, id)) return previous;
+          const next = { ...previous };
+          delete next[id];
+          return next;
+        });
+        setRooms((previous) => previous.map((room) => String(room.peerId) === id
+          ? { ...room, peerLastSeen: null, peerAvatar: "" } : room));
+        setProfiles((previous) => previous[id]
+          ? { ...previous, [id]: { ...previous[id], avatar: "", bio: "" } } : previous);
+        const sync = chatSyncRef.current;
+        if (sync?.ready) sync.wake();
+        else loadRoomsRef.current();
+        socket.timeout(6000).emit("getPresence", [id], (error, status) => {
+          if (!error && status && profileVersionsRef.current.get(id) === version)
+            setPresence((previous) => ({ ...previous, [id]: Boolean(status[id]) }));
+        });
+      }],
       ["accountDeleted", orSync(onAccountDeleted)],
       ["historyDeleted", orSync(onHistoryDeleted)],
       ["messageHidden", orSync(onMessageHidden)],
@@ -1408,7 +1448,7 @@ function Chat({
     return () => {
       for (const [event, handler] of listeners) socket.off(event, handler);
     };
-  }, [user?.id, user?.username, user?.notificationSettings?.previews, user?.notificationSettings?.enabled, user?.notificationSettings?.direct, user?.notificationSettings?.rooms, applySharedHistoryDeleted, refreshOpenHistory, removeLocalHistory, writeLocal]);
+  }, [chatAccess, user?.id, user?.username, onProfileChange, applySharedHistoryDeleted, refreshOpenHistory, removeLocalHistory, writeLocal]);
 
   useEffect(() => {
     let authenticationFailures = 0;
@@ -2303,8 +2343,11 @@ function Chat({
   ]);
 
   const enterRoom = useCallback(
-    (roomName) => {
-      if (!roomName) return;
+    async (roomName) => {
+      if (!roomName || !chatAccess.current.locked || mlsEntry || /^(?:mls-fixture-|mls:)/i.test(roomName) || /^(![\w-]{43}$|!.*:|matrix:)/i.test(roomName)) return;
+      if (!chatAuthorized(chatAccess.current, roomName) &&
+          !await lockAction("open", roomName)) return;
+      setListOpen(false);
       setSelectedHomeChatNames([]);
       if (roomRef.current === roomName) {
         setHomeSearchOpen(false);
@@ -2334,13 +2377,14 @@ function Chat({
       setPrivateRoomPage("");
 
     },
-    [subscribeToRoom],
+    [subscribeToRoom, lockAction, chatAccess, setListOpen, mlsEntry],
   );
 
   enterRoomRef.current = enterRoom;
+  const lockListReady = Boolean(locks.locked);
 
   useEffect(() => {
-    if (!token) return undefined;
+    if (!token || !lockListReady) return undefined;
     return startPushNotifications(
       token,
       (room) => {
@@ -2359,7 +2403,7 @@ function Chat({
         incomingNoticeHandlerRef.current(notice);
       },
     );
-  }, [token, user?.id]);
+  }, [token, user?.id, lockListReady]);
 
   useEffect(() => {
     setForegroundNotificationAccount(user?.id);
@@ -2368,7 +2412,7 @@ function Chat({
 
   const nativePolicy = JSON.stringify({
     ...user?.notificationSettings,
-    muted: user?.mutedRooms || [],
+    muted: Array.from(mutedRoomsRef.current),
   });
   useEffect(() => setChatNotificationPolicy(user?.id, JSON.parse(nativePolicy)), [nativePolicy, user?.id]);
 
@@ -2402,7 +2446,7 @@ function Chat({
   };
 
   const openPrivateRoom = (room) => {
-    if (!room?.name) return;
+    if (!room?.name || !locks.locked || locks.locked.has(room.name)) return;
     if (room.name !== currentRoom) enterRoom(room.name);
     setShowProfile(false);
     setPrivateRoomPage(room.name);
@@ -2416,7 +2460,9 @@ function Chat({
   };
 
   const handleAndroidBack = useCallback(() => {
-    if (window.__whisperCloseConfirmation) {
+    if (listOpen) {
+      setListOpen(false);
+    } else if (window.__whisperCloseConfirmation) {
       window.__whisperCloseConfirmation();
     } else if (window.__whisperCloseMediaPreview) {
       window.__whisperCloseMediaPreview();
@@ -2430,6 +2476,8 @@ function Chat({
       window.__whisperCloseAvatarPicker();
     } else if (window.__whisperCloseMessageSelection) {
       window.__whisperCloseMessageSelection();
+    } else if (mlsEntry) {
+      navigateScreen("back", () => setMlsEntry(null));
     } else if (window.__whisperCloseRoomEditor) {
       window.__whisperCloseRoomEditor();
     } else if (roomConfirmation) {
@@ -2484,6 +2532,9 @@ function Chat({
       });
     }
   }, [
+    listOpen,
+    mlsEntry,
+    setListOpen,
     clearHistoryTarget,
     roomConfirmation,
     confirmingRoomAction,
@@ -2621,16 +2672,22 @@ function Chat({
       );
   };
 
-  const respondToRequest = async (request, action) => {
-    if (requestBusy) return;
-    setRequestBusy(request.name);
+  const refreshChangedRooms = () => {
+    if (chatSyncRef.current?.ready) chatSyncRef.current.wake();
+    else loadRooms(true);
+  };
+
+  const respondToRequest = (request, action) => requestActions.run(request.name, async () => {
     try {
       const data = await apiFetch(
         `/api/rooms/${encodeURIComponent(request.name)}/request/${action}`,
         { method: "POST", token },
       );
-      await loadRequests();
-      loadRooms();
+      if (!mountedRef.current) return;
+      requestsSequenceRef.current++;
+      setRequestsLoading(false);
+      setMessageRequests(previous => previous.filter(item => item.name !== request.name));
+      refreshChangedRooms();
       if (action === "accept") {
         setNotificationsOpen(false);
         setViewProfileId(null);
@@ -2639,11 +2696,9 @@ function Chat({
       }
     } catch (error) {
       notify.fail(error, "Couldn't update the message request.");
-      loadRequests();
-    } finally {
-      setRequestBusy("");
+      if (error.status === 404 || error.status === 409) loadRequests(true);
     }
-  };
+  }, action);
 
   const deleteRoom = async (room) => {
     if (deletingRoomRef.current) return;
@@ -2757,57 +2812,29 @@ function Chat({
     }
   };
 
-  const updateChatPreference = async (room, key, value) => {
+  const updateChatPreference = (room, key, value) => {
     if (!room?.name) return;
-    const preferenceId = JSON.stringify([room.name, key]);
-    if (pendingChatPreferencesRef.current.has(preferenceId)) return;
-    if (key === "pinned") captureFilterRows();
-    const previousValue = Boolean(room[key]);
-    pendingChatPreferencesRef.current.set(preferenceId, { value });
-    setPendingChatPreferences((previous) => ({
-      ...previous,
-      [preferenceId]: true,
-    }));
-    historyGenerationRef.current++;
-    if (key === "muted") {
-      if (value) mutedRoomsRef.current.add(room.name);
-      else mutedRoomsRef.current.delete(room.name);
-    }
-    setRooms((previous) =>
-      previous.map((item) =>
-        item.name === room.name ? { ...item, [key]: value } : item,
-      ),
-    );
-    try {
-      await apiFetch(
-        `/api/rooms/${encodeURIComponent(room.name)}/preferences`,
-        { method: "PATCH", token, body: { [key]: value } },
-      );
-      if (key === "muted" && value)
-        setNotifications((previous) =>
-          previous.filter((item) => item.room !== room.name),
-        );
-    } catch (error) {
+    const id = JSON.stringify([room.name, key]);
+    let confirmed = Boolean(room[key]);
+    const display = (next) => {
+      if (key === "pinned") captureFilterRows();
       historyGenerationRef.current++;
       if (key === "muted") {
-        if (previousValue) mutedRoomsRef.current.add(room.name);
+        if (next) mutedRoomsRef.current.add(room.name);
         else mutedRoomsRef.current.delete(room.name);
       }
-      setRooms((previous) =>
-        previous.map((item) =>
-          item.name === room.name ? { ...item, [key]: previousValue } : item,
-        ),
-      );
+      setRooms(previous => previous.map(item => item.name === room.name ? { ...item, [key]: next } : item));
+    };
+    display(value);
+    return chatPreferences.latest(id, value, async desired => {
+      await apiFetch("/api/rooms/" + encodeURIComponent(room.name) + "/preferences",
+        { method: "PATCH", token: tokenRef.current, body: { [key]: desired } });
+      confirmed = desired;
+      if (key === "muted" && desired) setNotifications(previous => previous.filter(item => item.room !== room.name));
+    }, error => {
+      display(confirmed);
       notify.fail(error, "Couldn't save this chat setting.");
-    } finally {
-      pendingChatPreferencesRef.current.delete(preferenceId);
-      setPendingChatPreferences((previous) => {
-        const next = { ...previous };
-        delete next[preferenceId];
-        return next;
-      });
-      loadRoomsRef.current();
-    }
+    });
   };
 
   const deleteHistoryForEveryone = async () => {
@@ -2871,7 +2898,7 @@ function Chat({
 
   const beginHomeLongPress = (room, event) => {
     if (event.button !== 0) return;
-    if (room.kicked) {
+    if (room.kicked || protectedRoom(room)) {
       homeLongPress.current.fired = false;
       return;
     }
@@ -2901,6 +2928,12 @@ function Chat({
         homeLongPress.current.fired = false;
         return;
       }
+      if (protectedRoom(room)) {
+        const entry = mls.directory?.rows.find(item => item.name === room.name);
+        if (MlsRoom && !selectedHomeChatSet.size && entry)
+          navigateScreen("forward", () => startTransition(() => setMlsEntry(entry)));
+        return;
+      }
       if (!selectedHomeChatSet.size) return navigateScreen("forward", () => joinRoom(room));
       setSelectedHomeChatNames((previous) => previous.includes(room.name)
         ? previous.filter((name) => name !== room.name) : [...previous, room.name]);
@@ -2911,7 +2944,7 @@ function Chat({
     context(room, event) {
       event.preventDefault();
       endHomeLongPress();
-      if (room.kicked) return;
+      if (room.kicked || protectedRoom(room)) return;
       homeLongPress.current.fired = true;
       setSelectedHomeChatNames((previous) => previous.includes(room.name) ? previous : [...previous, room.name]);
     },
@@ -3022,8 +3055,24 @@ function Chat({
     } finally { setForwardBusy(false); }
   };
 
-  const reactToMessage = (messageId, emoji, action) =>
-    requireConnection() && socket.emit("reactMessage", { messageId, emoji, action });
+  const reactToMessage = (messageId, emoji, action) => {
+    if (!requireConnection()) return;
+    const target = timelineRows.find(row => row._id === messageId);
+    if (!target || target.deleted) return;
+    const existing = reactions.pending.get(messageId)?.value ?? ownReaction(target, user.id);
+    const desired = action === "remove" || existing === emoji ? "" : emoji;
+    let confirmed = ownReaction(target, user.id);
+    return reactions.latest(messageId, desired, async value => {
+      if (value === confirmed) return;
+      const reply = await socket.timeout(10000).emitWithAck("reactMessage", {
+        messageId, emoji: value || confirmed, action: value ? "add" : "remove",
+      });
+      if (!reply?.ok) throw Error(reply?.error || "Couldn't update your reaction.");
+      confirmed = value;
+      setMessages(previous => previous.map(row => row._id === messageId && (row.__v ?? 0) < reply.version
+        ? projectReaction(row, user.id, value) : row));
+    }, error => notify.fail(error, "Couldn't update your reaction."));
+  };
   const toggleNotifications = () => {
     if (
       typeof Notification !== "undefined" &&
@@ -3032,13 +3081,12 @@ function Chat({
       Notification.requestPermission().catch(() => {});
     }
 
-    setNotificationsOpen((open) => {
-      if (!open) {
-        setNotificationTab("activity");
-        loadRequests();
-      }
-      return !open;
-    });
+    if (!notificationsOpen) {
+      setNotificationTab("activity");
+      if (chatSyncRef.current?.ready) chatSyncRef.current.wake();
+      else if (!requestsLoading) loadRequests(true);
+    }
+    setNotificationsOpen(!notificationsOpen);
   };
 
   const activeRoom = rooms.find((room) => room.name === currentRoom);
@@ -3064,10 +3112,12 @@ function Chat({
     : false;
 
   const peerLastSeen = showPeerActivity
-    ? lastSeen[String(activeRoom.peerId)] || activeRoom.peerLastSeen
+    ? Object.hasOwn(lastSeen, String(activeRoom.peerId))
+      ? lastSeen[String(activeRoom.peerId)] : activeRoom.peerLastSeen
     : null;
   const peerStatus = activePeerOnline ? "online" : formatLastSeen(peerLastSeen);
-  const unreadNotifications = notifications.reduce(
+  const visibleNotifications = ordinaryItems(notifications, locks.locked);
+  const unreadNotifications = visibleNotifications.reduce(
     (sum, item) => sum + (item.count || 1),
     0,
   );
@@ -3137,13 +3187,21 @@ function Chat({
     window.clearTimeout(filterLongPressTimerRef.current);
   };
 
-  const sortedHomeRooms = useMemo(() => rooms.filter((room) => !room.historyCleared).sort((a, b) => {
-    if (Boolean(a.pinned) !== Boolean(b.pinned))
-      return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
-    const aAt = new Date(roomPreviews[a.name]?.timestamp || 0).getTime();
-    const bAt = new Date(roomPreviews[b.name]?.timestamp || 0).getTime();
-    return bAt - aAt || (b.unreadCount || 0) - (a.unreadCount || 0);
-  }), [rooms, roomPreviews]);
+  const mlsRows = useMemo(() => mls.directory?.rows.filter(room => ordinaryChat(locks.locked, room.name)),
+    [mls.directory, locks.locked]);
+  useEffect(() => {
+    if (mlsEntry && !mlsRows?.includes(mlsEntry)) setMlsEntry(null);
+  }, [mlsEntry, mlsRows]);
+  const sortedHomeRooms = useMemo(() => {
+    const sorted = ordinaryRooms.filter((room) => !room.historyCleared).sort((a, b) => {
+      if (Boolean(a.pinned) !== Boolean(b.pinned))
+        return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      const aAt = new Date(roomPreviews[a.name]?.timestamp || 0).getTime();
+      const bAt = new Date(roomPreviews[b.name]?.timestamp || 0).getTime();
+      return bAt - aAt || (b.unreadCount || 0) - (a.unreadCount || 0);
+    });
+    return mlsRows?.length ? mlsRows.map(row => ({ ...row, unreadCount: mls.counts[row.name] || 0 })).concat(sorted) : sorted;
+  }, [ordinaryRooms, roomPreviews, mlsRows, mls.counts]);
 
   const getFilterRooms = useCallback((id) => {
     if (id === "unread") return sortedHomeRooms.filter((room) => room.unreadCount > 0);
@@ -3174,7 +3232,7 @@ function Chat({
     }
   }, [homeRooms]);
   const filterActionList = homeFilterLists.find((list) => `list:${list.id}` === filterActionId);
-  const filterActionRooms = rooms.filter((room) => {
+  const filterActionRooms = ordinaryRooms.filter((room) => {
     if (room.historyCleared) return false;
     if (filterActionId === "all") return true;
     if (filterActionId === "unread") return (room.unreadCount || 0) > 0;
@@ -3227,8 +3285,8 @@ function Chat({
     .filter(Boolean);
   const selectedChatsPinned = selectedHomeChats.length > 0 && selectedHomeChats.every((room) => room.pinned);
   const selectedChatsMuted = selectedHomeChats.length > 0 && selectedHomeChats.every((room) => room.muted);
-  const selectedChatsPinPending = selectedHomeChats.some((room) => pendingChatPreferences[JSON.stringify([room.name, "pinned"])]);
-  const selectedChatsMutePending = selectedHomeChats.some((room) => pendingChatPreferences[JSON.stringify([room.name, "muted"])]);
+  const selectedChatsPinPending = selectedHomeChats.some((room) => chatPreferences.pending.has(JSON.stringify([room.name, "pinned"])));
+  const selectedChatsMutePending = selectedHomeChats.some((room) => chatPreferences.pending.has(JSON.stringify([room.name, "muted"])));
   const chatSelectionActions = {
     count: selectedHomeChats.length,
     allPinned: selectedChatsPinned,
@@ -3268,6 +3326,31 @@ function Chat({
   };
 
   const chatVisible = Boolean(currentRoom && !homeSearchOpen && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage);
+
+  if (!locks.locked) return <div className="h-app grid place-items-center bg-fog-50 dark:bg-coal dark:text-white">
+    {locks.unavailable && <button onClick={() => lockAction("list")}>Chat lock unavailable. Retry</button>}
+  </div>;
+  if (MlsRoom && mlsEntry && mlsRows?.includes(mlsEntry)) return (
+    <Suspense fallback={<div className="h-app grid place-items-center dark:bg-coal dark:text-white">Opening private room…</div>}>
+      <MlsRoom key={mlsEntry.name} directory={mls.directory} entry={mlsEntry}
+        onBack={() => navigateScreen("back", () => setMlsEntry(null))} />
+    </Suspense>
+  );
+  if (listOpen) return <main className="motion-surface h-app safe-t page-gutter overflow-y-auto bg-fog-50 dark:bg-coal dark:text-white">
+    <button className="my-3 flex items-center gap-3 font-semibold" onClick={() => setListOpen(false)}><FiArrowLeft /> Locked Chats</button>
+    {Array.from(locks.locked, name => {
+      const room = locks.hidden.find(item => item.name === name);
+      return <div key={name} className="flex items-center gap-3 py-3">
+        <button className="min-w-0 flex-1 truncate text-left" disabled={!room || room.kicked}
+          onClick={() => { locks.setGranted(name); chatAccess.current.granted = name; joinRoom(room); }}>
+          {room ? chatTitle(room) : "Unavailable conversation"} {room?.unreadCount > 0 && <span>({room.unreadCount})</span>}
+        </button>
+        <button className="text-xs text-iris-600 dark:text-iris-300" onClick={() => lockAction("remove", name)}>Remove lock</button>
+      </div>;
+    })}
+  </main>;
+  if (currentRoom && !chatAuthorized(locks, currentRoom))
+    return <button className="h-app w-full" onClick={leaveRoom}>Return to chats</button>;
 
   return (
     <div className="h-app flex min-h-0 overflow-hidden bg-fog-50 text-ink-900 dark:bg-coal dark:text-neutral-100">
@@ -3539,12 +3622,12 @@ function Chat({
                     <NotificationsPopover
                       tab={notificationTab}
                       setTab={setNotificationTab}
-                      activity={notifications}
-                      rooms={rooms}
+                      activity={visibleNotifications}
+                      rooms={ordinaryRooms}
                       requests={messageRequests}
                       loading={requestsLoading}
                       error={requestsError}
-                      busy={requestBusy}
+                      pending={requestActions.pending}
                       onRefresh={loadRequests}
                       onAction={respondToRequest}
                       onOpenRoom={(roomName) => {
@@ -3650,17 +3733,18 @@ function Chat({
           !privateRoomPage &&
           homeSearchOpen ? (
             <HomeSearchPage
+              hiddenRooms={locks.locked}
               token={token}
-              rooms={rooms}
+              rooms={ordinaryRooms}
               readStorage={readSearchStorage}
               historyRevision={historyRevision}
               viewer={user}
               onClose={() => {
-                setHomeSearchOpen(false);
+                navigateScreen("back", () => setHomeSearchOpen(false));
                 if (Capacitor.getPlatform() === "android")
                   Keyboard.hide().catch(() => {});
               }}
-              onChat={joinRoom}
+              onChat={room => navigateScreen("forward", () => joinRoom(room))}
               onPerson={(person) => {
                 setHomeSearchOpen(false);
                 setViewProfileId(null);
@@ -3716,12 +3800,12 @@ function Chat({
                   ? messages
                   : null
               }
-              room={rooms.find(
+              room={ordinaryRooms.find(
                 (room) =>
                   isDirectRoom(room) &&
                   String(room.peerId) === String(viewProfileId),
               )}
-              rooms={rooms}
+              rooms={ordinaryRooms}
               onViewerChange={onProfileChange}
               onMute={(room) =>
                 updateChatPreference(room, "muted", !room.muted)
@@ -3742,9 +3826,20 @@ function Chat({
             />
           ) : accountOpen ? (
             <SettingsPage
+              encryptionAccount={mls}
               user={user}
               token={token}
-              rooms={rooms}
+              rooms={ordinaryRooms}
+              chatLocks={locks}
+              onLockChat={async name => {
+                if (!await lockAction("lock", name)) return;
+                clipboard.clearCopy();
+                setNotifications(items => items.filter(item => item.room !== name));
+                historyCacheRef.current.delete(name);
+                storageCacheRef.current.files = null;
+                storageCacheRef.current.revision++;
+                if (currentRoom === name) leaveRoom();
+              }}
               storageCacheRef={storageCacheRef}
               onSave={onProfileChange}
               onProfile={() => navigateScreen("forward", () => setShowProfile(true))}
@@ -3789,7 +3884,7 @@ function Chat({
                   roomDetails,
                 })
               }
-              onChanged={loadRooms}
+              onChanged={refreshChangedRooms}
               onMute={(room) =>
                 updateChatPreference(room, "muted", !room.muted)
               }
@@ -3827,7 +3922,7 @@ function Chat({
                       }
                       const unread =
                         id === "unread"
-                          ? rooms.reduce(
+                          ? ordinaryRooms.reduce(
                               (sum, room) => sum + (room.unreadCount || 0),
                               0,
                             )
@@ -3837,7 +3932,7 @@ function Chat({
                         <button
                           key={id}
                           type="button"
-                          data-filter-trigger="true"
+                          data-filter-trigger="true" data-filter-id={id}
                           role="tab"
                           aria-selected={selected}
                           onPointerDown={(event) => {
@@ -3863,16 +3958,13 @@ function Chat({
                           }}
                           className={`relative inline-flex min-h-9 max-w-[160px] flex-none items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors duration-[230ms] sm:px-4 sm:text-[0.8125rem] ${
                             selected
-                              ? "border-iris-500 bg-iris-500/10 text-iris-700 dark:text-iris-300"
+                              ? "border-transparent bg-transparent text-iris-700 dark:text-iris-300"
                               : "border-fog-200 bg-white text-ink-600 hover:border-iris-300 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-300"
                           }`}
                         >
-                          <span className="truncate">{label}</span>
-                          {unread > 0 && (
-                            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[0.625rem] font-bold text-ink-950">
-                              {unread > 99 ? "99+" : unread}
-                            </span>
-                          )}
+                          {selected && <span data-active-pill aria-hidden="true" className="pointer-events-none absolute -inset-px z-[1] origin-left rounded-full border border-iris-500 bg-iris-500/10" />}
+                          <span className="relative z-[2] truncate">{label}</span>
+                          <CountBadge count={unread} className="relative z-[2] grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[0.625rem] font-bold text-ink-950" />
                         </button>
                       );
                     })}
@@ -3912,7 +4004,7 @@ function Chat({
 
                   </div>
                 </div>
-                <HomeFilterPager ref={homePagerRef} filters={pagerFilters} active={homeFilter} onChange={setHomeFilter}
+                <HomeFilterPager ref={homePagerRef} filterBarRef={filterBarRef} filters={pagerFilters} active={homeFilter} onChange={setHomeFilter}
                   disabled={Boolean(selectedHomeChatNames.length || filterActionId || homeSearchOpen)}
                   scrollPositions={filterScrollPositions}
                   onDragStart={() => {
@@ -3923,6 +4015,8 @@ function Chat({
                     const pageRooms = id === homeFilter ? homeRooms : getFilterRooms(id);
                     return (
                       <div className="page-gutter mx-auto max-w-[calc(800px+var(--page-gutter)+var(--page-gutter))] pb-[calc(var(--safe-bottom)+6.5rem)]">
+                    {id === "all" && mls.unavailable && <button type="button" onClick={mls.retry}
+                      className="w-full py-3 text-sm">Private rooms unavailable. Retry</button>}
                     {roomsLoadError && (
                       <p
                         role="status"
@@ -3941,6 +4035,9 @@ function Chat({
                         </button>
                       </p>
                     )}
+                    {id === "all" && locks.locked.size > 0 && <button type="button"
+                      className="flex min-h-12 w-full items-center gap-3 px-3 text-sm font-medium"
+                      onClick={() => lockAction("open")}><FiShield /> Locked Chats</button>}
                     {pageRooms.length ? (
                       <HomeConversationList rooms={pageRooms} previews={roomPreviews} selected={selectedHomeChatSet}
                         actions={homeRowActionsRef} scrollRef={scrollRef} initialScroll={initialScroll}
@@ -4072,6 +4169,7 @@ function Chat({
                   if (Capacitor.getPlatform() === "android")
                     Keyboard.show().catch(() => {});
                 }}
+                pendingReactions={reactions.pending}
                 onReact={reactToMessage}
                 onRetryMessage={(message) => outboxRef.current?.retry(message.outboxId).catch((error) => notify.fail(error, "Couldn't retry this operation."))}
                 onDiscardPending={(message) => outboxRef.current?.discard(message.outboxId).catch((error) => notify.fail(error, "Couldn't remove this operation."))}
@@ -4217,7 +4315,7 @@ function Chat({
             viewerId={user?.id}
             token={token}
             onBack={() => setGroupMember(null)}
-            onChanged={loadRooms}
+            onChanged={refreshChangedRooms}
             onDirectMessage={async (profile) => {
               const data = await apiFetch(
                 `/api/users/lookup?username=${encodeURIComponent(profile.username)}`,
@@ -4275,7 +4373,7 @@ function Chat({
       )}
       {forwardingMessage && (
         <ForwardMessageModal key="ForwardMessageModal"
-          rooms={rooms}
+          rooms={ordinaryRooms}
           busy={forwardBusy}
           onForward={forwardMessage}
           onClose={() => {

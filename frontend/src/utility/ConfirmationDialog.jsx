@@ -26,7 +26,7 @@ export default function ConfirmationDialog({ title, children, confirmLabel, busy
   const Icon = icon === "file" ? FiPaperclip : icon === "leave" ? FiLogOut : FiTrash2;
   const fileChoice = icon === "file";
   return <div className="fixed inset-0 z-[110] flex items-end justify-center bg-ink-950/60 dialog-inset backdrop-blur-sm sm:items-center" onPointerDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-    <section ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="confirm-action-title" aria-describedby="confirm-action-description" className="max-h-full w-full max-w-sm overflow-y-auto rounded-3xl border border-fog-200 bg-white p-4 text-ink-900 shadow-2xl outline-none dark:border-white/10 dark:bg-coal-raised dark:text-white sm:p-6">
+    <section ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="confirm-action-title" aria-describedby="confirm-action-description" className="motion-dialog max-h-full w-full max-w-sm overflow-y-auto rounded-3xl border border-fog-200 bg-white p-4 text-ink-900 shadow-2xl outline-none dark:border-white/10 dark:bg-coal-raised dark:text-white sm:p-6">
       <span className={`mb-4 grid h-12 w-12 place-items-center rounded-2xl ${fileChoice ? "bg-iris-500/10 text-iris-600 dark:text-iris-300" : "bg-red-500/10 text-red-600 dark:text-red-400"}`}><Icon size={22} /></span>
       <h2 id="confirm-action-title" className="font-display text-xl font-bold tracking-tight">{title}</h2>
       <div id="confirm-action-description" className="mt-2 text-sm leading-6 text-ink-700 dark:text-neutral-200">{children}</div>

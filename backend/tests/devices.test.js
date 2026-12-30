@@ -44,3 +44,40 @@ test("revoked Firebase sign-ins stay revoked after token refresh and cannot revo
   assert.equal(await controller.getSession("fixture.refreshed.signature", "Android"), null);
   assert.ok(await controller.getSession("fixture.new-login.signature", "Android"));
 });
+
+test("bulk remote logout requires recent same-account Firebase proof and preserves current session", async (t) => {
+  let identity = { uid: "different", auth_time: Math.floor(Date.now() / 1000) };
+  t.mock.method(firebase, "verifyFirebaseToken", async (_, revoked) => {
+    assert.equal(revoked, true);
+    return identity;
+  });
+  delete require.cache[require.resolve("../controllers/userController")];
+  t.after(() => { delete require.cache[require.resolve("../controllers/userController")]; });
+  const controller = require("../controllers/userController");
+  const userId = new mongoose.Types.ObjectId(), current = new mongoose.Types.ObjectId(), old = new mongoose.Types.ObjectId();
+  t.mock.method(Session, "find", (filter) => {
+    assert.deepEqual(filter, { userId, revokedAt: null, _id: { $ne: current } });
+    return { select: () => ({ lean: async () => [{ _id: old }] }) };
+  });
+  const update = t.mock.method(Session, "updateMany", async (filter) => {
+    assert.deepEqual(filter, { userId, revokedAt: null, _id: { $in: [old] } });
+  });
+  t.mock.method(DeviceToken, "deleteMany", async (filter) => {
+    assert.deepEqual(filter, { userId, sessionId: { $in: [old] } });
+  });
+  const req = { get: () => "Bearer fixture.token.signature", user: { _id: userId, firebaseUid: "account" },
+    authSession: { _id: current }, app: { get: () => null } };
+  const response = () => ({ statusCode: 200, status(code) { this.statusCode = code; return this; }, json() {} });
+  for (const proof of [identity, { uid: "account", auth_time: identity.auth_time - 301 }]) {
+    identity = proof;
+    const rejected = response();
+    await controller.revokeOtherSessions(req, rejected);
+    assert.equal(rejected.statusCode, 403);
+  }
+  assert.equal(update.mock.callCount(), 0);
+  identity = { uid: "account", auth_time: Math.floor(Date.now() / 1000) };
+  const accepted = response();
+  await controller.revokeOtherSessions(req, accepted);
+  assert.equal(accepted.statusCode, 200);
+  assert.equal(update.mock.callCount(), 1);
+});

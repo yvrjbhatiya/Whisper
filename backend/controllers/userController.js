@@ -4,18 +4,41 @@ const bcrypt = require("bcrypt");
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 const AVATARS = require("../config/avatars");
-const { verifyFirebaseToken, firebaseAuth } = require("../config/firebaseAdmin");
+const { verifyFirebaseToken, firebaseAuth, localAuthTest } = require("../config/firebaseAdmin");
 const DeviceToken = require("../models/DeviceToken");
 const { userRoom, memberRooms, chatSyncActiveRoom } = require("../config/socketRooms");
 const profileCache = require("../services/redisRuntime");
 const { logError } = require("../services/safeLog");
+const { privacySettings: accountPrivacy, privacyPatch, visible, profileContacts } = require("../services/privacy");
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
-const publicUser = (user) => ({ id: user._id, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", privacySettings: { avatar: user.privacySettings?.avatar || "everyone", bio: user.privacySettings?.bio || "everyone" }, blockedUsers: (user.blockedUsers || []).map(String), mutedRooms: user.mutedRooms || [], notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false, previews: user.notificationSettings?.previews !== false } });
-const publicProfile = (user, viewerId) => ({ id: user._id, username: user.isDeleted ? "" : user.username, displayName: user.displayName || user.username, isDeleted: Boolean(user.isDeleted), bio: String(user._id) === String(viewerId) || user.privacySettings?.bio !== "nobody" ? user.bio || "" : "", avatar: String(user._id) === String(viewerId) || user.privacySettings?.avatar !== "nobody" ? user.avatar || "" : "" });
+const invalidFirebaseToken = (error) => [
+  "auth/argument-error", "auth/invalid-id-token", "auth/id-token-expired", "auth/id-token-revoked",
+  "auth/user-disabled", "auth/user-not-found",
+].includes(error.code);
+const publicUser = (user) => ({ id: user._id, profileRevision: user.profileRevision || 0, username: user.username, email: user.email || "", displayName: user.displayName || user.username, bio: user.bio || "", avatar: user.avatar || "", privacySettings: accountPrivacy(user), blockedUsers: (user.blockedUsers || []).map(String), mutedRooms: user.mutedRooms || [], notificationSettings: { enabled: user.notificationSettings?.enabled !== false, direct: user.notificationSettings?.direct !== false, rooms: user.notificationSettings?.rooms !== false, sender: user.notificationSettings?.sender !== false, previews: user.notificationSettings?.previews !== false } });
+const publicProfile = (user, viewerId, contact = false) => ({
+  id: user._id, username: user.isDeleted ? "" : user.username, displayName: user.displayName || user.username,
+  isDeleted: Boolean(user.isDeleted),
+  bio: visible(user, "bio", viewerId, contact) ? user.bio || "" : "",
+  avatar: visible(user, "avatar", viewerId, contact) ? user.avatar || "" : "",
+});
+const projectProfiles = async (users, viewer) => {
+  const contacts = await profileContacts(users, viewer);
+  return users.map((user) => publicProfile(user, viewer, contacts.has(String(user._id))));
+};
+exports.projectProfiles = projectProfiles;
 exports.publicProfile = publicProfile;
 exports.publicUser = publicUser;
+
+function notifyAccountChange(io, account) {
+  if (!io) return;
+  const { id, profileRevision, username, displayName, bio, avatar, privacySettings, notificationSettings, blockedUsers } = publicUser(account);
+  io.to(userRoom(id)).except(chatSyncActiveRoom).emit("accountSettingsUpdated", {
+    id, profileRevision, username, displayName, bio, avatar, privacySettings, notificationSettings, blockedUsers,
+  });
+}
 const createSession = async (user) => {
   const token = crypto.randomBytes(32).toString("hex");
   await Session.create({ tokenHash: hashToken(token), userId: user._id });
@@ -26,10 +49,11 @@ const deviceName = (agent = "") => {
   const browser = /Edg\//i.test(agent) ? "Edge" : /Firefox\//i.test(agent) ? "Firefox" : /Chrome\//i.test(agent) && !/; wv\)/i.test(agent) ? "Chrome" : /Safari\//i.test(agent) && !/Chrome\//i.test(agent) ? "Safari" : "";
   return browser ? `${os} · ${browser}` : os;
 };
-exports.getSession = async (token, agent = "") => {
+exports.getSession = async (token, agent = "", checkRevoked = false) => {
   if (typeof token !== "string" || !token || token.length > 8192 || /\s/.test(token)) return null;
   const opaque = /^[a-f0-9]{64}$/i.test(token);
-  if (!opaque && !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return null;
+  if (!opaque && !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) &&
+      !(localAuthTest() && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.$/.test(token))) return null;
   let session = opaque ? await Session.findOne({ tokenHash: hashToken(token) }) : null;
   let user;
   if (opaque) {
@@ -37,9 +61,9 @@ exports.getSession = async (token, agent = "") => {
     user = await User.findOne({ _id: session.userId, isDeleted: { $ne: true } });
   } else {
     let decoded;
-    try { decoded = await verifyFirebaseToken(token); }
+    try { decoded = await verifyFirebaseToken(token, checkRevoked); }
     catch (error) {
-      if (["auth/argument-error", "auth/invalid-id-token", "auth/id-token-expired", "auth/id-token-revoked", "auth/user-disabled", "auth/user-not-found"].includes(error.code)) return null;
+      if (invalidFirebaseToken(error)) return null;
       throw error;
     }
     if (!Number.isSafeInteger(decoded.auth_time)) return null;
@@ -50,6 +74,11 @@ exports.getSession = async (token, agent = "") => {
     ]);
     if (!user) return null;
     if (!session) {
+      try { if (!checkRevoked) await verifyFirebaseToken(token, true); }
+      catch (error) {
+        if (invalidFirebaseToken(error)) return null;
+        throw error;
+      }
       try {
         session = await Session.findOneAndUpdate({ tokenHash }, { $setOnInsert: { tokenHash, userId: user._id, device: deviceName(agent), lastActiveAt: new Date() } }, { upsert: true, new: true });
       } catch (error) {
@@ -64,7 +93,7 @@ exports.getSession = async (token, agent = "") => {
   if (Date.now() - new Date(session.lastActiveAt || 0).getTime() > 300000 || recognized) {
     await Session.updateOne({ _id: session._id, revokedAt: null }, { $set: { lastActiveAt: new Date(), ...(recognized && { device }) } });
   }
-  return { user, session };
+  return { user, session, firebaseAuthenticated: !opaque };
 };
 exports.getSessionUser = async (token, agent) => (await exports.getSession(token, agent))?.user || null;
 
@@ -75,6 +104,7 @@ exports.authenticate = async (req, res, next) => {
     if (!result) return res.status(401).json({ error: "Please sign in again." });
     req.user = result.user;
     req.authSession = result.session;
+    req.firebaseAuthenticated = result.firebaseAuthenticated;
     next();
   } catch (error) {
     logError("Authentication lookup failed", error);
@@ -209,7 +239,7 @@ exports.searchUsers = async (req, res) => {
   if (!query) return res.json({ users: [] });
   const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const users = await User.find({ _id: { $ne: req.user._id, $nin: req.user.blockedUsers || [] }, blockedUsers: { $ne: req.user._id }, isDeleted: { $ne: true }, $or: [{ username: { $regex: pattern, $options: "i" } }, { displayName: { $regex: pattern, $options: "i" } }] }).select("username displayName avatar privacySettings").limit(20).lean();
-  res.json({ users: users.map((user) => publicProfile(user, req.user._id)) });
+  res.json({ users: await projectProfiles(users, req.user._id) });
   } catch { res.status(500).json({ error: "Couldn't search users." }); }
 };
 exports.lookupUsername = async (req, res) => {
@@ -224,7 +254,7 @@ exports.lookupUsername = async (req, res) => {
   if (room?.requestStatus === "pending") status = String(room.requestedBy) === String(req.user._id) ? "outgoing" : "incoming";
   else if (room && (!room.requestStatus || room.requestStatus === "accepted")) status = "accepted";
   else if (room?.requestStatus === "declined" && String(room.requestedBy) === String(req.user._id)) status = "unavailable";
-  res.json({ user: { id: peer._id, username: peer.username, displayName: peer.displayName || peer.username, avatar: peer.privacySettings?.avatar === "nobody" ? "" : peer.avatar || "" }, status });
+  res.json({ user: { id: peer._id, username: peer.username, displayName: peer.displayName || peer.username, avatar: (await projectProfiles([peer], req.user._id))[0].avatar }, status });
 };
 exports.registerPushToken = async (req, res) => {
   const token = String(req.body?.token || "").trim();
@@ -301,12 +331,14 @@ exports.toggleBlock = async (req, res) => {
     if (!target) return res.status(404).json({ error: "User not found." });
     if (String(target._id) === String(req.user._id)) return res.status(400).json({ error: "You can't block yourself." });
     const alreadyBlocked = (req.user.blockedUsers || []).some((id) => String(id) === String(target._id));
-    req.user.blockedUsers = alreadyBlocked
-      ? req.user.blockedUsers.filter((id) => String(id) !== String(target._id))
-      : [...(req.user.blockedUsers || []), target._id];
-    await req.user.save();
+    const blocked = typeof req.body?.blocked === "boolean" ? req.body.blocked : !alreadyBlocked;
+    const account = await User.findOneAndUpdate({ _id: req.user._id, isDeleted: { $ne: true } }, {
+      [blocked ? "$addToSet" : "$pull"]: { blockedUsers: target._id }, $inc: { profileRevision: 1 },
+    }, { returnDocument: "after" });
+    if (!account) return res.status(401).json({ error: "Account unavailable." });
     req.app.get("io")?.to([userRoom(req.user._id), userRoom(target._id)]).emit("directBlockUpdated");
-    res.json({ blocked: !alreadyBlocked, user: publicUser(req.user) });
+    notifyAccountChange(req.app.get("io"), account);
+    res.json({ blocked, user: publicUser(account) });
   } catch { res.status(500).json({ error: "Couldn't update this privacy setting." }); }
 };
 exports.logout = async (req, res) => {
@@ -329,6 +361,31 @@ exports.listSessions = async (req, res) => {
 exports.revokeSession = async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: "Device not found." });
   if (!(await revokeSession(req, req.params.id))) return res.status(404).json({ error: "Device not found." });
+  res.json({ success: true });
+};
+exports.revokeOtherSessions = async (req, res) => {
+  const token = req.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  if (!token || !req.user.firebaseUid) return res.status(403).json({ error: "Sign in with Firebase to log out other devices." });
+  let identity;
+  try { identity = await verifyFirebaseToken(token, true); }
+  catch (error) {
+    if (!error.code?.startsWith("auth/")) throw error;
+    return res.status(403).json({ error: "Confirm your password and try again." });
+  }
+  const age = Math.floor(Date.now() / 1000) - identity.auth_time;
+  if (identity.uid !== req.user.firebaseUid || !Number.isSafeInteger(age) || age < 0 || age > 300) {
+    return res.status(403).json({ error: "Confirm your password and try again." });
+  }
+  const filter = { userId: req.user._id, revokedAt: null, _id: { $ne: req.authSession._id } };
+  const sessions = await Session.find(filter).select("_id").lean();
+  const ids = sessions.map(({ _id }) => _id);
+  if (ids.length) {
+    await Session.updateMany({ ...filter, _id: { $in: ids } }, { $set: { revokedAt: new Date() } });
+    const sockets = req.app.get("io")?.in(ids.map((id) => `session:${id}`));
+    sockets?.emit("sessionRevoked");
+    sockets?.disconnectSockets(true);
+    await DeviceToken.deleteMany({ userId: req.user._id, sessionId: { $in: ids } });
+  }
   res.json({ success: true });
 };
 exports.updateProfile = async (req, res) => {
@@ -361,31 +418,44 @@ exports.updateProfile = async (req, res) => {
       if (avatar && !AVATARS.includes(avatar)) return res.status(400).json({ error: "Choose one of the available avatars." });
       req.user.avatar = avatar;
     }
+    const changes = {};
     if (notificationSettings && typeof notificationSettings === "object") {
-      req.user.notificationSettings = {
-        enabled: notificationSettings.enabled !== false,
-        direct: notificationSettings.direct !== false,
-        rooms: notificationSettings.rooms !== false,
-        previews: notificationSettings.previews === undefined ? req.user.notificationSettings?.previews !== false : notificationSettings.previews !== false,
-      };
+      for (const field of ["enabled", "direct", "rooms", "sender", "previews"]) {
+        if (!Object.hasOwn(notificationSettings, field)) continue;
+        if (typeof notificationSettings[field] !== "boolean") return res.status(400).json({ error: "Invalid notification setting." });
+        changes["notificationSettings." + field] = notificationSettings[field];
+      }
     }
-    if (privacySettings && typeof privacySettings === "object") {
-      for (const key of ["avatar", "bio"]) if (privacySettings[key] !== undefined && !["everyone", "nobody"].includes(privacySettings[key])) return res.status(400).json({ error: "Invalid privacy setting." });
-      req.user.privacySettings = { avatar: privacySettings.avatar || req.user.privacySettings?.avatar || "everyone", bio: privacySettings.bio || req.user.privacySettings?.bio || "everyone" };
+    if (privacySettings !== undefined) {
+      const patch = privacyPatch(privacySettings);
+      if (!patch) return res.status(400).json({ error: "Invalid privacy setting." });
+      for (const [field, value] of Object.entries(patch)) changes["privacySettings." + field] = value;
     }
 
-    await req.user.save();
+    for (const key of ["username", "email", "displayName", "bio", "avatar"]) {
+      if (typeof req.body[key] === "string") changes[key] = req.user.get(key);
+    }
+    const account = await User.findOneAndUpdate({ _id: req.user._id, isDeleted: { $ne: true } },
+      { $set: changes, $inc: { profileRevision: 1 } }, { returnDocument: "after", runValidators: true });
+    if (!account) return res.status(401).json({ error: "Account unavailable." });
+    const visibility = ["avatar", "bio", "online", "lastSeen", "except"].some(k => Object.hasOwn(changes, "privacySettings." + k));
     const io = req.app.get("io");
-    if (io) {
+    notifyAccountChange(io, account);
+    if (io && (visibility || ["username", "displayName", "bio", "avatar"].some(k => Object.hasOwn(changes, k)))) {
       const Room = require("../models/Room");
       void Room.find({ members: req.user._id, bannedMembers: { $ne: req.user._id },
         requestStatus: { $nin: ["pending", "declined", "cancelled"] } }).select("members bannedMembers").limit(500).lean()
         .then((rooms) => {
           const targets = [...new Set([userRoom(req.user._id), ...rooms.flatMap(memberRooms)])];
-          io.to(targets).except(chatSyncActiveRoom).emit("profileUpdated", publicProfile(req.user));
+          const profile = publicProfile(account);
+          if (account.blockedUsers?.length) { profile.bio = ""; profile.avatar = ""; }
+          io.to(targets).except(chatSyncActiveRoom).emit("profileUpdated", profile);
+          if (visibility) {
+            io.to(targets).emit("privacyUpdated", { id: String(req.user._id) });
+          }
         }).catch((error) => logError("Profile broadcast failed", error));
     }
-    res.json({ user: publicUser(req.user) });
+    res.json({ user: publicUser(account) });
   } catch { res.status(500).json({ error: "Could not update profile." }); }
 };
 
@@ -409,12 +479,14 @@ async function readProfiles(ids, viewer) {
   if (!ids.length) return [];
   const filter = { _id: { $in: ids }, isDeleted: { $ne: true } };
   const load = (names) => User.find({ ...filter, _id: { $in: names } })
-    .select("username displayName bio avatar privacySettings isDeleted updatedAt").lean();
-  if (!profileCache.available()) return (await load(ids)).map((user) => publicProfile(user, viewer));
+    .select("username displayName bio avatar privacySettings blockedUsers isDeleted updatedAt").lean();
+  if (!profileCache.available()) return projectProfiles(await load(ids), viewer);
   const profileKey = (user) => profileCache.key("profile", user._id, user.updatedAt?.toISOString(),
     user.privacySettings?.avatar, user.privacySettings?.bio);
-  const revisions = await User.find(filter).select("updatedAt privacySettings").lean();
-  const keys = new Map(revisions.filter((user) => user.updatedAt && String(user._id) !== String(viewer))
+  const revisions = await User.find(filter).select("updatedAt privacySettings blockedUsers").lean();
+  const keys = new Map(revisions.filter((user) => user.updatedAt && String(user._id) !== String(viewer) &&
+      !user.blockedUsers?.length && !["avatar", "bio"].some((field) =>
+        ["contacts", "except"].includes(user.privacySettings?.[field])))
     .map((user) => [String(user._id), profileKey(user)]));
   const values = keys.size ? await profileCache.run((client) => client.mGet([...keys.values()])) : [];
   const cached = new Map();
@@ -425,9 +497,10 @@ async function readProfiles(ids, viewer) {
   if (misses.length) {
     const rows = await load(misses);
     const writes = [];
+    const contacts = await profileContacts(rows, viewer);
     for (const user of rows) {
       const id = String(user._id);
-      const profile = publicProfile(user, viewer);
+      const profile = publicProfile(user, viewer, contacts.has(id));
       cached.set(id, profile);
       if (keys.get(id) && values !== undefined &&
           keys.get(id) === profileKey(user)) {

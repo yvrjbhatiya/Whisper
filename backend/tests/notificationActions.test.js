@@ -75,24 +75,39 @@ test("notification read rejects pending direct rooms and targets outside visible
   assert.equal(hidden.statusCode, 404);
 });
 
-test("Android Firebase message data binds the recipient and filters previews and avatars", () => {
-  const room = { roomName: "Équipe 🌙", displayName: "Équipe 🌙" };
-  const sender = { displayName: "Alice", avatar: "fox" };
-  const message = { _id: "a".repeat(24), userId: "sender", text: "😀".repeat(500), timestamp: new Date() };
-  const full = androidMessageData(room, sender, message, "recipient", true);
-  assert.equal(full.recipientId, "recipient");
-  assert.equal(full.room, room.roomName);
-  assert.equal(full.senderAvatar, "fox");
-  assert.equal(Array.from(full.body).length, 320);
-  assert.ok(Buffer.byteLength(JSON.stringify(full)) < 4096);
-  const privateAvatar = androidMessageData(room, { ...sender, privacySettings: { avatar: "nobody" } }, message, "recipient", true);
-  assert.equal(privateAvatar.senderAvatar, "");
-  const hidden = androidMessageData(room, sender, message, "recipient", false);
-  assert.equal(hidden.title, "Whisper");
-  assert.equal(hidden.body, "New message");
-  assert.equal(hidden.senderName, "Whisper");
-  assert.equal(hidden.senderId, "");
-  assert.equal(hidden.senderAvatar, "");
+test("private direct reads clear unread without a sender receipt, while group reads remain shared", async (t) => {
+  const { markChatRead } = require("../services/chatRead");
+  const user = new mongoose.Types.ObjectId(), sender = new mongoose.Types.ObjectId(), id = new mongoose.Types.ObjectId();
+  let isDirect = true;
+  t.mock.method(Room, "findOne", async () => ({ isDirect, members: [user, sender], requestStatus: "accepted" }));
+  t.mock.method(Message, "find", (filter) => {
+    assert.deepEqual(filter.privatelyReadBy, { $ne: user });
+    return { select: () => ({ lean: async () => [{ _id: id, userId: sender }] }) };
+  });
+  const updates = [];
+  t.mock.method(Message, "updateMany", async (_, update) => { updates.push(update.$addToSet); return { modifiedCount: 1 }; });
+  const events = [];
+  const io = { to: () => ({ emit: (event) => events.push(event) }) };
+  const account = { _id: user, privacySettings: { readReceipts: false } };
+  assert.equal((await markChatRead(account, "room", null, io)).read, 1);
+  assert.deepEqual(updates[0], { privatelyReadBy: user, deliveredTo: user });
+  assert.deepEqual(events, ["roomRead"]);
+  isDirect = false;
+  assert.equal((await markChatRead(account, "room", null, io)).read, 1);
+  assert.deepEqual(updates[1], { readBy: user, deliveredTo: user });
+  assert.deepEqual(events, ["roomRead", "messageRead", "roomRead"]);
+});
+
+test("Android push carries routing fields and generic text for every message", () => {
+  const timestamp = new Date();
+  const message = { _id: "a".repeat(24), timestamp, text: "private body", attachment: { name: "private file" } };
+  for (const room of [{ isDirect: true }, { isPrivate: true }, { isPrivate: false }]) {
+    assert.deepEqual(androidMessageData({ ...room, roomName: "route", displayName: "private title" }, message, "recipient"), {
+      room: "route", kind: room.isDirect ? "direct" : "room", recipientId: "recipient",
+      messageId: message._id, timestamp: String(timestamp.getTime()), title: "Whisper", body: "New message",
+      senderId: "", senderName: "Whisper", senderAvatar: "", preview: "0",
+    });
+  }
   assert.equal(ANDROID_PUSH_TTL, 86400000);
 });
 

@@ -12,10 +12,13 @@ import androidx.core.splashscreen.SplashScreen;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    final AppLock appLock = new AppLock(this);
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
+        appLock.secureWindow();
         WindowThemePlugin.apply(this);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -38,6 +41,9 @@ public class MainActivity extends BridgeActivity {
             }
         }
         registerPlugin(WindowThemePlugin.class);
+        registerPlugin(AppLockPlugin.class);
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+            registerPlugin(MlsVaultPlugin.class);
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(MicrophonePermissionPlugin.class);
         registerPlugin(SaveImagePlugin.class);
@@ -53,13 +59,24 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        appLock.resume();
+        if (appLock.canUseVault()) mlsLifecycle(true);
         ChatNotificationPlugin.activityResumed(true);
     }
 
     @Override
     public void onPause() {
+        mlsLifecycle(false);
+        appLock.pause();
         ChatNotificationPlugin.activityResumed(false);
         super.onPause();
+    }
+
+    void mlsLifecycle(boolean available) {
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0 ||
+                getBridge() == null) return;
+        String event = available ? "whisper:mls-resume" : "whisper:mls-pause";
+        getBridge().eval("window.dispatchEvent(new Event('" + event + "'))", null);
     }
 
     private void dispatchBackToWeb() {

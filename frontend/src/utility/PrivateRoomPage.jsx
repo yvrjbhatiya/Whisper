@@ -1,4 +1,6 @@
+import { useActions } from "../lib/useActions";
 import { useCallback, useEffect, useRef, useState } from "react";
+import EncryptionStatus from "./EncryptionStatus";
 import {
   FiPlus,
   FiTrash2,
@@ -29,7 +31,8 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, histor
   }, [roomName]);
   const [room, setRoom] = useState(() => initialRoom || (chatRoom ? { ...chatRoom, members: [], isAdmin: false, isOwner: false, detailsPending: true } : null));
   const [username, setUsername] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { pending, run } = useActions();
+  const busy = pending.has("profile");
   const [error, setError] = useState("");
   const [editingProfile, setEditingProfile] = useState(false);
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
@@ -60,31 +63,28 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, histor
     return () => { if (window.__whisperCloseRoomEditor === close) delete window.__whisperCloseRoomEditor; };
   }, [editingProfile, busy]);
 
-  const setMessaging = async (adminsOnly) => {
-    if (busy) return;
-    setBusy(true);
+  const setMessaging = (adminsOnly) => run("permission", async () => {
     try {
       await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/messaging`, { method: "PATCH", token, body: { adminsOnly } });
-      await load(true); onChanged?.();
+      setRoom(current => ({ ...current, adminsOnlyMessages: adminsOnly }));
+      onChanged?.();
     } catch (error) { notify.fail(error, "Couldn't change messaging permissions."); }
-    finally { setBusy(false); }
-  };
+  });
   const saveProfile = async (event) => {
     event.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    try {
-      await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/profile`, { method: "PATCH", token, body: profileDraft });
-      await load(true); onChanged?.(); setEditingProfile(false);
-    } catch (err) { notify.fail(err, "Couldn't update group details."); }
-    finally { setBusy(false); }
+    return run("profile", async () => {
+      try {
+        const data = await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/profile`, { method: "PATCH", token, body: profileDraft });
+        setRoom(current => ({ ...current, displayName: data.room.displayName, description: data.room.description }));
+        onChanged?.(); setEditingProfile(false);
+      } catch (err) { notify.fail(err, "Couldn't update group details."); }
+    });
   };
-  const selectGroupAvatar = async (icon) => {
+  const selectGroupAvatar = (icon) => run("icon", async () => {
     setShowAvatarPicker(false);
-    if (busy || !room.isAdmin || icon === room.icon) return;
+    if (!room.isAdmin || icon === room.icon) return;
     const previousIcon = room.icon;
     setRoom((previous) => previous ? { ...previous, icon } : previous);
-    setBusy(true);
     try {
       const data = await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/profile`, { method: "PATCH", token, body: { icon } });
       setRoom((previous) => previous ? { ...previous, icon: data.room.icon } : previous);
@@ -92,33 +92,27 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, histor
     } catch (error) {
       setRoom((previous) => previous?.icon === icon ? { ...previous, icon: previousIcon } : previous);
       notify.fail(error, "Couldn't update the group avatar.");
-      load();
-    } finally { setBusy(false); }
-  };
-  const leave = async () => {
-    if (busy) return;
-    setBusy(true);
-    try { await onLeaveRoom(room.isOwner); } finally { setBusy(false); }
-  };
+    }
+  });
+  const leave = () => run("leave", () => onLeaveRoom(room.isOwner));
 
   const addMember = async (event) => {
     event.preventDefault();
-    if (busy || !username.trim()) return;
-    setBusy(true);
-    try {
-      await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/members`, {
-        method: "POST",
-        token,
-        body: { username },
-      });
-      setUsername("");
-      await load();
-      onChanged?.();
-    } catch (error) {
-      notify.fail(error, "Couldn't add that member.");
-    } finally {
-      setBusy(false);
-    }
+    if (!username.trim()) return;
+    return run("member", async () => {
+      try {
+        await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/members`, {
+          method: "POST",
+          token,
+          body: { username },
+        });
+        setUsername(current => current === username ? "" : current);
+        await load(true);
+        onChanged?.();
+      } catch (error) {
+        notify.fail(error, "Couldn't add that member.");
+      }
+    });
   };
 
   if (!room)
@@ -135,7 +129,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, histor
       <main className="mx-auto w-full max-w-xl page-stack">
         <section className="rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
           <div className="identity-row">
-            {room.isAdmin ? <button type="button" aria-label="Choose group avatar" disabled={busy} onClick={() => setShowAvatarPicker(true)} className="identity-avatar rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-iris-500 disabled:opacity-60"><RoomIcon icon={room.icon} size="100%" /></button> : <div className="identity-avatar"><RoomIcon icon={room.icon} size="100%" /></div>}
+            {room.isAdmin ? <button type="button" aria-label="Choose group avatar" disabled={pending.has("icon")} onClick={() => setShowAvatarPicker(true)} className="identity-avatar rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-iris-500 disabled:opacity-60"><RoomIcon icon={room.icon} size="100%" /></button> : <div className="identity-avatar"><RoomIcon icon={room.icon} size="100%" /></div>}
             <div className="min-w-0 flex-1 space-y-1">
               <h1 className="break-words font-display text-xl font-bold leading-tight tracking-tight sm:text-2xl">
                 {room.displayName || room.name}
@@ -146,6 +140,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, histor
           </div>
           {room.inviteId && <GroupIdPill key={room.inviteId} inviteId={room.inviteId} />}
           <div className="mt-4 border-t border-fog-200 pt-4 dark:border-white/10"><p className="mb-1.5 text-xs font-medium text-ink-500 dark:text-neutral-400">Description</p><p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200">{room.description || "No group description yet."}</p></div>
+          <div className="mt-4 border-t border-fog-200 pt-3 dark:border-white/10"><EncryptionStatus room={chatRoom || room || {name:roomName}} /></div>
           {error && <p role="alert" className="mt-3 text-xs text-red-500">{error} <button type="button" onClick={load} className="underline">Try again</button></p>}
         </section>
 
@@ -172,7 +167,7 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, histor
                 className="h-11 min-w-0 flex-1 rounded-xl border border-fog-300 bg-fog-50 px-3 text-base outline-none focus:border-iris-500 dark:border-white/15 dark:bg-coal"
               />
               <button
-                disabled={busy || !username.trim()}
+                disabled={pending.has("member") || !username.trim()}
                 className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-iris-600 text-ink-950 disabled:opacity-50"
                 aria-label="Add member"
               >
@@ -220,10 +215,10 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, histor
           <label className="flex items-center gap-3 rounded-xl px-2.5 py-2.5 sm:px-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300">{chatRoom?.muted ? <FiBellOff size={18} /> : <FiBell size={18} />}</span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Notifications</span><span className="block text-xs text-ink-500 dark:text-neutral-400">{chatRoom?.muted ? "Muted" : "On"}</span></span><input type="checkbox" role="switch" aria-label="Group notifications" checked={Boolean(chatRoom && !chatRoom.muted)} disabled={!chatRoom} onChange={() => onMute(chatRoom)} className="peer sr-only" /><span aria-hidden="true" className="relative h-6 w-11 shrink-0 rounded-full bg-fog-200 transition peer-checked:bg-iris-600 peer-focus-visible:ring-2 peer-focus-visible:ring-iris-500 peer-disabled:opacity-50 dark:bg-white/20 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-5" /></label>
           <button type="button" disabled={!chatRoom} onClick={() => onClearChat(chatRoom)} className="flex w-full items-center gap-3 border-t border-fog-200 px-2.5 py-2.5 text-left hover:bg-fog-100 disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300"><FiTrash2 size={18} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Clear chat</span><span className="block text-xs text-ink-500 dark:text-neutral-400">Clear messages for you only.</span></span><FiChevronRight className="shrink-0 text-ink-400" /></button>
         </div></section>
-        {room.isAdmin && <label className="flex items-center justify-between gap-3 rounded-2xl border border-fog-200 bg-white p-4 dark:border-white/10 dark:bg-coal-raised"><span className="min-w-0"><span className="block text-sm font-semibold">Only admins can send messages</span><span className="block text-xs text-ink-500 dark:text-neutral-400">Member restrictions still apply when off.</span></span><input type="checkbox" role="switch" checked={Boolean(room.adminsOnlyMessages)} disabled={busy} onChange={(event) => setMessaging(event.target.checked)} className="h-5 w-5 accent-iris-600" /></label>}
+        {room.isAdmin && <label className="flex items-center justify-between gap-3 rounded-2xl border border-fog-200 bg-white p-4 dark:border-white/10 dark:bg-coal-raised"><span className="min-w-0"><span className="block text-sm font-semibold">Only admins can send messages</span><span className="block text-xs text-ink-500 dark:text-neutral-400">Member restrictions still apply when off.</span></span><input type="checkbox" role="switch" checked={Boolean(room.adminsOnlyMessages)} disabled={pending.has("permission")} aria-busy={pending.has("permission")} onChange={(event) => setMessaging(event.target.checked)} className="h-5 w-5 accent-iris-600" /></label>}
         {!room.detailsPending && ((room.isAdmin || room.isOwner) || (!room.isOwner || room.members.length > 1)) && <section className="space-y-2"><p className="px-1 text-sm text-ink-500 dark:text-neutral-400">Group membership</p><div className="overflow-hidden rounded-2xl border border-fog-200 bg-white p-1.5 dark:border-white/10 dark:bg-coal-raised sm:p-2">
           {room.isOwner && <button type="button" onClick={() => onDeleteRoom({ name: room.name, displayName: room.displayName })} className="flex w-full items-center gap-3 border-t border-fog-200 px-2.5 py-2.5 text-left text-red-600 hover:bg-red-500/5 dark:border-white/10 dark:text-red-400"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-500/10"><FiTrash2 size={18} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Delete group</span><span className="block text-xs text-ink-500 dark:text-neutral-400">Permanently delete for everyone</span></span><FiChevronRight className="shrink-0" /></button>}
-          {(!room.isOwner || room.members.length > 1) && <button type="button" disabled={busy} onClick={leave} className="flex w-full items-center gap-3 border-t border-fog-200 px-2.5 py-2.5 text-left text-red-600 hover:bg-red-500/5 disabled:opacity-50 dark:border-white/10 dark:text-red-400"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-500/10"><FiUsers size={18} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Leave group</span><span className="block text-xs text-ink-500 dark:text-neutral-400">{room.isOwner ? "Ownership will pass to another member" : "Remove the group and your history"}</span></span><FiChevronRight className="shrink-0" /></button>}
+          {(!room.isOwner || room.members.length > 1) && <button type="button" disabled={pending.size > 0} onClick={leave} className="flex w-full items-center gap-3 border-t border-fog-200 px-2.5 py-2.5 text-left text-red-600 hover:bg-red-500/5 disabled:opacity-50 dark:border-white/10 dark:text-red-400"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-red-500/10"><FiUsers size={18} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Leave group</span><span className="block text-xs text-ink-500 dark:text-neutral-400">{room.isOwner ? "Ownership will pass to another member" : "Remove the group and your history"}</span></span><FiChevronRight className="shrink-0" /></button>}
         </div></section>}
         </div>}
       </main>

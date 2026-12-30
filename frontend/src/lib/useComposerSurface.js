@@ -26,10 +26,10 @@ export default function useComposerSurface(composer, input, mobile) {
   const measure = useCallback(() => {
     const node = slot.current;
     if (!node || !composer.current) return;
-    const view = window.visualViewport;
+    const view = android ? null : window.visualViewport;
     if (view && view.scale !== 1) return;
     const width = window.innerWidth;
-    const available = Math.round(viewportHeight() - parseFloat(getComputedStyle(composer.current).paddingBottom));
+    const available = Math.round(viewportHeight() - (parseFloat(getComputedStyle(composer.current).paddingBottom) || 0));
     const m = metrics.current;
     const { mode, panel } = current.current;
     const focused = document.activeElement;
@@ -64,10 +64,13 @@ export default function useComposerSurface(composer, input, mobile) {
     const layout = panelLayout({
       resting: m.resting, available, measured: reserved, searching,
     });
-    node.style.setProperty("--panel-offset", layout.offset + "px");
-    node.style.setProperty("--panel-size", layout.content + "px");
-    node.dataset.compact = String(layout.compact || layout.content < 225);
-    node.dataset.searching = String(layout.compact);
+    const offset = layout.offset + "px";
+    const size = layout.content + "px";
+    const compact = String(layout.compact || layout.content < 225);
+    if (node.style.getPropertyValue("--panel-offset") !== offset) node.style.setProperty("--panel-offset", offset);
+    if (node.style.getPropertyValue("--panel-size") !== size) node.style.setProperty("--panel-size", size);
+    if (node.dataset.compact !== compact) node.dataset.compact = compact;
+    if (node.dataset.searching !== String(layout.compact)) node.dataset.searching = String(layout.compact);
   }, [composer, input, mobile, update]);
 
   const dismissKeyboard = useCallback(() => {
@@ -164,6 +167,7 @@ export default function useComposerSurface(composer, input, mobile) {
       }
       if (event === "keyboardDidHide") {
         m.visible = false;
+        m.hiding = false;
         m.ime = 0;
       }
       measure();

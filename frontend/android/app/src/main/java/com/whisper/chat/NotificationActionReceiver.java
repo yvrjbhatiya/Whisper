@@ -8,6 +8,9 @@ import androidx.core.app.RemoteInput;
 import java.util.List;
 
 public class NotificationActionReceiver extends BroadcastReceiver {
+    static boolean protectedDestination(String room) {
+        return room.trim().matches("(?i)(?:mls-fixture-.*|mls:.*|matrix:.*|![^\\s:]+:.*|![\\w-]{43})");
+    }
     @Override
     public void onReceive(Context context, Intent intent) {
         String action = intent.getAction();
@@ -23,16 +26,21 @@ public class NotificationActionReceiver extends BroadcastReceiver {
                 return;
             }
             boolean reply = ChatAlerts.REPLY.equals(action);
-            if (!reply && !ChatAlerts.READ.equals(action)) return;
+            boolean mute = ChatAlerts.MUTE.equals(action);
+            if (!reply && !mute && !ChatAlerts.READ.equals(action)) return;
+            if (protectedDestination(room) || AppLock.enabled(context)) {
+                ChatAlerts.status(context, lease, room, messageId, "Open Whisper to continue");
+                return;
+            }
             NotificationSession binding = NotificationSession.load(context);
-            if (binding == null || !binding.lease.equals(lease)) return;
+            if (binding == null || !binding.lease.equals(lease) || AppLock.protectedChat(context, binding.owner, room)) return;
             Bundle results = reply ? RemoteInput.getResultsFromIntent(intent) : null;
             CharSequence input = results == null ? null : results.getCharSequence(ChatAlerts.INPUT);
             String text = input == null ? "" : input.toString().trim();
             if (reply && (text.isEmpty() || text.length() > 2000)) return;
-            NotificationActionQueue.add(context, binding, reply ? "reply" : "read", room, messageId,
+            NotificationActionQueue.add(context, binding, reply ? "reply" : mute ? "mute" : "read", room, messageId,
                 intent.getLongExtra("timestamp", 0), text);
-            ChatAlerts.status(context, lease, room, messageId, reply ? "Reply queued" : "Mark as read queued");
+            ChatAlerts.status(context, lease, room, messageId, reply ? "Reply queued" : mute ? "Mute queued" : "Mark as read queued");
         } catch (Exception error) {
             ChatAlerts.status(context, lease, room, messageId, "Could not queue. Open Whisper.");
         }

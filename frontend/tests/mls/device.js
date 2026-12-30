@@ -1,0 +1,544 @@
+import {
+  base64ToBytes, bytesToBase64, clientStateDecoder, clientStateEncoder, createApplicationMessage,
+  createCommit, createGroup, decode, defaultCredentialTypes, encode, generateKeyPackage,
+  getCiphersuiteImpl, getGroupMembers, getLeafNodeAt, getOwnLeafNode, joinGroup,
+  processKeyPackage, processMessage, protocolVersions, wireformats, zeroOutUint8Array,
+  privateKeyPackageEncoder, privateKeyPackageDecoder, defaultProposalTypes,
+} from "ts-mls";
+import { accountOf, changeRoster, validDevice } from "./roster.js";
+import { InvalidAction } from "../../src/lib/mlsTimeline.js";
+import { mediaTransport } from "./media.js";
+import { io } from "socket.io-client";
+import { openMlsQueue } from "../../src/lib/mlsQueue.js";
+import { identity, validId, pack, readFrame, suiteName, text, utf8, validateFrame } from "./wire.js";
+
+const native = location.origin === "https://localhost" && window.Capacitor?.getPlatform() === "android";
+if ((!native && location.hostname !== "127.0.0.1") || !isSecureContext || !navigator.locks) throw new Error("Loopback only");
+
+const suite = getCiphersuiteImpl(suiteName);
+const encodeState = state => {
+  const bytes = encode(clientStateEncoder, state);
+  try { return bytesToBase64(bytes); }
+  finally { bytes.fill(0); }
+};
+const decodeState = data => {
+  const bytes = base64ToBytes(data);
+  return decode(clientStateDecoder, bytes);
+};
+
+export async function device({ me, peer, room, token, origin, session, adapter, getToken, signal, group, directory }) {
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || (!native && origin !== location.origin))
+    throw new Error("Invalid fixture origin");
+  const scope = (native ? "whisper-matrix-stage-1:" : "") + "whisper-mls-probe:" + me + ":" + room + (session ? ":" + session + ":" + peer : "");
+  const participants = directory?.initial || [me,peer];
+  const known = directory?.known || participants;
+  const admin = directory?.admin;
+  const joining = !participants.includes(me);
+  let admission;
+  const permitted = id => validDevice(id) && known.includes(accountOf(id));
+  const others = participants.filter(id => id !== me);
+  const cipherSuite = await suite;
+  const db = await navigator.locks.request(scope,() => openMlsQueue(scope,room));
+  const locked = fn => navigator.locks.request(scope, () => {
+    signal?.throwIfAborted();
+    return fn();
+  });
+  if (signal?.aborted) { db.close(); signal.throwIfAborted(); }
+  const socket = io(origin, {auth:getToken ? done => getToken().then(value => done({token:value}), () => done({})) : {token},
+    path:"/mls-socket", forceNew:true, autoConnect:false, transports:["websocket"]});
+  const received = [];
+  let failure;
+  let verificationFailed = false;
+  let keys;
+  let connected = !adapter;
+  const requireOnline = () => {
+    signal?.throwIfAborted();
+    if (!connected) throw new Error("Offline");
+  };
+  const media = adapter && mediaTransport({origin,scope,signal,progress:adapter.progress,
+    async authorize() {
+      requireOnline();
+      const bearer = await getToken();
+      requireOnline();
+      if (!bearer) throw new Error("Missing authorization");
+      return bearer;
+    },
+  });
+  async function request(path, wire) {
+    requireOnline();
+    const bearer = getToken ? await getToken() : token;
+    requireOnline();
+    const response = await fetch(origin + "/probe/" + path, {
+      method:wire ? "PUT" : "GET", cache:"no-store", credentials:"omit", redirect:"error",
+      signal:signal && AbortSignal.any ? AbortSignal.any([signal,AbortSignal.timeout(30000)]) : signal, headers:{Authorization:"Bearer " + bearer, "Content-Type":"application/json"},
+      body:wire ? JSON.stringify(path === "change" ? wire : {wire}) : undefined,
+    });
+    if (path === "change" && response.status === 409) return 409;
+    if (!response.ok) {
+      if ([401,403].includes(response.status)) adapter?.denied();
+      throw new Error("Request refused " + response.status);
+    }
+    return wire ? response.status : response.json();
+  }
+
+  function context(pins) {
+    function trusted(leaf) {
+      const user = identity(leaf);
+      return permitted(user) && bytesToBase64(leaf.signaturePublicKey) === pins[user];
+    }
+    const authService = {
+      batchSize:12,
+      async validateCredentialBatch(batches) {
+        return batches.flat().every(trusted) ? {kind:"ok"} : {kind:"error",error:"Unverified identity"};
+      },
+    };
+    return {cipherSuite, authService, trusted, pins};
+  }
+
+  function verify(state, ctx, epoch) {
+    const count = Object.keys(ctx.pins).length;
+    const roster = getGroupMembers(state);
+    if (text(state.groupContext.groupId) !== room || state.groupContext.epoch !== BigInt(epoch) ||
+        count < 2 || count > 12 || new Set(Object.values(ctx.pins)).size !== count || roster.length !== count || new Set(roster.map(identity)).size !== count || identity(getOwnLeafNode(state)) !== me ||
+        !roster.every(ctx.trusted)) throw new Error("Incorrect verified roster");
+  }
+
+  function reportVerified(pins,epoch,rotating = false) {
+    if (!adapter || signal.aborted) return;
+    adapter.members(pins, {room,device:me,epoch,rotating,
+      encryptedOnly:Boolean(media && typeof media.seal === "function" && typeof media.download === "function" && typeof Worker !== "undefined")});
+  }
+
+  async function enroll() {
+    if (keys || await db.read(":state")) throw new Error("Device already exists");
+    const cached = await db.read(":enrollment");
+    if (cached) {
+      keys = {publicPackage:readFrame(cached.wire,wireformats.mls_key_package).keyPackage,
+        privatePackage:decode(privateKeyPackageDecoder,base64ToBytes(cached.secret))};
+    } else {
+      keys = await generateKeyPackage({ cipherSuite, credential:{credentialType:defaultCredentialTypes.basic,identity:utf8(me)} });
+      const secret = encode(privateKeyPackageEncoder,keys.privatePackage);
+      try {
+        await db.save({id:":enrollment",secret:bytesToBase64(secret),wire:pack({version:protocolVersions.mls10,
+          wireformat:wireformats.mls_key_package,keyPackage:keys.publicPackage})});
+      } finally { secret.fill(0); }
+    }
+    return {pin:bytesToBase64(keys.publicPackage.leafNode.signaturePublicKey),
+      wire:pack({version:protocolVersions.mls10,wireformat:wireformats.mls_key_package,keyPackage:keys.publicPackage})};
+  }
+
+  async function establish(peerPin, creator, substitute) {
+    if (!keys || await db.read(":state")) throw new Error("Invalid enrollment");
+    const { publicPackage:keyPackage, privatePackage:privateKeys } = keys;
+    const pins = {[me]:bytesToBase64(keyPackage.leafNode.signaturePublicKey)};
+    if (joining && (!admission || creator)) throw new Error("Admission required");
+    const required = joining ? admission.devices.filter(id => id !== me) : others;
+    for (const member of required) pins[member] = group || joining ? peerPin[member] : peerPin;
+    if (new Set(Object.values(pins)).size !== required.length+1) throw new Error("Repeated device");
+    const ctx = context(pins);
+    let state, welcome;
+    if (creator) {
+      const initial = await createGroup({context:ctx,groupId:utf8(room),keyPackage,privateKeyPackage:privateKeys});
+      const additions = await Promise.all(others.map(async member => {
+        const wire = substitute || (await request(group ? "package?member="+member : "package")).wire;
+        const remote = readFrame(wire, wireformats.mls_key_package).keyPackage;
+        if (identity(remote.leafNode) !== member) throw new Error("Unexpected peer");
+        if (!ctx.trusted(remote.leafNode)) throw new Error("Unverified identity");
+        return processKeyPackage({context:ctx,state:initial,keyPackage:remote});
+      }));
+      const result = await createCommit({context:ctx,state:initial,extraProposals:additions,ratchetTreeExtension:true});
+      state = result.newState;
+      welcome = pack(result.welcome);
+      result.consumed.forEach(zeroOutUint8Array);
+    } else {
+      const wire = joining ? admission.wire : (await request("welcome")).wire;
+      state = await joinGroup({context:ctx, welcome:readFrame(wire,wireformats.mls_welcome).welcome,keyPackage,privateKeys});
+    }
+    const epoch = admission?.epoch || 1;
+    verify(state,ctx,epoch);
+    const saved = {id:":state", pins, admin, epoch, state:encodeState(state), cursor:admission?.cursor || "", order:0, welcome};
+    await db.commit([saved],[":enrollment"]);
+    keys = null;
+    if (creator) await publishWelcome(saved);
+    reportVerified(saved.pins, saved.epoch);
+  }
+
+  async function publishWelcome(saved) {
+    if (!saved.welcome) return;
+    await request("welcome",saved.welcome);
+    delete saved.welcome;
+    await db.save(saved);
+  }
+
+  async function load() {
+    try {
+      const saved = await db.read(":state");
+      if (!saved || saved.admin !== admin) throw new Error("Unlinked device or group owner changed");
+      const ctx = context(saved.pins);
+      const state = decodeState(saved.state);
+      verify(state,ctx,saved.epoch);
+      return {saved,ctx,state};
+    } catch (error) {
+      adapter?.invalidState?.();
+      throw error;
+    }
+  }
+
+  function transition(pins,actor,target,operation,wire) {
+    const {removed} = changeRoster({devices:Object.keys(pins),actor,target,operation,admin,group});
+    const next = {...pins};
+    for (const id of removed) delete next[id];
+    let packageToAdd;
+    if (operation === "add") {
+      if (!permitted(target)) throw new Error("Unknown account");
+      packageToAdd = readFrame(wire,wireformats.mls_key_package).keyPackage;
+      if (identity(packageToAdd.leafNode) !== target) throw new Error("Wrong device");
+      next[target] = bytesToBase64(packageToAdd.leafNode.signaturePublicKey);
+    }
+    return {removed,pins:next,packageToAdd};
+  }
+
+  async function changeMembership(operation,target,code) {
+    requireOnline();
+    const {saved,state} = await load();
+    if (saved.rotation || (await db.load()).length) throw new Error("Pending operation");
+    const addition = operation === "add";
+    const bundle = addition && (await request("package?member="+encodeURIComponent(target))).wire;
+    const {removed,pins,packageToAdd} = transition(saved.pins,me,target,operation,bundle);
+    const ctx = context({...saved.pins,...pins});
+    const extraProposals = [];
+    if (addition) {
+      if (pins[target] !== code) throw new Error("Unverified identity");
+      extraProposals.push(await processKeyPackage({context:ctx,state,keyPackage:packageToAdd}));
+    } else {
+      for (const leaf of removed) {
+        const index = state.ratchetTree.findIndex(node => node?.leaf && identity(node.leaf) === leaf) / 2;
+        if (!Number.isInteger(index) || index < 0) throw new Error("Unknown member");
+        extraProposals.push({proposalType:defaultProposalTypes.remove,remove:{removed:index}});
+      }
+    }
+    const id = crypto.randomUUID();
+    const result = await createCommit({context:ctx,state,authenticatedData:utf8(id),extraProposals,ratchetTreeExtension:addition});
+    verify(result.newState,context(pins),saved.epoch+1);
+    const wire = pack(result.commit);
+    validateFrame(operation,wire,room,me,id,{epoch:saved.epoch});
+    const payload = {id,wire,target,operation,cursor:saved.cursor};
+    if (addition) payload.welcome = pack(result.welcome);
+    saved.rotation = {payload,pins,next:encodeState(result.newState),rejected:encodeState(result.newStateOnReject)};
+    await db.save(saved);
+    reportVerified(saved.pins, saved.epoch, true);
+    result.consumed.forEach(zeroOutUint8Array);
+  }
+
+  async function finishRotation() {
+    const saved = await db.read(":state");
+    if (!saved.rotation) return;
+    const {payload,pins,next,rejected} = saved.rotation;
+    const status = await request("change",payload);
+    delete saved.rotation;
+    if (status === 409) {
+      saved.state = rejected;
+      verify(decodeState(rejected),context(saved.pins),saved.epoch);
+      await db.save(saved);
+      reportVerified(saved.pins, saved.epoch);
+      adapter.conflict();
+      return;
+    }
+    verify(decodeState(next),context(pins),saved.epoch + 1);
+    await db.save({...saved,pins,state:next,epoch:saved.epoch+1});
+    reportVerified(pins, saved.epoch + 1);
+  }
+
+  async function enqueue(body, id = crypto.randomUUID(), upload) {
+    if (verificationFailed) throw new Error("Unverified incoming event");
+    if (typeof body !== "string" || !body.length || body.length > (adapter ? 14000 : 2000)) throw new Error("Invalid text");
+    if (upload) {
+      const prior = await db.read(":row:"+id);
+      if (prior?.row?.userId === accountOf(me) && prior.row.privateFile) return;
+    }
+    const {saved,ctx,state} = await load();
+    if (saved.rotation) throw new Error("Membership change in progress");
+    const bytes = utf8(body);
+    const start = performance.now();
+    try {
+      const result = await createApplicationMessage({context:ctx, state, message:bytes, authenticatedData:utf8(id)});
+      const wire = pack(result.message);
+      const ms = performance.now() - start;
+      validateFrame("application",wire,room,me,id,{epoch:state.groupContext.epoch});
+      saved.state = encodeState(result.newState);
+      result.consumed.forEach(zeroOutUint8Array);
+      const change = await adapter?.prepare(db,body,id,accountOf(me));
+      const job = {id,time:++saved.order,wire,epoch:Number(state.groupContext.epoch)};
+      if (upload) job.files = change.files;
+      await db.commit([job,saved,...change?.records || []],change?.remove,upload);
+      change?.publish();
+      return {id,ms};
+    } finally { bytes.fill(0); }
+  }
+
+  const submit = frame => {
+    requireOnline();
+    if (!socket.connected) throw new Error("Disconnected");
+    return socket.timeout(12000).emitWithAck("probe:send",frame);
+  };
+  async function drain() {
+    if (!socket.connected) return;
+    const jobs = await db.load();
+    if (!jobs.length) return;
+    const {saved} = await load();
+    for (const {id,wire,files,epoch} of jobs) {
+      if (files && epoch === saved.epoch)
+        await media.upload(id,files,await db.upload(id));
+      const ack = await submit({id,wire});
+      if (ack.status === 401 || ack.status === 403) adapter?.denied();
+      if (adapter && ack.status === 409 && epoch < saved.epoch) {
+        await locked(() => adapter.stale(db,id));
+        continue;
+      }
+      if (ack.status !== 200 || ack.id !== id || !Number.isSafeInteger(ack.seq) || ack.seq < 1) throw new Error("Pending send retained");
+      if (adapter) await locked(() => adapter.confirm(db,id,ack.seq));
+      else await db.finish(id);
+    }
+  }
+
+  async function accept(event) {
+    const {saved,state,ctx} = await load();
+    if (!Number.isSafeInteger(event.seq) || event.seq < 1 || event._id !== event.seq.toString(16).padStart(24,"0") ||
+        event._id <= saved.cursor || saved.rotation || event.room !== room || event.sender === me || !saved.pins[event.sender])
+      throw new Error("Incorrect routing");
+    const membership = Object.hasOwn(event,"target");
+    const message = validateFrame(membership ? event.operation : "application",event.wire,room,event.sender,event.id,
+      {epoch:saved.epoch});
+    const start = performance.now();
+    if (membership) {
+      const {removed,pins} = transition(saved.pins,event.sender,event.target,event.operation,event.package);
+      if (!pins[me]) throw new Error("This device has been removed");
+      const result = await processMessage({context:context({...saved.pins,...pins}),state,message,callback:change => {
+        if (change.kind !== "commit" || identity(getLeafNodeAt(state,change.senderLeafIndex)) !== event.sender) return "reject";
+        const proposals = change.proposals.map(item => item.proposal);
+        if (event.operation === "add") {
+          const [add] = proposals;
+          if (proposals.length !== 1 || add.proposalType !== defaultProposalTypes.add) return "reject";
+          const leaf = add.add.keyPackage.leafNode;
+          return identity(leaf) === event.target && bytesToBase64(leaf.signaturePublicKey) === pins[event.target] ? "accept" : "reject";
+        }
+        const matches = proposals.length === removed.length && proposals.every(proposal =>
+          proposal.proposalType === defaultProposalTypes.remove &&
+          removed.includes(identity(getLeafNodeAt(state,proposal.remove.removed))));
+        return matches ? "accept" : "reject";
+      }});
+      if (result.kind !== "newState" || result.actionTaken !== "accept" || text(result.aad) !== event.id ||
+          identity(getLeafNodeAt(state,result.senderLeafIndex)) !== event.sender) throw new Error("Invalid commit");
+      verify(result.newState,context(pins),saved.epoch+1);
+      await db.save({...saved,pins,epoch:saved.epoch+1,state:encodeState(result.newState),cursor:event._id});
+      result.consumed.forEach(zeroOutUint8Array);
+      reportVerified(pins, saved.epoch + 1);
+      return;
+    }
+    const result = await processMessage({context:ctx,state,message});
+    const ms = performance.now() - start;
+    if (result.kind !== "applicationMessage" || text(result.aad) !== event.id ||
+        identity(getLeafNodeAt(state,result.senderLeafIndex)) !== event.sender) throw new Error("Incorrect sender");
+    try {
+      const body = text(result.message);
+      saved.state = encodeState(result.newState);
+      saved.cursor = event._id;
+      result.consumed.forEach(zeroOutUint8Array);
+      if (adapter) {
+        let change;
+        try { change = await adapter.prepare(db,body,event.id,accountOf(event.sender),true,event.seq); }
+        catch (error) {
+          if (!(error instanceof InvalidAction || error instanceof SyntaxError)) throw error;
+          await db.commit([saved,{id:":unsupported:"+event.id,body,sender:event.sender}]);
+          adapter.unsupported();
+          return;
+        }
+        await db.commit([saved,...change.records]);
+        change.publish();
+      } else {
+        await db.commit([saved,{id:":received:" + event.id,body}]);
+        received.push({id:event.id,body,ms});
+      }
+    } finally { result.message.fill(0); }
+  }
+
+  async function sync() {
+    for (;;) {
+      const {cursor} = await db.read(":state");
+      const page = await request("events?after=" + cursor);
+      for (const event of page) {
+        if (adapter) await locked(async () => {
+          try {
+            await accept(event);
+          } catch (error) {
+            verificationFailed = true;
+            adapter.verificationFailed(true);
+            throw error;
+          }
+          if (verificationFailed) {
+            verificationFailed = false;
+            adapter.verificationFailed(false);
+          }
+        });
+        else await accept(event);
+      }
+      if (page.length < 40) return;
+    }
+  }
+
+  if (adapter) {
+    let running, again, retry, rotationPending, backoff = 1000, ready = false, pull = false;
+    const wake = (receive = true) => {
+      pull ||= receive;
+      if (!ready || !connected || signal.aborted) return;
+      if (running) { again = true; return; }
+      clearTimeout(retry);
+      if (!socket.connected) { socket.connect(); return; }
+      running = (async () => {
+        do {
+          again = false;
+          if (rotationPending) { await locked(finishRotation); rotationPending = false; }
+          if (pull || verificationFailed) {
+            pull = false;
+            await sync();
+          }
+          if (verificationFailed) throw new Error("Missing verified event");
+          await drain();
+        } while (again && connected && socket.connected);
+        backoff = 1000;
+        adapter.status("");
+      })().catch(() => {
+        if (!connected || signal.aborted) return;
+        adapter.status(verificationFailed ? "Unable to verify an incoming event. Sending is paused. Pending messages are saved." :
+          "Sync paused. Check your connection and verification. Pending messages are saved.");
+        clearTimeout(retry);
+        retry = setTimeout(wake,backoff);
+        backoff = Math.min(30000,backoff * 2);
+      }).finally(() => { running = null; });
+    };
+    const offline = () => {
+      connected = false;
+      clearTimeout(retry);
+      socket.disconnect();
+    };
+    socket.on("probe:available",id => {
+      if (ready && connected && !signal.aborted && typeof id === "string") adapter.arrival?.(id);
+      wake();
+    });
+    socket.on("probe:revoked",adapter.denied);
+    socket.on("connect",wake);
+    socket.on("disconnect",reason => {
+      if (connected && reason === "io server disconnect") {
+        clearTimeout(retry);
+        retry = setTimeout(wake,1000);
+      }
+    });
+    socket.on("connect_error",error => {
+      if (error.message === "Unauthorized session") adapter.denied();
+      else if (connected) adapter.status("Waiting for connection…");
+    });
+    signal.addEventListener("abort",() => {
+      offline();
+      socket.removeAllListeners();
+      void navigator.locks.request(scope,() => db.close());
+    },{once:true});
+    return {
+      online() { if (!connected) { connected = true; wake(); } }, offline, wake,
+      async restore() {
+        return locked(async () => {
+          if (!await db.read(":state")) return false;
+          const {saved} = await load();
+          await publishWelcome(saved);
+          rotationPending = Boolean(saved.rotation);
+          reportVerified(saved.pins, saved.epoch, rotationPending);
+          ready = true;
+          return true;
+        });
+      },
+      async register() {
+        const own = await locked(async () => { keys = null; return enroll(); });
+        await request("package",own.wire);
+        return own.pin;
+      },
+      async verify(pin,creator) {
+        await locked(() => establish(pin,creator));
+        ready = true;
+        wake();
+      },
+      download:media.download, seal:media.seal,
+      async recovery(code,remove = false) {
+        requireOnline();
+        if (!ready) throw new Error("Not verified");
+        const {archiveId,collectHistory,createSnapshot,openSnapshot} = await import("./recovery.js");
+        const account = accountOf(me);
+        const backup = !remove && code === undefined && await createSnapshot(account,room,await collectHistory(db,locked));
+        const id = remove ? code : backup ? backup.id : archiveId(code);
+        if (!validId(id)) throw new Error("Invalid snapshot ID");
+        const bearer = await getToken();
+        requireOnline();
+        const response = await fetch(origin+"/probe/backup/"+id,{
+          method:remove ? "DELETE" : backup ? "PUT" : "GET",cache:"no-store",credentials:"omit",redirect:"error",signal,
+          headers:{Authorization:"Bearer "+bearer,"Content-Type":"application/json"},
+          body:backup ? JSON.stringify({archive:backup.archive,ids:backup.ids}) : undefined,
+        });
+        if (!response.ok) throw new Error("Snapshot unavailable");
+        if (remove) return null;
+        if (backup) return backup.code;
+        const size = Number(response.headers.get("Content-Length"));
+        if (!size || size > 8*1024*1024) throw new Error("Invalid snapshot");
+        const entries = await openSnapshot(account,room,code,await response.text());
+        return {id,entries};
+      },
+      candidates:async () => (await request("candidates")).candidates.filter(permitted),
+      async admission() {
+        if (!joining) throw new Error("Unexpected admission");
+        const value = await request("admission");
+        if (value.pending) return null;
+        if (!Number.isSafeInteger(value.epoch) || value.epoch < 2 || !/^[a-f0-9]{24}$/.test(value.cursor) ||
+            !Array.isArray(value.devices) || !value.devices.every(permitted) || value.devices.length > 12 ||
+            !value.devices.includes(me) || !value.devices.some(id => accountOf(id) === admin) ||
+            new Set(value.devices).size !== value.devices.length) throw new Error("Invalid admission");
+        admission = value;
+        return value.devices.filter(id => id !== me);
+      },
+      async change(operation,target,code) {
+        await locked(() => changeMembership(operation,target,code));
+        rotationPending = true;
+        wake();
+      },
+      async send(body,id,upload) {
+        if (!ready) throw new Error("Verification required");
+        await locked(() => enqueue(body,id,upload));
+        wake(false);
+      },
+      local:fn => locked(() => fn(db)),
+    };
+  }
+  const run = action => locked(action).catch(() => { failure = true; });
+  socket.on("probe:available", () => run(sync));
+  socket.on("connect", () => run(async () => { await drain(); await sync(); }));
+  window.addEventListener("online", () => socket.connect());
+  window.addEventListener("offline", () => socket.disconnect());
+  return {
+    enroll, request, establish:(pin, creator, substitute) => locked(() => establish(pin,creator,substitute)),
+    async connect() {
+      await locked(load);
+      if (socket.connected) return;
+      await new Promise((resolve,reject) => {
+        socket.once("connect",resolve);
+        socket.once("connect_error",reject);
+        socket.connect();
+      });
+    },
+    async send(body) {
+      const result = await locked(() => enqueue(body));
+      if (socket.connected) await locked(drain);
+      return result;
+    },
+    accept:event => locked(() => accept(event)), submit,
+    pending:async () => (await db.load()).map(({id,wire}) => ({id,wire})),
+    read:id => db.read(":received:" + id).then(row => row?.body),
+    received, failed:() => Boolean(failure),
+  };
+}
+

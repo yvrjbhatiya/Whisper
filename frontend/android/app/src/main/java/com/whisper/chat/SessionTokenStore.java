@@ -40,6 +40,22 @@ final class SessionTokenStore {
         return android.util.Base64.encodeToString(value, android.util.Base64.NO_WRAP);
     }
 
+    static synchronized String localPinVerifier(String alias, String pin) throws Exception {
+        String name = alias + "_verifier";
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        java.security.Key key = store.getKey(name, null);
+        if (key == null) {
+            KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, "AndroidKeyStore");
+            generator.init(new KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY)
+                .setDigests(KeyProperties.DIGEST_SHA256).build());
+            key = generator.generateKey();
+        }
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(key);
+        return encode(mac.doFinal(pin.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+    }
+
     private static void save(Context context, String name, String alias, String token) throws Exception {
         SharedPreferences prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE);
         if (token == null || token.isEmpty()) {

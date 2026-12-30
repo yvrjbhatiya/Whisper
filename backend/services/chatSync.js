@@ -8,14 +8,15 @@ const User = require("../models/User");
 const { userRoom, chatSyncRoom } = require("../config/socketRooms");
 const { readRooms, readMessageRequests, visibleRoomFilter } = require("../controllers/roomController");
 const { historyProjection, presentMessage, getMessages } = require("../controllers/messageController");
-const { publicProfile, publicUser } = require("../controllers/userController");
+const { projectProfiles, publicUser } = require("../controllers/userController");
 const { watchRooms, invalidateRoom } = require("./redisRuntime");
 
 const PAGE_SIZE = 100;
 const COLLECTIONS = [Message.collection.name, Room.collection.name, User.collection.name];
 const RESET_CODES = new Set([136, 260, 280, 286]);
-const PROFILE_FIELDS = new Set(["username", "displayName", "bio", "avatar", "privacySettings", "isDeleted"]);
-const PREF_FIELDS = new Set(["hiddenMessages", "clearedRooms", "blockedUsers", "pinnedRooms", "mutedRooms", "notificationSettings", "email"]);
+const PROFILE_FIELDS = new Set(["username", "displayName", "bio", "avatar", "privacySettings", "blockedUsers", "isDeleted"]);
+const ROOM_PREFS = new Set(["hiddenMessages", "clearedRooms", "blockedUsers", "pinnedRooms", "mutedRooms"]);
+const PREF_FIELDS = new Set(["hiddenMessages", "clearedRooms", "blockedUsers", "pinnedRooms", "mutedRooms", "notificationSettings", "privacySettings", "email"]);
 const ACCESS_FIELDS = new Set(["members", "bannedMembers", "removedMembers", "requestStatus", "requestedBy"]);
 const HISTORY_FIELDS = new Set(["clearedRooms", "hiddenMessages"]);
 const BLOCK_FIELDS = new Set(["blockedUsers"]);
@@ -58,6 +59,12 @@ function changeTouches(event, fields) {
   return event.operationType !== "update" || event.fields.some((field) => fields.has(field.split(".")[0]));
 }
 
+function changesPublicProfile(event) {
+  if (event.operationType !== "update") return true;
+  return event.fields.some(field => PROFILE_FIELDS.has(field.split(".")[0]) &&
+    !["privacySettings.typing", "privacySettings.readReceipts", "privacySettings.requests", "privacySettings.groups"].includes(field));
+}
+
 function changesByCollection(events, name) {
   return events.filter((event) => event.ns?.coll === name && event.documentKey?._id);
 }
@@ -90,8 +97,8 @@ async function readBatch(db, token) {
 async function readProfiles(ids, viewer) {
   if (!ids.length) return { profiles: [], removedProfiles: [] };
   const users = await User.find({ _id: { $in: ids }, isDeleted: { $ne: true } })
-    .select("username displayName bio avatar privacySettings").readConcern("majority").lean();
-  const profiles = users.map((user) => publicProfile(user, viewer));
+    .select("username displayName bio avatar privacySettings blockedUsers").readConcern("majority").lean();
+  const profiles = await projectProfiles(users, viewer);
   const found = new Set(profiles.map((profile) => id(profile.id)));
   return { profiles, removedProfiles: ids.filter((value) => !found.has(id(value))) };
 }
@@ -137,9 +144,9 @@ async function delta(user, events, { trackedProfiles, knownRooms, activeRoom, ac
   const ownEvents = userEvents.filter((event) => id(event.documentKey._id) === account);
   const ownPrefs = ownEvents.some((event) => changeTouches(event, PREF_FIELDS));
   const ownHistory = ownEvents.some((event) => changeTouches(event, HISTORY_FIELDS));
-  const ownProfile = ownEvents.some((event) => changeTouches(event, PROFILE_FIELDS));
-  const profileChanges = userEvents.filter((event) => changeTouches(event, PROFILE_FIELDS));
-  const directUsers = unique(userEvents.filter((event) => changeTouches(event, PROFILE_FIELDS) ||
+  const ownProfile = ownEvents.some((event) => changesPublicProfile(event));
+  const profileChanges = userEvents.filter((event) => changesPublicProfile(event));
+  const directUsers = unique(userEvents.filter((event) => changesPublicProfile(event) ||
     changeTouches(event, BLOCK_FIELDS)).map((event) => id(event.documentKey._id))).filter((value) => value !== account);
   const roomEvents = changesByCollection(events, Room.collection.name);
   const messageEvents = changesByCollection(events, Message.collection.name);
@@ -158,7 +165,7 @@ async function delta(user, events, { trackedProfiles, knownRooms, activeRoom, ac
   const changedRoomAccess = roomEvents.some((event) => changeTouches(event, ACCESS_FIELDS));
   const checkRequests = (changedRoomAccess && changedRooms.some((room) => room.isDirect)) ||
     roomEvents.some((event) => event.operationType === "delete") || directRooms.some((room) => room.requestStatus === "pending");
-  const replaceRooms = ownPrefs || (!knownRooms && changedRoomAccess);
+  const replaceRooms = ownEvents.some(event => changeTouches(event, ROOM_PREFS)) || (!knownRooms && changedRoomAccess);
   const roomNames = unique([...messageRooms, ...changedRooms.map((room) => room.roomName), ...directRooms.map((room) => room.roomName)]);
   const cleared = new Map((user.clearedRooms || []).map((entry) => [entry.room, entry.clearedAt]));
   const hidden = new Set((user.hiddenMessages || []).map(id));
@@ -216,7 +223,7 @@ async function synchronize(req, res) {
     if (resume && reset) batch = await readBatch(mongoose.connection.db, null);
     if (!batch.token) throw new Error("No change-stream watermark available.");
     const ownChange = changesByCollection(batch.events, User.collection.name).some((event) =>
-      id(event.documentKey._id) === id(account) && (changeTouches(event, PREF_FIELDS) || changeTouches(event, PROFILE_FIELDS)));
+      id(event.documentKey._id) === id(account) && (changeTouches(event, PREF_FIELDS) || changesPublicProfile(event)));
     const user = reset || ownChange ? await User.findOne({ _id: account, isDeleted: { $ne: true } }).readConcern("majority").lean() : req.user;
     if (!user) return res.status(401).json({ error: "Please sign in again." });
     let page;
@@ -249,7 +256,7 @@ function startSyncHints(db, io) {
     const room = event.fullDocument?.room;
     if (collection === Message.collection.name || lostHistory([event])) invalidateRoom(room);
     let key = "broadcast";
-    if (collection === User.collection.name && !changeTouches(event, PROFILE_FIELDS)) {
+    if (collection === User.collection.name && !changesPublicProfile(event)) {
       if (!changeTouches(event, PREF_FIELDS)) return;
       key = `user:${eventId}`;
     } else if (collection === Message.collection.name && room) key = `message:${room}`;
@@ -288,4 +295,4 @@ function startSyncHints(db, io) {
   stream.on("close", () => restart());
 }
 
-module.exports = { synchronize, startSyncHints, readBatch, encodeCursor, decodeCursor, changeTouches, canReadRoom, lostHistory };
+module.exports = { changesPublicProfile, synchronize, startSyncHints, readBatch, encodeCursor, decodeCursor, changeTouches, canReadRoom, lostHistory };

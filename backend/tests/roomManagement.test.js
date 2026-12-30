@@ -138,11 +138,8 @@ test("room member details respect bio and avatar privacy", async () => {
   assert.equal(res.body.room.members[0].bio, "Owner bio");
 });
 
-test("generic push fallbacks identify the conversation without a message preview", () => {
-  const sender = { displayName: "Alice", username: "alice" };
-  assert.deepEqual(pushNotification({ isDirect: true }, sender, "android"), { title: "Alice", body: "New message" });
-  assert.deepEqual(pushNotification({ isDirect: false, roomName: "internal", displayName: "Friends" }, sender, "android"), { title: "Friends", body: "New message" });
-  assert.deepEqual(pushNotification({ isDirect: true }, sender, "web"), { title: "Whisper", body: "New message" });
+test("push notification content is generic", () => {
+  assert.deepEqual(pushNotification(), { title: "Whisper", body: "New message" });
 });
 
 test("leaving clears the user's history marker and membership in one transaction", async () => {

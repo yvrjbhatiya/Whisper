@@ -10,7 +10,7 @@ function updateReactions(reactions, userId, emoji, action) {
     ...item,
     userIds: (item.userIds || []).filter((id) => String(id) !== String(userId)),
   })).filter((item) => item.userIds.length);
-  if (!hadSelected) {
+  if (action === "add" || !hadSelected) {
     const item = next.find((entry) => entry.emoji === emoji);
     if (item) item.userIds.push(userId);
     else next.push({ emoji, userIds: [userId] });

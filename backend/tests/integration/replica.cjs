@@ -143,6 +143,13 @@ async function delivery(url, db, [alice, bob, carol]) {
 
   const sender = await connect(url, alice.token, 0, ["websocket"]);
   const receiver = await connect(url, bob.token, 1, ["polling"]);
+  const reserved = "!" + "x".repeat(43);
+  const denied = { id: "reserved-test", room: reserved, text: "synthetic boundary check" };
+  await send(url, alice.token, denied, 400);
+  await send(url, alice.token, { ...denied, room: dm, protocol: "matrix" }, 400);
+  assert.equal((await ack(sender, "sendMessage", { message: denied })).ok, false);
+  assert.equal((await ack(sender, "sendMessage", { message: { ...denied, room: dm, protocol: "matrix" } })).ok, false);
+  assert.equal(await db.collection("messages").countDocuments({ text: denied.text }), 0);
   assert.equal((await ack(sender, "joinRoom", dm)).ok, true);
   assert.equal((await ack(receiver, "joinRoom", dm)).ok, true);
   const snapshot = await sync(url, bob.token, null);
@@ -192,15 +199,25 @@ async function permissionsAndMedia(url, [alice, bob, carol, cleanup]) {
   await send(url, alice.token, { id: "delete-upload", kind: "delete", targetId: upload.message._id });
   await request(url, bob.token, file, { status: 404 });
 
+  await request(url, carol.token, "/api/users/me", { method: "PATCH", body: {
+    bio: "Fixture private about", privacySettings: { bio: "contacts", requests: "nobody", groups: "nobody" },
+  } });
+  const carolProfile = "/api/users/profile/" + carol._id;
+  const nonContact = (await request(url, bob.token, carolProfile)).data.profile;
+  assert.equal(nonContact.bio, "");
+  await post(url, bob.token, "/api/rooms/direct", { username: "carol" }, 403);
+  await request(url, carol.token, "/api/users/me", { method: "PATCH", body: { privacySettings: { requests: "everyone" } } });
   const invite = await post(url, bob.token, "/api/rooms/direct", { username: "carol" });
   await send(url, bob.token, { id: "pending-send", room: invite.room.name, text: "Blocked by request" }, 403);
   await post(url, bob.token, "/api/rooms/" + invite.room.name + "/DELETE-HISTORY/", {}, 403);
   await post(url, carol.token, "/api/rooms/" + invite.room.name + "/request/accept", {});
+  assert.equal((await request(url, bob.token, carolProfile)).data.profile.bio, "Fixture private about");
   await send(url, bob.token, { id: "accepted-send", room: invite.room.name, text: "Accepted request" });
   await post(url, carol.token, "/api/users/blocked/" + bob._id, {});
   await send(url, bob.token, { id: "blocked-send", room: invite.room.name, text: "Blocked by member" }, 403);
 
   await post(url, alice.token, "/api/rooms/createRoom", { roomName: group, isPrivate: true, password: fixturePassword });
+  await post(url, alice.token, groupApi + "/members", { username: "carol" }, 403);
   await post(url, alice.token, groupApi + "/members", { username: "bob" });
   await send(url, bob.token, { id: "group-send", room: group, text: "Integration group message" });
   await request(url, alice.token, groupApi + "/members/" + bob._id, { method: "DELETE" });
@@ -222,16 +239,37 @@ async function notificationCommands(url, db, [alice, bob]) {
     notificationCredentialHash: createHash("sha256").update(credential).digest("hex"),
   });
   const reply = { room: dm, text: "Integration native reply", replyToId: target.message._id, clientMessageId: "native-command" };
+  const {androidMessageData} = require("../../services/pushPayload");
+  const push = androidMessageData({ roomName: dm, isDirect: true }, target.message, bob._id,
+    createHash("sha256").update(credential).digest("hex"));
+  const preview = "/api/messages/notification-preview";
+  assert.equal(push.body, "New message");
+  assert.equal((await post(url, credential, preview, push)).body, target.message.text);
+  await post(url, credential, preview, {...push, room: "other"}, 204);
+  await post(url, credential, preview, {...push, messageId:"a".repeat(24)}, 204);
+  await post(url, credential, "/api/messages/notification-reply", {...reply, protocol:"mls"}, 400);
+  await send(url, bob.token, {id:"protocol-guard", room:"mls:reserved", text:"Synthetic"}, 400);
+  await send(url, bob.token, {id:"protocol-marker", protocol:"mls", text:"Synthetic"}, 400);
+  await post(url, credential, "/api/messages/notification-reply", { ...reply, protocol: "matrix" }, 400);
   const sent = await post(url, credential, "/api/messages/notification-reply", reply, 201);
   const replay = await post(url, credential, "/api/messages/notification-reply", reply);
   assert.equal(sent.message._id, replay.message._id);
   await post(url, credential, "/api/rooms/" + dm + "/mark-read", { messageId: target.message._id });
   const message = await db.collection("messages").findOne({ _id: new ObjectId(target.message._id) });
   assert.ok(message.readBy.some((id) => id.equals(bob._id)));
+  await post(url, credential, preview, push, 204);
+  const mute = "/api/rooms/" + dm + "/notification-mute";
+  await post(url, credential, mute, {muted:false, pinned:true});
+  await post(url, credential, mute, {});
+  const account = await db.collection("users").findOne({_id:bob._id});
+  assert.equal(account.mutedRooms.filter(room => room === dm).length,1);
+  await request(url,bob.token,"/api/rooms/"+dm+"/preferences",{method:"PATCH",body:{muted:false}});
   await request(url, credential, "/api/users/me", { status: 401 });
   await db.collection("devicetokens").deleteOne({ _id: device.insertedId });
   await post(url, credential, "/api/messages/notification-reply", reply, 401);
-  console.log("Notification Reply, idempotent retry, Mark as read and credential scope passed against MongoDB.");
+  await post(url, credential, preview, push, 401);
+  await post(url, credential, mute, {}, 401);
+  console.log("Reserved writes rejected. Notification preview, replay, Reply, Mark as read, mute and revocation passed against MongoDB.");
 }
 
 async function startWeb() {
@@ -414,6 +452,7 @@ async function browserJourney(api, { origin, out }, db, [alice, bob, carol]) {
   const draftNode = await draftField.elementHandle();
   await first.page.getByTitle("View profile", { exact: true }).click();
   await draftField.waitFor({ state: "hidden" });
+  await first.page.getByText("Whisper currently stores and syncs chat content on its servers. End-to-end encryption is inactive.").waitFor();
   await first.page.getByRole("button", { name: "Back", exact: true }).first().click();
   await draftField.waitFor();
   assert.ok(await draftNode.evaluate(el => el.isConnected && el.value === "Draft survives profile navigation"));

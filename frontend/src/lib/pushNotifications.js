@@ -3,7 +3,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { apiFetch } from "./api";
 import { API_URL } from "./config";
 
-const isAndroid = () => Capacitor.getPlatform() === "android";
+const isAndroid = () => import.meta.env.MODE !== "mls-stage" && Capacitor.getPlatform() === "android";
 const notificationPromptKey = "whisperNotificationPermissionAsked";
 const ChatNotifications = registerPlugin("ChatNotifications");
 let permissionRequest;

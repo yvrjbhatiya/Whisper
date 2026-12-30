@@ -1,4 +1,6 @@
-export const API_URL =
+import { nativeStage } from "./mlsPlatform";
+
+export const API_URL = import.meta.env.MODE === "mls-stage" ? (nativeStage ? "http://127.0.0.1:5000" : "") :
   import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "" : "https://whisper-593j.onrender.com");
 
 const PALETTE = ["#7dd3fc", "#e8590c", "#0e9f6e", "#d6336c", "#c28a00", "#7dd3fc", "#8b5cf6"];

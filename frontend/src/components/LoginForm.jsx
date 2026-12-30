@@ -1,9 +1,10 @@
+import { sendResetLink } from "../lib/accountPassword";
 import { useState } from "react";
 import { FiArrowRight, FiEye, FiEyeOff, FiUser, FiMail, FiLock, FiMessageCircle } from "react-icons/fi";
 import { notify } from "../lib/notify";
 import { apiFetch } from "../lib/api";
 import { firebaseAuth } from "../lib/firebaseAuth";
-import { createUserWithEmailAndPassword, deleteUser, sendPasswordResetEmail, signInWithCustomToken, signInWithEmailAndPassword } from "firebase/auth";
+import { createUserWithEmailAndPassword, deleteUser, signInWithCustomToken, signInWithEmailAndPassword } from "firebase/auth";
 
 import logo from "../images/logo.svg";
 import LoadingScreen from "./LoadingScreen";
@@ -41,8 +42,8 @@ function LoginForm({ onLogin }) {
       }
       setBusy(true);
       try {
-        await sendPasswordResetEmail(firebaseAuth, email);
-        notify.success("Check your inbox for Firebase's password reset link.", { title: "Reset email sent" });
+        await sendResetLink(email);
+        notify.success("If the address is registered, you’ll receive a password reset link.", { title: "Reset email sent" });
         setForm({ username: "", email: "", password: "", code: "" });
         setMode("login");
       } catch (error) {

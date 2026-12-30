@@ -13,7 +13,7 @@ const { thumbnail } = require("../services/mediaPreview");
 
 async function legacyCommand(req, res, body) {
   try {
-    const { message, replay } = await dispatchMessageCommand(req.app, req.user, await parseMessageCommand(body));
+    const { message, replay } = await dispatchMessageCommand(req.app, req.user, await parseMessageCommand({ ...body, protocol: req.body?.protocol }));
     if (body.kind === "text" && !replay) res.status(201);
     return res.json({ message });
   } catch (error) {

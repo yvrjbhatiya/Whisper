@@ -55,6 +55,14 @@ public class NotificationActionWorker extends Worker {
                 }
             }
             String room = job.getString("room");
+            if (NotificationActionReceiver.protectedDestination(room)) return fail(id, job, "Unsupported chat. Open Whisper.");
+            if (AppLock.protectedChat(context, binding.owner, room)) return Result.retry();
+            if ("mute".equals(action)) {
+                int status = post(binding, "/rooms/" + Uri.encode(room) + "/notification-mute", new JSONObject());
+                if (status / 100 != 2) return rejected(id, job, status);
+                ChatAlerts.muted(context, binding, room);
+                return finish(context, id, job, true);
+            }
             String target = job.getString("messageId");
             if ("reply".equals(action) && !job.optBoolean("replySent")) {
                 JSONObject reply = new JSONObject().put("room", room).put("text", job.getString("text"))

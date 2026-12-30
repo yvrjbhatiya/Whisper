@@ -1,0 +1,40 @@
+package com.whisper.chat;
+
+import android.app.KeyguardManager;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "MlsVault")
+public final class MlsVaultPlugin extends Plugin {
+    private boolean accessible() {
+        MainActivity activity = (MainActivity) getActivity();
+        return activity != null && activity.appLock.canUseVault() &&
+            !activity.getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+
+    @PluginMethod
+    public void ready(PluginCall call) {
+        call.resolve(new JSObject().put("available", accessible()));
+    }
+
+    @PluginMethod
+    public void access(PluginCall call) {
+        try {
+            String operation = call.getString("operation", "");
+            if (!accessible() || !"secret".equals(operation)) throw new IllegalStateException();
+            String scope = call.getString("scope", "");
+            if (!scope.startsWith("whisper-matrix-stage-1:mls-directory:") &&
+                !scope.startsWith("whisper-matrix-stage-1:whisper-mls-probe:")) throw new IllegalArgumentException();
+            synchronized (MlsVault.class) {
+                String value = new MlsVault(getContext(), scope).secret();
+                if (!accessible()) throw new IllegalStateException();
+                call.resolve(new JSObject().put("value", value));
+            }
+        } catch (Exception unavailable) {
+            call.reject("Unlock this device or recover the private session.");
+        }
+    }
+}

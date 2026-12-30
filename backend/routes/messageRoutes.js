@@ -13,6 +13,8 @@ router.post("/command/media", authenticate, rateLimiter("media-command", 60),
 router.get("/search", authenticate, rateLimiter("message-search", 120), messageController.searchMessages);
 router.post("/link-preview", authenticate, rateLimiter("link-preview", 60), asyncHandler(linkPreviewController.previewLink));
 router.post("/notification-reply", authenticateNotificationAction, asyncHandler(messageController.notificationReply));
+router.post("/notification-preview", authenticateNotificationAction, rateLimiter("notification-preview", 180),
+  asyncHandler(require("../controllers/notificationPreview")));
 router.get("/storage", authenticate, asyncHandler(messageController.listStorage));
 router.get("/getMessages/:room", authenticate, messageController.getMessages);
 const downloadLimit = rateLimiter("media-download", 180);

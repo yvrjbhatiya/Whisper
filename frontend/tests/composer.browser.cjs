@@ -28,7 +28,8 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   if (width === 390) await page.addInitScript(mockAndroid);
-  await page.goto(url, { timeout: 45000 });
+  await page.goto(url, { waitUntil: "commit", timeout: 45000 });
+  await page.locator(".composer").waitFor({ timeout: 120000 });
   await page.evaluate(enabled => document.documentElement.classList.toggle("dark", enabled), dark);
   const field = page.getByLabel("Message", { exact: true });
   const click = name => page.getByRole("button", { name, exact: true }).click();
@@ -251,6 +252,14 @@ async function exerciseViewer(browser, origin) {
   await dialog.getByLabel("Reset zoom").click();
   const rect = await photo.boundingBox();
   const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+  const cdp = await page.context().newCDPSession(page);
+  const pinch = (type,delta) => cdp.send("Input.dispatchTouchEvent", {type,touchPoints:delta ?
+    [{x:x-delta,y,id:1},{x:x+delta,y,id:2}] : []});
+  await pinch("touchStart",35);
+  await pinch("touchMove",70);
+  await pinch("touchEnd");
+  await dialog.getByText("200%").waitFor({ timeout: 3000 });
+  await dialog.getByLabel("Reset zoom").click();
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x, y + 125, { steps: 8 });
@@ -294,6 +303,144 @@ async function profileTimeline(browser, origin) {
   await page.close();
 }
 
+async function exerciseGestures(browser, origin) {
+  const page = await browser.newPage({viewport:{width:390,height:810}, isMobile:true, hasTouch:true});
+  const failures = [];
+  page.on("pageerror", error => failures.push(error.message));
+  await page.goto(origin + "fixture.html?gestures", {waitUntil:"commit"});
+  const bar = page.locator("[data-active-pill]");
+  await bar.waitFor({timeout:60000});
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints:x == null ? [] : [{x,y,id:1}],
+  });
+  const drag = async (x,y,dx,dy,stop="touchEnd") => {
+    await touch("touchStart", x, y);
+    for (let i=1;i<=5;i++) await touch("touchMove",x+dx*i/5,y+dy*i/5);
+    if (stop) await touch(stop);
+  };
+  const active = id => page.locator('[data-filter-id="'+id+'"][aria-selected="true"]').waitFor({timeout:3000});
+  const settle = () => page.waitForFunction(() => document.querySelectorAll(".home-filter-page").length === 1);
+  const all = page.locator('[data-filter-page="all"]');
+  await all.evaluate(node => { node.scrollTop=480; });
+  const initial = await bar.boundingBox();
+  await drag(310,470,-185,3,null);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const middle = await bar.boundingBox();
+  assert.ok(middle.x > initial.x+5 && middle.x < (await page.locator('[data-filter-id="unread"]').boundingBox()).x);
+  await touch("touchEnd");
+  await active("unread");
+  await drag(120,400,170,0,"touchCancel");
+  await settle();
+  await active("unread");
+  await drag(4,340,190,5);
+  await settle();
+  await active("unread");
+  await drag(220,500,12,-170);
+  await active("unread");
+  await page.locator('[data-filter-id="groups"]').click();
+  await active("groups");
+  await drag(300,450,-190,0);
+  await settle();
+  await active("groups");
+  await page.evaluate(async () => {
+    for (const id of ["unread","groups","all"]) {
+      document.querySelector('[data-filter-id="'+id+'"]').click();
+      await new Promise(requestAnimationFrame);
+    }
+  });
+  await active("all");
+  await settle();
+  assert.equal(await all.evaluate(node => node.scrollTop),480);
+  await page.getByText("disable").click();
+  await drag(330,460,-210,0);
+  await active("all");
+  const bubble = page.locator("[data-bubble]");
+  const rect = await bubble.boundingBox();
+  await drag(100,rect.y+18,100,0,"touchCancel");
+  await drag(100,rect.y+18,100,0);
+  assert.equal(await bubble.innerText(),"reply 1");
+  await page.getByText("sheet").click();
+  const sheet = page.getByRole("dialog");
+  const handle = sheet.locator(".touch-none");
+  const grip = await handle.boundingBox();
+  await drag(192,grip.y+8,0,25,"touchCancel");
+  await handle.waitFor();
+  await drag(192,(await handle.boundingBox()).y+8,0,74);
+  await sheet.waitFor({state:"detached",timeout:3000});
+  await page.getByText("home").click();
+  await page.getByText("returned").waitFor();
+  await page.waitForFunction(() => !document.documentElement.dataset.navigation);
+  const click = name => page.getByRole("button",{name,exact:true}).click({timeout:5000});
+  for (let pass=0;pass<2;pass++) {
+    await click("appearance");
+    await click(pass ? "Light" : "Dark");
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), !pass);
+    await click("close route");
+    await click("profile");
+    await page.getByLabel("Bio").waitFor({timeout:3000});
+    await click("close route");
+    await click("notifications");
+    await page.getByRole("tab",{name:"Requests"}).click();
+    await page.getByText("No requests yet.").waitFor({timeout:3000});
+    await page.getByRole("tab",{name:"Activity"}).click();
+    await click("close route");
+  }
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.locator('[data-filter-id="groups"]').click();
+  await active("groups");
+  assert.equal(await page.locator(".home-filter-page").count(),1);
+  assert.deepEqual(failures,[]);
+  await page.close();
+  console.log("Touch tracking, cancellation, edges, interruption, scroll restoration, reply, sheet, navigation and reduced motion passed.");
+}
+
+async function exerciseHistory(browser, origin) {
+  const page = await browser.newPage({viewport:{width:390,height:800}});
+  await page.addInitScript(() => {
+    const original = Element.prototype.animate;
+    window.arrivals = [];
+    Element.prototype.animate = function(frames, options) {
+      if (this.matches("[data-message-bubble]") && frames?.[0]?.translate)
+        window.arrivals.push(this.closest("[data-message-id]").dataset.messageId);
+      return original.call(this,frames,options);
+    };
+  });
+  await page.goto(origin+"fixture.html",{waitUntil:"commit"});
+  const row = id => page.locator('[data-message-id="m'+id+'"]');
+  const update = detail => page.evaluate(value => window.dispatchEvent(new CustomEvent("timeline-fixture",{detail:value})),detail);
+  await row(6099).waitFor({timeout:60000});
+  await update("append");
+  await row(6100).waitFor();
+  await update("live");
+  await row(6101).waitFor();
+  await update("receipt");
+  const timeline = page.locator(".message-timeline");
+  await timeline.evaluate(node => { node.scrollTop = 0; });
+  await row(100).waitFor({timeout:4000});
+  await page.getByText("Load older messages").click();
+  await page.getByText("Load older messages").waitFor({state:"detached"});
+  await timeline.evaluate(node => { node.scrollTop = 0; });
+  await row(1).waitFor({timeout:4000});
+  await timeline.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await row(6101).waitFor({timeout:4000});
+  await page.evaluate(() => {
+    Object.defineProperty(document,"hidden",{value:true,configurable:true});
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await update({burst:6205});
+  await row(6205).waitFor({timeout:4000});
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await update({burst:6206});
+  await row(6206).waitFor({timeout:4000});
+  assert.deepEqual(await page.evaluate(() => window.arrivals),["m6101","m6206"]);
+  await page.close();
+  console.log("No replay on history, pagination, receipts, virtual remount or simulated background. Live arrivals resumed.");
+}
+
 async function run() {
   const server = await createServer({
     optimizeDeps: { entries: ["tests/timeline.browser.jsx"] },
@@ -314,6 +461,11 @@ async function run() {
   try {
     await server.listen();
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+    if (process.argv.includes("--gestures")) {
+      await exerciseGestures(browser, server.resolvedUrls.local[0]);
+      await exerciseHistory(browser, server.resolvedUrls.local[0]);
+      return;
+    }
     if (process.argv.includes("--profile-timeline")) {
       await profileTimeline(browser, server.resolvedUrls.local[0]);
       return;

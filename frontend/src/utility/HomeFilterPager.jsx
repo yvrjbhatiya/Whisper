@@ -4,6 +4,27 @@ import { motionAllowed, motionTiming, springOffsets } from "../lib/motion";
 
 const translate = (fraction) => `translate3d(${fraction * 100}%, 0, 0)`;
 
+function measurePill(bar, positions) {
+  const node = bar?.querySelector("[data-active-pill]");
+  const origin = node?.parentElement;
+  if (!origin?.offsetWidth) return null;
+  const slots = [...bar.querySelectorAll("[data-filter-id]")]
+    .filter(tab => Object.hasOwn(positions, tab.dataset.filterId))
+    .map(tab => ({
+      slot: positions[tab.dataset.filterId], x: tab.offsetLeft - origin.offsetLeft,
+      y: tab.offsetTop - origin.offsetTop, width: tab.offsetWidth / origin.offsetWidth,
+    })).sort((a, b) => a.slot - b.slot);
+  if (!slots.length) return null;
+  const transform = offset => {
+    const to = slots.find(tab => tab.slot >= -offset) ?? slots.at(-1);
+    const from = slots[slots.indexOf(to) - 1] ?? to;
+    const t = from === to ? 1 : Math.min(1, (-offset - from.slot) / (to.slot - from.slot));
+    const mix = key => from[key] + (to[key] - from[key]) * t;
+    return `translate3d(${mix("x")}px,${mix("y")}px,0) scaleX(${mix("width")})`;
+  };
+  return { node, transform };
+}
+
 function FilterPage({ id, active, offset, scrollPositions, renderPage }) {
   const ref = useRef(null);
   const initialScroll = useRef(scrollPositions.get(id) || 0);
@@ -29,8 +50,9 @@ function FilterPage({ id, active, offset, scrollPositions, renderPage }) {
 }
 
 const HomeFilterPager = forwardRef(function HomeFilterPager({
-  filters, active, disabled, onChange, onDragStart, scrollPositions, renderPage,
+  filters, filterBarRef, active, disabled, onChange, onDragStart, scrollPositions, renderPage,
 }, ref) {
+  const indicator = useRef(null);
   const viewport = useRef(null);
   const track = useRef(null);
   const gesture = useRef(null);
@@ -40,35 +62,38 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
 
   useLayoutEffect(() => {
     const node = track.current;
+    indicator.current = stage && measurePill(filterBarRef?.current, stage.positions);
+    const pill = indicator.current;
     if (!stage) {
       node.style.transform = "";
       return undefined;
     }
     node.style.transform = translate(gesture.current?.offset ?? stage.offset);
-    if (!stage.target) return undefined;
+    if (pill) pill.node.style.transform = pill.transform(gesture.current?.offset ?? stage.offset);
+    const reset = () => { if (pill) pill.node.style.transform = ""; };
+    if (!stage.target) return reset;
     if (!filters.includes(stage.target)) {
       setStage(null);
-      return undefined;
+      return reset;
     }
     const end = translate(-stage.positions[stage.target]);
     if (!motionAllowed() || !node.animate) {
       node.style.transform = end;
       onChange(stage.target);
       setStage(null);
-      return undefined;
+      return reset;
     }
-    const frames = springOffsets(stage.offset, -stage.positions[stage.target], stage.velocity)
-      .map(offset => ({ transform: translate(offset) }));
-    const run = node.animate(frames, {
-      duration: motionTiming.snap, easing: "linear", fill: "forwards",
-    });
+    const offsets = springOffsets(stage.offset, -stage.positions[stage.target], stage.velocity);
+    const options = { duration: motionTiming.snap, easing: "linear", fill: "forwards" };
+    const run = node.animate(offsets.map(offset => ({ transform: translate(offset) })), options);
+    const slide = pill?.node.animate(offsets.map(offset => ({ transform: pill.transform(offset) })), options);
     run.onfinish = () => {
       node.style.transform = end;
       onChange(stage.target);
       setStage(null);
     };
-    return () => run.cancel();
-  }, [stage, filters, onChange]);
+    return () => { run.cancel(); slide?.cancel(); reset(); };
+  }, [stage, filters, filterBarRef, onChange]);
 
   useLayoutEffect(() => {
     if (!disabled) return;
@@ -107,7 +132,7 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
 
   const down = (event) => {
     suppressClick.current = 0;
-    if (stage || disabled || event.button !== 0 || !event.isPrimary ||
+    if (gesture.current || disabled || event.button !== 0 || !event.isPrimary ||
         (event.pointerType !== "mouse" && isSystemEdge(event.clientX, window.innerWidth))) return;
     const width = event.currentTarget.clientWidth;
     if (!width) return;
@@ -135,7 +160,16 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
       }
       drag.locked = true;
       event.currentTarget.setPointerCapture(event.pointerId);
-      const pages = { [active]: 0 };
+      let base = active;
+      if (stage) {
+        const matrix = getComputedStyle(track.current).transform;
+        const fraction = matrix === "none" ? 0 : new DOMMatrixReadOnly(matrix).m41 / drag.width;
+        base = Object.keys(positions).reduce((best, id) =>
+          Math.abs(positions[id] + fraction) < Math.abs(positions[best] + fraction) ? id : best);
+        drag.startX -= (fraction + positions[base]) * drag.width;
+      }
+      drag.index = filters.indexOf(base);
+      const pages = { [base]: 0 };
       if (drag.index > 0) pages[filters[drag.index - 1]] = -1;
       if (drag.index < filters.length - 1) pages[filters[drag.index + 1]] = 1;
       drag.pages = pages;
@@ -148,7 +182,9 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
       drag.lastMove = event.timeStamp;
       drag.x = event.clientX;
     }
-    drag.offset = motionAllowed() ? swipeOffset(dx, drag.width, drag.index > 0, drag.index < filters.length - 1) : 0;
+    drag.offset = motionAllowed() ? swipeOffset(event.clientX - drag.startX, drag.width, drag.index > 0, drag.index < filters.length - 1) : 0;
+    const pill = indicator.current;
+    if (pill) pill.node.style.transform = pill.transform(drag.offset);
     const transform = translate(drag.offset);
     if (track.current.style.transform !== transform) track.current.style.transform = transform;
   };
@@ -161,7 +197,7 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
     suppressClick.current = performance.now() + 350;
     const step = cancelled ? 0 : swipeStep(event.clientX - drag.startX, drag.width,
       event.timeStamp - drag.lastMove < 90 ? drag.velocity : 0);
-    const target = filters[drag.index + step] ?? active;
+    const target = filters[drag.index + step] ?? filters[drag.index];
     const velocity = !cancelled && event.timeStamp - drag.lastMove < 90 ? 1000 * drag.velocity / drag.width : 0;
     setStage({ positions: drag.pages, offset: drag.offset, target, velocity });
   };

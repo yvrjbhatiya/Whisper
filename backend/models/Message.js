@@ -39,6 +39,7 @@ const messageSchema = new mongoose.Schema({
     deletedByUsername: { type: String, maxlength: 24 },
     deletedByAdmin: { type: Boolean, default: false },
     deliveredTo: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    privatelyReadBy: { type: [mongoose.Schema.Types.ObjectId], select: false, default: undefined },
     readBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   });
 

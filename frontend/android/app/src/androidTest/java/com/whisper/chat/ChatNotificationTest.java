@@ -57,9 +57,9 @@ public class ChatNotificationTest {
     @Test
     public void groupsAndOrdersMessagesAndKeepsNewerMessagesAfterRead() throws Exception {
         long now = System.currentTimeMillis();
-        WhisperMessagingService.route(context, payload(B, now, "Second"), () -> fail("Background push reached the WebView"));
-        WhisperMessagingService.route(context, payload(A, now, "First"), () -> fail("Background push reached the WebView"));
-        WhisperMessagingService.route(context, payload(A, now, "Duplicate"), () -> fail("Background push reached the WebView"));
+        ChatAlerts.receive(context, binding, payload(B, now, "Second"));
+        ChatAlerts.receive(context, binding, payload(A, now, "First"));
+        ChatAlerts.receive(context, binding, payload(A, now, "Duplicate"));
         Notification alert = awaitMessages(2);
         assertNotNull(alert);
         assertEquals(2, alert.extras.getParcelableArray(Notification.EXTRA_MESSAGES).length);
@@ -67,15 +67,28 @@ public class ChatNotificationTest {
         assertEquals("Second", String.valueOf(latest.getCharSequence("text")));
         assertEquals("New message", String.valueOf(alert.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT)));
         assertEquals(ChatAlerts.INPUT, alert.actions[0].getRemoteInputs()[0].getResultKey());
+        assertEquals("Mute", alert.actions[2].title.toString());
         if (Build.VERSION.SDK_INT >= 31) {
             assertTrue(alert.actions[0].isAuthenticationRequired());
             assertTrue(alert.actions[1].isAuthenticationRequired());
+            assertTrue(alert.actions[2].isAuthenticationRequired());
         }
         ChatAlerts.readThrough(context, binding.lease, ROOM, A, now);
         assertNotNull(awaitMessages(1));
         ChatAlerts.readThrough(context, binding.lease, ROOM, B, now);
         ChatAlerts.receive(context, binding, payload(A, now, "Late copy"));
         assertNull(awaitMessages(0));
+    }
+
+    @Test
+    public void protectedRoomsNeverUseLegacyNotifications() throws Exception {
+        for (String room : new String[]{"mls-fixture-test", "mls:room", "matrix:room", "!old:example.org"}) {
+            Map<String,String> push = payload(A, System.currentTimeMillis(), "private");
+            push.put("room",room);
+            assertTrue(NotificationActionReceiver.protectedDestination(room));
+            WhisperMessagingService.route(context, push, () -> fail("Unexpected legacy push"));
+            assertNull(alert());
+        }
     }
 
     @Test
@@ -96,6 +109,40 @@ public class ChatNotificationTest {
             ChatNotificationPlugin.activityResumed(false);
             ChatNotificationPlugin.foregroundAccount("");
         }
+    }
+
+    @Test
+    public void privateDirectAlertUsesSenderAvatarAndIndependentPrivacy() throws Exception {
+        long now = System.currentTimeMillis();
+        Map<String, String> push = payload(A, now, "Private detail");
+        push.put("kind", "direct");
+        push.put("senderId", "sender");
+        ChatAlerts.receive(context, binding, push);
+        Notification alert = awaitMessages(1);
+        assertNotNull(alert.getLargeIcon());
+        assertNull(alert.extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE));
+        Bundle message = (Bundle) alert.extras.getParcelableArray(Notification.EXTRA_MESSAGES)[0];
+        assertEquals("Alice", String.valueOf(message.getCharSequence("sender")));
+        assertFalse(context.getSharedPreferences("whisper_notifications", Context.MODE_PRIVATE)
+            .getString("room:" + ROOM, "").contains("Private detail"));
+        ChatAlerts.setPolicy(context, binding.owner, new JSONObject().put("sender", false));
+        assertNull(awaitMessages(0));
+        ChatAlerts.receive(context, binding, push);
+        Notification anonymous = awaitMessages(1);
+        assertNull(anonymous.getLargeIcon());
+        Bundle hidden = (Bundle) anonymous.extras.getParcelableArray(Notification.EXTRA_MESSAGES)[0];
+        assertEquals("Whisper", String.valueOf(hidden.getCharSequence("sender")));
+        assertEquals("Private detail", String.valueOf(hidden.getCharSequence("text")));
+        ChatAlerts.muted(context, binding, ROOM);
+        assertNull(awaitMessages(0));
+        assertFalse(ChatAlerts.accepts(context, binding, payload(B, now + 1, "Muted")));
+    }
+
+    @Test
+    public void unsignedPushNeverSuppliesPrivateContent() throws Exception {
+        WhisperMessagingService.route(context, payload(A, System.currentTimeMillis(), "Not verified"), () -> fail("Background push"));
+        Bundle message = (Bundle) awaitMessages(1).extras.getParcelableArray(Notification.EXTRA_MESSAGES)[0];
+        assertEquals("New message", String.valueOf(message.getCharSequence("text")));
     }
 
     @Test
@@ -161,6 +208,27 @@ public class ChatNotificationTest {
         NotificationActionQueue.discardAccount(context, "alice");
         assertNull(NotificationActionQueue.load(context, id));
     }
+
+    @Test
+    public void lockedRoomRefusesCachedTapAndPush() throws Exception {
+        String alias = "whisper_app_lock_v1";
+        android.content.SharedPreferences prefs = context.getSharedPreferences(alias, Context.MODE_PRIVATE);
+        assertFalse(prefs.contains("lock"));
+        JSONObject lock = new JSONObject().put("chats", new JSONObject().put(binding.owner, new JSONObject().put(ROOM, true)));
+        try {
+            assertTrue(prefs.edit().putString("lock", SessionTokenStore.seal(alias, lock.toString())).commit());
+            assertTrue(AppLock.protectedChat(context, binding.owner, ROOM));
+            assertFalse(AppLock.protectedChat(context, "bob", ROOM));
+            Intent tap = new Intent(ChatAlerts.OPEN).setData(new Uri.Builder().scheme("whisper").authority("notification")
+                .appendPath(ChatAlerts.OPEN).appendPath(binding.lease).appendPath(ROOM).appendPath(A).build());
+            assertNull(ChatNotificationPlugin.parseTap(context, tap));
+            WhisperMessagingService.route(context, payload(A, System.currentTimeMillis(), "hidden"), () -> fail("Locked push"));
+            assertNull(alert());
+            assertTrue(prefs.edit().putString("lock", "damaged").commit());
+            assertTrue(AppLock.protectedChat(context, binding.owner, ROOM));
+        } finally { prefs.edit().remove("lock").commit(); }
+    }
+
 
     @Test
     public void navigationDecodesConversationAndRejectsPreviousSession() throws Exception {

@@ -1,5 +1,6 @@
 const Room = require("../models/Room");
 const User = require("../models/User");
+const { visible } = require("./privacy");
 
 async function presencePeers(account, requested) {
   const wanted = requested && new Set(requested);
@@ -26,4 +27,20 @@ async function presencePeers(account, requested) {
   return users.map((user) => String(user._id));
 }
 
-module.exports = { presencePeers };
+async function presenceAudience(sender, viewers) {
+  if (!viewers.length) return { online: [], lastSeen: [] };
+  const subject = await User.findById(sender).select("privacySettings blockedUsers isDeleted").lean();
+  return {
+    online: viewers.filter((viewer) => visible(subject, "online", viewer, true)),
+    lastSeen: viewers.filter((viewer) => visible(subject, "lastSeen", viewer, true)),
+  };
+}
+
+async function readableOnline(viewer, accounts) {
+  if (!accounts.length) return [];
+  const rows = await User.find({ _id: { $in: accounts }, isDeleted: { $ne: true }, blockedUsers: { $ne: viewer } })
+    .select("privacySettings").lean();
+  return rows.filter((row) => visible(row, "online", viewer, true)).map((row) => String(row._id));
+}
+
+module.exports = { presencePeers, presenceAudience, readableOnline };

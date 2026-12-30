@@ -219,7 +219,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
   }, [preview, smallPreview, getFile]);
 
   if (image && !url) return <button ref={placeholder} type="button" data-reply-swipe="true" onClick={(event) => { event.stopPropagation(); if (loading) return; if (!requested) setRequestedId(String(attachment.id)); else setAttempt((value) => value + 1); }} disabled={loading} aria-label={loading ? "Downloading image" : failed ? "Retry image download" : "Download image"} style={frameStyle || undefined} className={`relative grid max-w-full place-items-center overflow-hidden bg-gradient-to-br from-iris-300/60 via-fog-300 to-iris-600/50 text-white disabled:cursor-wait ${timeline ? "message-visual" : compact ? "h-24 w-full rounded-md sm:h-28" : `h-[min(340px,60vh)] w-[min(300px,85vw)] ${specialRound ? "rounded-lg" : "rounded-md"}`}`}>
-    <span className={`grid ${compact ? "h-8 w-8" : "h-12 w-12"} place-items-center rounded-full bg-black/45 ${loading && percent == null ? "animate-spin border-2 border-white/30 border-t-white" : ""}`}>{loading ? percent != null && <span className="text-xs">{percent}%</span> : <FiDownload size={compact ? 16 : 21} />}</span>
+    <span className={`grid ${compact ? "h-8 w-8" : "h-12 w-12"} place-items-center rounded-full bg-black/45 ${loading && percent == null ? "animate-spin border-2 border-white/30 border-t-white" : ""}`}>{loading ? percent != null && <span className="motion-tab text-xs tabular-nums">{percent}%</span> : <FiDownload size={compact ? 16 : 21} />}</span>
     {overlay}
   </button>;
   if (image) return <>
@@ -245,7 +245,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
         <button type="button" data-reply-swipe="true" onClick={openFile} disabled={loading} aria-label={`${loading ? "Loading" : "Play"} ${attachment.name}`} className="absolute inset-0 grid w-full place-items-center">
           {poster && <img src={poster} alt="" loading="lazy" decoding="async" onLoad={({ currentTarget }) => rememberSize(currentTarget.naturalWidth, currentTarget.naturalHeight)} className="absolute inset-0 h-full w-full object-contain" />}
           <span className="relative grid h-11 w-11 place-items-center rounded-full bg-black/60 text-white">
-            {loading ? <span role="status" className="text-xs">{percent == null ? "…" : `${percent}%`}</span> : <FiPlay size={19} />}
+            {loading ? <span role="status" className="motion-tab text-xs tabular-nums">{percent == null ? "…" : `${percent}%`}</span> : <FiPlay size={19} />}
           </span>
         </button>
         <button type="button" onClick={saveFile} aria-label={`Download ${attachment.name}`} className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-full bg-black/60 text-white"><FiDownload size={17} /></button>

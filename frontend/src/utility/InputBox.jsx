@@ -1,7 +1,7 @@
 import { AnimatePresence } from "framer-motion";
 import MotionPanel from "./MotionPanel";
 import { motionAllowed } from "../lib/motion";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FiSend, FiCheck, FiEdit2, FiX, FiTrash2, FiCornerUpLeft, FiPaperclip, FiClipboard, FiLink, FiCamera, FiFileText, FiCrop, FiType, FiPlus } from "react-icons/fi";
 import { MdMic } from "react-icons/md";
 import { RiEmojiStickerLine } from "react-icons/ri";
@@ -161,10 +161,10 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onSendMedia, mentionMembers = [], inputRef }) {
+function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia = false, privateDraft = "", onPrivateDraft, onPrivateDocument, active = true, currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onSendMedia, mentionMembers = [], inputRef }) {
   const confirm = useConfirm();
   const mobileMultiline = Capacitor.isNativePlatform() || (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(privateDraft);
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [slide, setSlide] = useState(0);
@@ -190,11 +190,12 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
     setMessage((value) => value.slice(0, mention.start) + insert + value.slice(mention.end));
     const cursor = mention.start + insert.length;
     setMention(null);
-    requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(cursor, cursor); });
+    pendingCursor.current = cursor;
+    textareaRef.current?.focus({ preventScroll: true });
   };
   const mentionMatches = mention ? mentionMembers.filter((member) => `${member.username} ${member.displayName || ""}`.toLowerCase().includes(mention.query.toLowerCase())).slice(0, 6) : [];
 
-  const previewCandidate = message.match(/https?:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,!?;:)\]}]+$/, "");
+  const previewCandidate = !privateTextOnly && message.match(/https?:\/\/[^\s<>]+/i)?.[0]?.replace(/[.,!?;:)\]}]+$/, "");
   useEffect(() => {
     const requestId = ++previewRequestRef.current;
     if (!previewCandidate || editing || fileTransfer || recording) { setLinkPreview(null); return undefined; }
@@ -214,6 +215,10 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
 
   const composerRef = useRef(null);
   const textareaRef = useRef(null);
+  const bindInput = useCallback(node => {
+    textareaRef.current = node;
+    if (inputRef) inputRef.current = node;
+  }, [inputRef]);
   const surface = useComposerSurface(composerRef, textareaRef, mobileMultiline);
   const closeSurface = surface.close;
   useLayoutEffect(() => {
@@ -239,10 +244,10 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
   const stopTyping = () => {
     clearTimeout(typingTimerRef.current);
     lastTypingRef.current = 0;
-    if (socket.connected && currentRoom) socket.emit("typing", { room: currentRoom, active: false });
+    if (!privateTextOnly && socket.connected && currentRoom) socket.emit("typing", { room: currentRoom, active: false });
   };
   const signalTyping = () => {
-    if (!socket.connected || !currentRoom) return;
+    if (privateTextOnly || !socket.connected || !currentRoom) return;
     const now = Date.now();
     if (!lastTypingRef.current || now - lastTypingRef.current >= 1500) {
       lastTypingRef.current = now;
@@ -578,6 +583,7 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
     if (value.length > MAX_LENGTH) return;
     if (value === message) return el.setSelectionRange(cursor, cursor);
     pendingCursor.current = cursor;
+    if (!editing) onPrivateDraft?.(value);
     setMessage(value);
     updateMention(value, cursor);
   };
@@ -617,7 +623,7 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
   const send = () => {
     stopTyping();
     const text = message.trim();
-    if (!editing && text === "/leave") {
+    if (!privateTextOnly && !editing && text === "/leave") {
       setMessage("");
       return onLeave?.();
     }
@@ -626,6 +632,7 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
 
   const sendSticker = (emoji) => sendText(emoji, null, true);
 
+  const textOnly = privateTextOnly && !privateMedia;
   const uploadFile = async (transfer) => {
     if (uploadInProgressRef.current) return;
     uploadInProgressRef.current = true;
@@ -635,6 +642,7 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
     try {
       const saved = await onSendMedia(transfer.room, items.map((item, index) => ({
         id: item.id, file: item.file, wireFile: item.uploadFile,
+        ...(privateMedia && {document:item.document}),
         command: transfer.voice
           ? { kind: "voice", encoding: item.encoding, mimeType: item.file.type, duration: transfer.voice.duration }
           : { kind: "attachment", encoding: item.encoding, mimeType: item.file.type, name: item.file.name,
@@ -670,7 +678,7 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
     try {
       const prepared = await compressSelectedFiles(selected, preserveOriginal);
       if (roomRef.current !== room) return;
-      const items = prepared.map((item) => ({ ...item, id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` }));
+      const items = prepared.map((item) => ({ ...item, document:preserveOriginal, id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` }));
       setFileTransfer({ file: items[0].file, items, room, id: items[0].id, caption, voice, status: "ready" });
     } catch (error) {
       notify.error(error?.message || "Couldn't prepare these files. Please try again.", { title: "File not ready" });
@@ -723,7 +731,7 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
         setPreparingFiles(true);
         try {
           const prepared = await compressSelectedFiles(selected, preserveOriginal);
-          const items = [...current, ...prepared.map((item) => ({ ...item, id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` }))];
+          const items = [...current, ...prepared.map((item) => ({ ...item, document:preserveOriginal, id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` }))];
           setFileTransfer((previous) => previous?.id === fileTransfer.id && previous.status !== "sending"
             ? { ...previous, items } : previous);
         } catch (error) {
@@ -740,7 +748,7 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
     const file = event.clipboardData.files?.[0];
     if (!file) return;
     event.preventDefault();
-    prepareFile(file);
+    if (!textOnly) prepareFile(file);
   };
 
   const keepFocus = (e) => e.preventDefault();
@@ -832,26 +840,25 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
             <button type="button" disabled={preparingFiles} onClick={() => uploadFile(fileTransfer)} className="min-h-11 shrink-0 rounded-xl bg-iris-600 px-4 font-semibold text-ink-950 hover:bg-iris-500 disabled:cursor-wait disabled:opacity-60">{fileTransfer.status === "failed" ? "Retry" : "Send"}</button>
           </div>}
         </div>}
-        {editing && !recording && (
-          <div className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
-            <FiEdit2 size={14} className="shrink-0" />
-            <span className="flex-1 truncate text-sm font-medium">Editing message</span>
-            <button
-              type="button"
-              onMouseDown={keepFocus}
-              onClick={resetEditing}
-              aria-label="Cancel editing"
-              className="grid h-7 w-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10"
-            >
-              <FiX size={16} />
-            </button>
-          </div>
-        )}
-        <AnimatePresence initial={false}>{replying && !editing && !recording && (
+        <AnimatePresence initial={false}>{(editing || replying) && !recording && (
           <MotionPanel className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
-            <FiCornerUpLeft size={14} className="shrink-0" />
-            <span className="flex-1 truncate text-sm font-medium">Replying to: {replying.text || (replying.attachment?.id ? (replying.attachment.mimeType?.startsWith("image/") ? "Photo" : replying.attachment.name || "File") : replying.voice?.id ? "Voice message" : "Message")}</span>
-            <button type="button" onMouseDown={keepFocus} onClick={onCancelReply} aria-label="Cancel reply" className="grid h-7 w-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10"><FiX size={16} /></button>
+            {editing ? <>
+              <FiEdit2 size={14} className="shrink-0" />
+              <span className="flex-1 truncate text-sm font-medium">Editing message</span>
+              <button
+                type="button"
+                onMouseDown={keepFocus}
+                onClick={resetEditing}
+                aria-label="Cancel editing"
+                className="grid h-7 w-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10"
+              >
+                <FiX size={16} />
+              </button>
+            </> : <>
+              <FiCornerUpLeft size={14} className="shrink-0" />
+              <span className="flex-1 truncate text-sm font-medium">Replying to: {replying.text || (replying.attachment?.id ? (replying.attachment.mimeType?.startsWith("image/") ? "Photo" : replying.attachment.name || "File") : replying.voice?.id ? "Voice message" : "Message")}</span>
+              <button type="button" onMouseDown={keepFocus} onClick={onCancelReply} aria-label="Cancel reply" className="grid h-7 w-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10"><FiX size={16} /></button>
+            </>}
           </MotionPanel>
         )}</AnimatePresence>
         <div className="composer-row relative flex min-w-0 items-end gap-1.5">
@@ -890,19 +897,20 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
               </div>
             ) : (
               <>
-                <button type="button" onMouseDown={keepFocus} onClick={toggleEmoji} data-alternate={showEmoji} aria-label={showEmoji ? "Show keyboard" : "Insert emoji"} aria-expanded={showEmoji} title={showEmoji ? "Show keyboard" : "Insert emoji"} className="composer-icons grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10">
+                <button type="button" disabled={privateTextOnly && !privateEmoji} onMouseDown={keepFocus} onClick={toggleEmoji} data-alternate={showEmoji} aria-label={showEmoji ? "Show keyboard" : "Insert emoji"} aria-expanded={showEmoji} title={showEmoji ? "Show keyboard" : "Insert emoji"} className="composer-icons grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10">
                   <RiEmojiStickerLine size={24} /><BsKeyboard size={22} />
                 </button>
                 <textarea
-                  ref={(node) => { textareaRef.current = node; if (inputRef) inputRef.current = node; }}
+                  ref={bindInput}
                   rows={1}
                   maxLength={MAX_LENGTH}
                   value={message}
                   enterKeyHint={mobileMultiline ? "enter" : "send"}
                   autoComplete="off"
-                  onChange={(e) => { setMessage(e.target.value); updateMention(e.target.value, e.target.selectionStart); signalTyping(); }}
+                  onChange={(e) => { setMessage(e.target.value); if (!editing) onPrivateDraft?.(e.target.value); updateMention(e.target.value, e.target.selectionStart); signalTyping(); }}
                   onSelect={(e) => updateMention(e.currentTarget.value, e.currentTarget.selectionStart)}
                   onPaste={paste}
+                  spellCheck={privateTextOnly ? false : undefined}
                   onFocus={() => { surface.focusInput(); signalTyping(); }}
                   onBlur={() => { surface.blurInput(); stopTyping(); }}
                   onKeyDown={(e) => {
@@ -923,8 +931,8 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
                 <input ref={gifRef} type="file" accept="image/gif" multiple onChange={sendFile} className="hidden" />
                 <input ref={documentRef} type="file" accept="application/pdf,text/plain,image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" multiple onChange={sendFile} className="hidden" />
                 <input ref={cameraRef} type="file" accept="image/*" capture="environment" onChange={sendCameraFile} className="hidden" />
-                <button type="button" disabled={Boolean(fileTransfer || editing)} onMouseDown={keepFocus} onClick={surface.toggleAttachments} aria-label="Open attachments" aria-expanded={showAttachments} title="Attach photo or file" className={`composer-clip grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10 ${showAttachments ? "bg-fog-100 dark:bg-white/10" : ""}`}><FiPaperclip size={20} /></button>
-                <button type="button" disabled={Boolean(fileTransfer || editing)} onMouseDown={keepFocus} onClick={() => chooseFile(cameraRef, true)} aria-label="Take a photo" title="Take a photo" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"><FiCamera size={21} /></button>
+                <button type="button" disabled={Boolean((textOnly && !onPrivateDocument) || fileTransfer || editing)} onMouseDown={keepFocus} onClick={textOnly ? onPrivateDocument : surface.toggleAttachments} aria-label="Open attachments" aria-expanded={showAttachments} title="Attach photo or file" className={`composer-clip grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10 ${showAttachments ? "bg-fog-100 dark:bg-white/10" : ""}`}><FiPaperclip size={20} /></button>
+                <button type="button" disabled={Boolean(textOnly || fileTransfer || editing)} onMouseDown={keepFocus} onClick={() => chooseFile(cameraRef, true)} aria-label="Take a photo" title="Take a photo" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"><FiCamera size={21} /></button>
               </>
             )}
           </div>
@@ -932,7 +940,7 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
           <button
             type="button"
             data-alternate={Boolean(hasText || editing)}
-            disabled={Boolean(editing && !hasText)}
+            disabled={Boolean((textOnly || editing) && !hasText)}
             onMouseDown={keepFocus}
             onClick={hasText || editing ? send : undefined}
             onPointerDown={hasText || editing ? undefined : onMicDown}
@@ -956,10 +964,10 @@ function InputBox({ active = true, currentRoom, clipboard, token, onLeave, editi
         {!recording && !hasText && !editing && (
           <p className="sr-only">Hold the microphone button to record a voice message, release to send.</p>
         )}
-        <ComposerPanel surface={surface} edit={editAtCursor} sendSticker={sendSticker}
+        <ComposerPanel surface={surface} textOnly={textOnly} edit={editAtCursor} sendSticker={sendSticker}
           photos={recentPhotos.current}
           selectPhoto={(file) => { surface.close(); prepareFiles([file], "", null, true); }}
-          choose={(name, keepPanel) => chooseFile({
+          choose={(name, keepPanel) => !textOnly && chooseFile({
             Gallery: galleryRef, Camera: cameraRef, Video: videoRef, GIF: gifRef, Document: documentRef, Audio: audioRef,
           }[name], name === "Camera", keepPanel)} />
       </div>

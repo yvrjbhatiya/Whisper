@@ -132,7 +132,9 @@ async function renderLayoutFixture() {
   );
 }
 
-if (new URLSearchParams(location.search).has("layout")) void renderLayoutFixture();
+if (location.search === "?gestures") void import("./gestures.browser").then(({ default: Gestures }) =>
+  createRoot(document.querySelector("#root")).render(<Gestures />));
+else if (new URLSearchParams(location.search).has("layout")) void renderLayoutFixture();
 else {
   const profiling = new URLSearchParams(location.search).has("profile");
   createRoot(document.querySelector("#root")).render(profiling

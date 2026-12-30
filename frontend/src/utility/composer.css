@@ -2,9 +2,9 @@
   --composer-inset: .5rem;
   --composer-bottom: calc(var(--safe-bottom) + .25rem);
   padding: .25rem var(--composer-inset) var(--composer-bottom);
-  --composer-ease: cubic-bezier(.4, 0, .2, 1);
-  --composer-open: cubic-bezier(.16, 1, .3, 1);
-  --composer-close: cubic-bezier(.4, 0, 1, 1);
+  --composer-ease: var(--motion-easeChange, cubic-bezier(.4, 0, .2, 1));
+  --composer-open: var(--motion-easeOut, cubic-bezier(.16, 1, .3, 1));
+  --composer-close: var(--motion-easeIn, cubic-bezier(.4, 0, 1, 1));
 }
 
 .composer-row {
@@ -69,25 +69,25 @@
 .composer-slot[data-dragging="true"] .composer-grip { cursor: grabbing; }
 
 .composer-slot[data-motion="snap"] {
-  transition: height 165ms var(--composer-open);
+  transition: height var(--motion-panelClose, 165ms) var(--composer-open);
 }
 
 .composer-slot[data-motion="open"] {
-  transition: height 200ms var(--composer-open);
+  transition: height var(--motion-panelOpen, 200ms) var(--composer-open);
 }
 
 .composer-slot[data-motion="close"] {
-  transition: height 165ms var(--composer-close);
+  transition: height var(--motion-panelClose, 165ms) var(--composer-close);
 }
 
 .composer-slot[data-motion="open"] .composer-panel {
-  animation: composer-reveal 200ms var(--composer-open);
+  animation: composer-reveal var(--motion-panelOpen, 200ms) var(--composer-open);
 }
 
 .composer-slot[data-motion="close"] .composer-panel {
   transform: translateY(8px);
   opacity: 0;
-  transition: transform 165ms var(--composer-close), opacity 165ms var(--composer-close);
+  transition: transform var(--motion-panelClose, 165ms) var(--composer-close), opacity var(--motion-panelClose, 165ms) var(--composer-close);
 }
 
 @keyframes composer-reveal {
@@ -208,7 +208,7 @@
 
 .composer-icons > svg {
   grid-area: 1 / 1;
-  transition: transform 110ms var(--composer-ease), opacity 110ms var(--composer-ease);
+  transition: transform var(--motion-icon, 110ms) var(--composer-ease), opacity var(--motion-icon, 110ms) var(--composer-ease);
 }
 
 .composer-icons[data-alternate="true"] > svg:first-of-type,
@@ -218,7 +218,7 @@
 }
 
 .composer-clip svg {
-  transition: transform 110ms var(--composer-ease), color 110ms var(--composer-ease);
+  transition: transform var(--motion-icon, 110ms) var(--composer-ease), color var(--motion-icon, 110ms) var(--composer-ease);
 }
 
 .composer-clip[aria-expanded="true"] svg {
@@ -236,7 +236,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-motion-paused]) .composer-slot[data-expanded="true"] .composer-panel-content:not([hidden]) {
-    animation: composer-content-in 135ms var(--composer-ease);
+    animation: composer-content-in var(--motion-tab, 135ms) var(--composer-ease);
   }
 }
 

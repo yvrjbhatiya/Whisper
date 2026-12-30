@@ -6,6 +6,7 @@
     "androidScheme": "https"
   },
   "android": {
+    "loggingBehavior": "none",
     "adjustMarginsForEdgeToEdge": "force"
   },
   "plugins": {

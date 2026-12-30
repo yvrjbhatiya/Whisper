@@ -31,12 +31,19 @@ const localBackend = {
   },
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react(), offlineShell()],
+  ...(mode === 'mls-stage' && {
+    envDir: false,
+    define: { 'import.meta.env.VITE_API_URL': JSON.stringify('') },
+    worker: { format: 'es' },
+    build: { outDir: 'node_modules/.cache/whisper-mls-stage', target: 'esnext' },
+    preview: { host: '127.0.0.1', proxy: { '/api': localBackend, '/socket.io': { ...localBackend, ws: true } } },
+  }),
   server: {
     proxy: {
       '/api': localBackend,
       '/socket.io': { ...localBackend, ws: true },
     },
   },
-})
+}))

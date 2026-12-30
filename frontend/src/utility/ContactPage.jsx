@@ -1,4 +1,6 @@
+import { useActions } from "../lib/useActions";
 import { useEffect, useMemo, useRef, useState } from "react";
+import EncryptionStatus from "./EncryptionStatus";
 import {
   FiBell,
   FiBellOff,
@@ -140,7 +142,7 @@ export default function ContactPage({
   const [groupsLoading, setGroupsLoading] = useState(true);
   const [openingGroup, setOpeningGroup] = useState("");
   const [loading, setLoading] = useState(() => !initialMessages);
-  const [busy, setBusy] = useState(false);
+  const { run, pending } = useActions();
 
   const [section, setSection] = useState("media");
   const [storageOpen, setStorageOpen] = useState(false);
@@ -283,8 +285,7 @@ export default function ContactPage({
     [messages]
   );
 
-  const removeForMe = async (item) => {
-    setBusy(true);
+  const removeForMe = (item) => run(item._id, async () => {
 
     try {
       await apiFetch(
@@ -304,32 +305,27 @@ export default function ContactPage({
       );
     } catch (err) {
       notify.fail(err, "Couldn't remove this item.");
-    } finally {
-      setBusy(false);
     }
-  };
+  });
 
-  const toggleBlock = async () => {
+  const toggleBlock = () => run(userId, async () => {
     if (!profile || profile.isDeleted) return;
-
-    setBusy(true);
 
     try {
       const data = await apiFetch(
         `/api/users/blocked/${encodeURIComponent(userId)}`,
         {
           method: "POST",
+          body: { blocked: !blocked },
           token,
         }
       );
 
-      onViewerChange?.(data.user);
+      onViewerChange?.(data.user, { blockedUsers: true });
     } catch (err) {
       notify.fail(err, "Couldn't update blocking.");
-    } finally {
-      setBusy(false);
     }
-  };
+  });
 
   const tabs = [
     {
@@ -392,6 +388,7 @@ export default function ContactPage({
             </p>
           </div>
 
+          {room?.isDirect && <div className={`${divider} mt-4 pt-4`}><EncryptionStatus room={room} /></div>}
           {error && (
             <div
               role="alert"
@@ -650,7 +647,7 @@ export default function ContactPage({
 
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={pending.has(item._id)} aria-busy={pending.has(item._id)}
                           aria-label={`Remove ${
                             item.attachment?.name ||
                             "voice message"
@@ -723,7 +720,7 @@ export default function ContactPage({
               icon={FiSlash}
               label={blocked ? "Unblock user" : "Block user"}
               disabled={
-                busy ||
+                pending.has(userId) ||
                 !profile ||
                 profile.isDeleted ||
                 String(viewer?.id) === String(userId)

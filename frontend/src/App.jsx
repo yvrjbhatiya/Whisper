@@ -1,3 +1,5 @@
+import { AccountActions } from "./lib/useActions";
+import { createActions, mergeAccount } from "./lib/actionState";
 import { lazy, Suspense, useLayoutEffect, useState, useEffect, useCallback, useRef } from "react";
 import { Capacitor, SystemBars, SystemBarsStyle, registerPlugin } from "@capacitor/core";
 import { FiArrowDown, FiDownload } from "react-icons/fi";
@@ -54,6 +56,13 @@ function initialFontSizeMode() {
 
 const fontSizeRoots = { small: 14, medium: 17, large: 19 };
 
+function PreferenceScope({ children }) {
+  const [actions] = useState(() => ({
+    privacySettings: createActions(), notificationSettings: createActions(), avatar: createActions(),
+  }));
+  return <AccountActions.Provider value={actions}>{children}</AccountActions.Provider>;
+}
+
 function App() {
   useViewportHeight();
   useEffect(() => {
@@ -101,7 +110,7 @@ function App() {
           endChatSession();
           applySession(null);
           closeChatStorage(previous.user.id)?.catch(() => {});
-        } else if (previous && next) applySession(next);
+        } else if (previous && next) applySession({ ...next, user: mergeAccount(previous.user, next.user) });
       };
       window.addEventListener("storage", onStorage);
       return () => window.removeEventListener("storage", onStorage);
@@ -223,7 +232,7 @@ function App() {
         });
         if (!cancelled && epoch === authEpoch.current && firebaseAuth.currentUser === firebaseUser && String(data?.user?.id) === String(previous.user.id)) {
           const current = sessionRef.current;
-          saveSession({ token: current.token, user: data.user });
+          saveSession({ token: current.token, user: mergeAccount(current.user, data.user, { email: true }) });
         }
       } catch (error) {
         if (!cancelled && epoch === authEpoch.current && error.code === "auth/session-changed") handleLogout();
@@ -326,12 +335,16 @@ function App() {
     }
   };
 
-  const handleProfileChange = useCallback((user) => {
+  const epoch = authEpoch.current;
+  const handleProfileChange = useCallback((incoming, fields) => {
     const previous = sessionRef.current;
-    if (previous && String(previous.user.id) === String(user?.id)) saveSession({ ...previous, user });
-  }, [saveSession]);
+    if (!previous || authEpoch.current !== epoch) return;
+    const user = mergeAccount(previous.user, incoming, fields);
+    if (user !== previous.user) saveSession({ ...previous, user });
+  }, [saveSession, epoch]);
 
   const screen = openingSession ? <LoadingScreen /> : isSignedIn ? (
+    <PreferenceScope key={epoch}>
     <Chat
       key={session.user.id}
       user={session.user}
@@ -350,6 +363,7 @@ function App() {
       }}
       onLogout={handleLogout}
     />
+    </PreferenceScope>
   ) : (
     <LoginForm
       onLogin={handleLogin}

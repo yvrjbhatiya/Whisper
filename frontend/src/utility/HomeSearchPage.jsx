@@ -3,6 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { Keyboard } from "@capacitor/keyboard";
 import { FiArrowLeft, FiClock, FiSearch, FiTrash2, FiX } from "react-icons/fi";
 import { apiFetch } from "../lib/api";
+import { ordinaryItems } from "../lib/chatLockPolicy";
 import { chatTitle } from "../lib/chatTitle";
 import { dayLabel } from "../lib/config";
 import Avatar from "./Avatar";
@@ -28,7 +29,7 @@ function readRecentSearches(key) {
   }
 }
 
-export default function HomeSearchPage({ token, rooms, viewer, readStorage, historyRevision, onClose, onChat, onPerson, onMessage, query: controlledQuery, onQueryChange, hideSearch = false }) {
+export default function HomeSearchPage({ token, rooms, hiddenRooms, viewer, readStorage, historyRevision, onClose, onChat, onPerson, onMessage, query: controlledQuery, onQueryChange, hideSearch = false }) {
   const recentSearchesKey = `${RECENT_SEARCHES_KEY}:${viewer?.id}`;
   const [localQuery, setLocalQuery] = useState("");
   const query = controlledQuery ?? localQuery;
@@ -147,11 +148,11 @@ export default function HomeSearchPage({ token, rooms, viewer, readStorage, hist
     const local = localResults?.term === term && localResults.searchScopes === searchScopes &&
       localResults.historyRevision === historyRevision ? localResults.rows : [];
     const remote = remoteScope?.term === term && remoteScope.historyRevision === historyRevision ? messages : [];
-    return mergeHistory(local, remote).reverse().filter((message) => {
+    return ordinaryItems(mergeHistory(local, remote), hiddenRooms).reverse().filter((message) => {
       const room = roomsByName.get(message.room);
       return !room?.historyCleared && !room?.kicked && !room?.peerDeleted;
     });
-  }, [localResults, messages, term, searchScopes, historyRevision, roomsByName, remoteScope]);
+  }, [localResults, messages, term, searchScopes, historyRevision, roomsByName, remoteScope, hiddenRooms]);
   const hasResults = chats.length || people.length || groups.length || matchedMessages.length;
   const visibleRecentSearches = recentSearches.filter((item) => item.type === "person" || rooms.some((room) => room.name === item.name && !room.kicked));
   const sectionTitle = "px-1 pt-3 text-xs font-semibold uppercase tracking-wide text-ink-500 dark:text-neutral-400";

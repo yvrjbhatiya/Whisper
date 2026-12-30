@@ -72,14 +72,14 @@ async function writeFile(filePromise, mimeType, signal) {
   return true;
 }
 
-export function useMessageClipboard(accountId, token) {
+export function useMessageClipboard(accountId, token, protectedRoom = "") {
   const [copiedFile, setCopiedFile] = useState(null);
   const [status, setStatus] = useState("");
   const pendingCopy = useRef(null);
   useEffect(() => {
     setCopiedFile(null);
     return () => pendingCopy.current?.abort();
-  }, [accountId]);
+  }, [accountId, protectedRoom]);
   useEffect(() => {
     if (!copiedFile) return;
     const timer = setTimeout(() => setCopiedFile(null), 10 * 60 * 1000);
@@ -111,7 +111,7 @@ export function useMessageClipboard(accountId, token) {
       const file = await pending;
       const shared = await systemCopy;
       if (signal.aborted) return;
-      setCopiedFile({ accountId, file, caption: message.text || "", voice: message.voice?.id ? message.voice : null });
+      setCopiedFile({ accountId, protectedRoom, file, caption: message.text || "", voice: message.voice?.id ? message.voice : null });
       if (!shared) setStatus("Copied in Whisper");
     } catch {
       if (!signal.aborted) notify.error("Couldn't copy. Please try again.");
@@ -119,5 +119,10 @@ export function useMessageClipboard(accountId, token) {
       if (pendingCopy.current === controller) pendingCopy.current = null;
     }
   };
-  return { copy, copiedFile: copiedFile?.accountId === accountId ? copiedFile : null, clearCopy: () => setCopiedFile(null), status };
+  const clearCopy = () => {
+    pendingCopy.current?.abort();
+    setCopiedFile(null);
+  };
+  const available = copiedFile?.accountId === accountId && copiedFile?.protectedRoom === protectedRoom;
+  return { copy, copiedFile: available ? copiedFile : null, clearCopy, status };
 }

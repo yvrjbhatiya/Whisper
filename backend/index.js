@@ -18,7 +18,7 @@ const DeviceToken = require("./models/DeviceToken");
 const User = require("./models/User");
 const { getSession } = require("./controllers/userController");
 const Session = require("./models/Session");
-const { canSendToRoom, isRoomMember, canReadRoom, requestPending } = require("./services/roomPermissions");
+const { canSendToRoom, isRoomMember, canReadRoom, requestPending, protectedDestination } = require("./services/roomPermissions");
 const { pushNotification, androidMessageData, ANDROID_PUSH_TTL } = require("./services/pushPayload");
 const { firebaseMessaging } = require("./config/firebaseAdmin");
 const db = require("./config/db");
@@ -36,7 +36,7 @@ const { authenticate } = require("./controllers/userController");
 const { synchronize, startSyncHints } = require("./services/chatSync");
 const { startRedis, available: redisAvailable } = require("./services/redisRuntime");
 const { presence, currentPresence, typing, currentTypists, rateLimiter } = require("./services/redisEphemeral");
-const { presencePeers } = require("./services/presenceAccess");
+const { presencePeers, presenceAudience, readableOnline } = require("./services/presenceAccess");
 const { logError } = require("./services/safeLog");
 const { markChatRead } = require("./services/chatRead");
 
@@ -95,19 +95,24 @@ const io = require("socket.io")(server, {
 });
 app.set("io", io);
 const onlineUsers = new Map();
-const validRoomName = (name) => typeof name === "string" && name.length > 0 && name.length <= 200;
+const validRoomName = (name) => typeof name === "string" && name.length > 0 && name.length <= 200 && !protectedDestination(name);
 const validMessageId = (id) => typeof id === "string" && /^[a-f0-9]{24}$/i.test(id);
 const broadcastPresence = async (userId, online, lastSeen) => {
   try {
-    const peers = await presencePeers(userId);
+    const audience = await presenceAudience(userId, await presencePeers(userId));
     if (!redisAvailable() && onlineUsers.has(userId) !== online) return;
-    if (peers.length) io.to(peers.map(userRoom)).volatile.emit("userPresence", { userId, online, lastSeen });
+    const recipients = online ? audience.online : [...new Set([...audience.lastSeen, ...audience.online])];
+    const timestamp = new Set(audience.lastSeen);
+    const withTime = recipients.filter((id) => !online && timestamp.has(id));
+    const withoutTime = recipients.filter((id) => online || !timestamp.has(id));
+    if (withTime.length) io.to(withTime.map(userRoom)).volatile.emit("userPresence", { userId, online, lastSeen });
+    if (withoutTime.length) io.to(withoutTime.map(userRoom)).volatile.emit("userPresence", { userId, online });
   } catch (error) { logError("Presence lookup failed", error); }
 };
 
 const activePushTokens = async (filter) => {
     const candidates = await DeviceToken.find({ ...filter, sessionId: { $exists: true, $ne: null } })
-      .select("token platform sessionId userId");
+      .select("token platform sessionId userId notificationCredentialHash");
     const active = await Session.find({ _id: { $in: candidates.map((entry) => entry.sessionId) }, revokedAt: null })
       .select("userId").lean();
     const owners = new Map(active.map((session) => [String(session._id), String(session.userId)]));
@@ -123,20 +128,19 @@ const sendPush = async (room, senderId, message) => {
     const users = await User.find({ _id: { $in: recipients }, isDeleted: { $ne: true },
       ...(room.isDirect && { blockedUsers: { $ne: senderId } }) }).select("notificationSettings mutedRooms");
     const allowed = new Set(users.filter((user) => canSendPush(user, room)).map((user) => String(user._id)));
-    const hiddenPreviews = new Set(users.filter((user) => user.notificationSettings?.previews === false).map((user) => String(user._id)));
     const tokens = await activePushTokens({ userId: { $in: [...allowed] } });
     if (!tokens.length) return;
-    const sender = await User.findById(senderId).select("displayName username avatar privacySettings blockedUsers");
+    const sender = room.isDirect ? await User.findById(senderId).select("blockedUsers") : null;
     const blocked = new Set((sender?.blockedUsers || []).map(String));
     const expired = [];
     for (let offset = 0; offset < tokens.length; offset += 500) {
       const batch = tokens.slice(offset, offset + 500).filter((entry) => !room.isDirect || !blocked.has(String(entry.userId)));
       if (!batch.length) continue;
       const response = await firebaseMessaging().sendEach(batch.map((entry) => entry.platform === "web" ? {
-        token: entry.token, notification: pushNotification(room, sender, "web"), data: { room: room.roomName, kind },
+        token: entry.token, notification: pushNotification(), data: { room: room.roomName, kind },
       } : {
         token: entry.token,
-        data: androidMessageData(room, sender, message, entry.userId, !hiddenPreviews.has(String(entry.userId))),
+        data: androidMessageData(room, message, entry.userId, entry.notificationCredentialHash),
         android: { priority: "high", ttl: ANDROID_PUSH_TTL },
       }));
       response.responses.forEach((result, index) => {
@@ -236,6 +240,7 @@ io.on("connection", (socket) => {
   });
   const fail = (message) => socket.emit("appError", { message });
   const fallbackErrors = {
+    reactMessage: "Couldn't update your reaction.",
     sendMessage: "Your message couldn't be sent. Please try again.",
     editMessage: "Couldn't edit that message. Please try again.",
     deleteMessage: "Couldn't delete that message. Please try again.",
@@ -253,6 +258,11 @@ io.on("connection", (socket) => {
         args[last] = (...reply) => { if (!acknowledged) { acknowledged = true; acknowledge(...reply); } };
       }
       try {
+        if ([args[0], args[0]?.message].some(value => protectedDestination(value?.room) ||
+            (value?.protocol != null && value.protocol !== "legacy"))) {
+          reportSocketFailure(event, args, fallbackErrors, fail);
+          return;
+        }
         if (!(await User.exists({ _id: socket.data.user._id, isDeleted: { $ne: true } }))) { reportSocketFailure(event, args, fallbackErrors, fail); return; }
         await handler(...args);
       } catch (error) {
@@ -321,7 +331,7 @@ io.on("connection", (socket) => {
     const recipients = room.isDirect ? room.members.filter((id) => String(id) !== userId) : [];
     let replyTo;
     if (validMessageId(data.message.replyToId)) {
-      const viewer = await User.findById(userId).select("hiddenMessages clearedRooms").lean();
+      const viewer = await User.findById(userId).select("hiddenMessages clearedRooms privacySettings.readReceipts").lean();
       const clearedAt = viewer?.clearedRooms?.find((entry) => entry.room === room.roomName)?.clearedAt;
       const original = viewer && await Message.findOne({ _id: { $eq: data.message.replyToId, $nin: viewer.hiddenMessages || [] },
         room: room.roomName, ...(clearedAt && { timestamp: { $gt: clearedAt } }) }).select("user text voice attachment deleted");
@@ -363,31 +373,33 @@ io.on("connection", (socket) => {
     return null;
   };
 
-  handle("reactMessage", async ({ messageId, emoji, action }) => {
-    if (!validMessageId(messageId)) return;
+  handle("reactMessage", async ({ messageId, emoji, action }, ack) => {
+    const reject = (error = fallbackErrors.reactMessage) => typeof ack === "function" ? ack({ ok: false, error }) : fail(error);
+    if (!validMessageId(messageId)) return reject();
     const reaction = String(emoji || "").trim();
-    if (!reaction || reaction.length > 64 || (action !== undefined && !["add", "remove"].includes(action))) return;
+    if (!reaction || reaction.length > 64 || (action !== undefined && !["add", "remove"].includes(action))) return reject();
     let message = await Message.findById(messageId).lean();
-    if (!message || message.deleted || message.system) return;
+    if (!message || message.deleted || message.system) return reject();
     const room = await Room.findOne({ roomName: message.room });
-    if (!canReadRoom(room, userId)) return;
+    if (!canReadRoom(room, userId)) return reject();
     const blockMessage = await directBlockMessage(room);
-    if (blockMessage) return fail(blockMessage);
+    if (blockMessage) return reject(blockMessage);
     for (let attempt = 0; attempt < 8; attempt++) {
       const version = message.__v === undefined ? { $exists: false } : message.__v;
       const updated = await Message.findOneAndUpdate(
         { _id: message._id, deleted: { $ne: true }, __v: version },
         { $set: { reactions: updateReactions(message.reactions || [], socket.data.user._id, reaction, action) }, $inc: { __v: 1 } },
-        { new: true },
+        { returnDocument: "after" },
       );
       if (updated) {
         io.to(memberRooms(room)).except(chatSyncActiveRoom).emit("messageUpdated", updated);
+        if (typeof ack === "function") ack({ ok: true, version: updated.__v });
         return;
       }
       message = await Message.findById(messageId).lean();
-      if (!message || message.deleted) return;
+      if (!message || message.deleted) return reject();
     }
-    fail("Couldn't update your reaction. Please try again.");
+    reject("Couldn't update your reaction. Please try again.");
   });
 
   handle("sendVoice", async (data, acknowledge) => {
@@ -523,7 +535,7 @@ io.on("connection", (socket) => {
   handle("markRead", async ({ room: roomName, messageId } = {}, acknowledge) => {
     const reply = typeof acknowledge === "function" ? acknowledge : () => {};
     if (typeof roomName !== "string") return reply({ ok: false });
-    const user = await User.findById(socket.data.user._id).select("hiddenMessages clearedRooms").lean();
+    const user = await User.findById(socket.data.user._id).select("hiddenMessages clearedRooms privacySettings.readReceipts").lean();
     if (!user) return reply({ ok: false });
     try {
       const { read, through } = await markChatRead(user, roomName, messageId, io);
@@ -538,7 +550,7 @@ io.on("connection", (socket) => {
   handle("getPresence", async (ids, done) => {
     if (!Array.isArray(ids) || typeof done !== "function") return;
     const requested = [...new Set(ids.slice(0, 1000).filter((id) => typeof id === "string" && /^[\da-f]{24}$/i.test(id)))];
-    const accounts = await presencePeers(userId, requested);
+    const accounts = await readableOnline(userId, await presencePeers(userId, requested));
     const shared = await currentPresence(accounts);
     done(Object.fromEntries(accounts.map((id, index) => [id, onlineUsers.has(id) || Boolean(shared?.[index]?.[1])])));
   });
@@ -586,13 +598,19 @@ io.on("connection", (socket) => {
     reply({ ok: true });
     const indicators = await currentTypists(room);
     if (!socket.rooms.has(chatRoom(room))) return;
-    for (const value of indicators || []) {
+    const candidates = (indicators || []).flatMap((value) => {
       try {
         const indicator = JSON.parse(value);
-        if (indicator.source !== socket.id && isRoomMember(requested, indicator.userId)) {
-          socket.volatile.emit("typing", { ...indicator, active: true });
-        }
-      } catch {}
+        return indicator.source !== socket.id && isRoomMember(requested, indicator.userId) ? [indicator] : [];
+      } catch { return []; }
+    });
+    if (!candidates.length) return;
+    const allowed = await User.find({ _id: { $in: candidates.map((entry) => entry.userId) },
+      isDeleted: { $ne: true }, "privacySettings.typing": { $ne: false } }).select("_id").lean();
+    const ids = new Set(allowed.map((entry) => String(entry._id)));
+    if (!socket.rooms.has(chatRoom(room))) return;
+    for (const indicator of candidates) {
+      if (ids.has(String(indicator.userId))) socket.volatile.emit("typing", { ...indicator, active: true });
     }
   });
 
@@ -608,6 +626,8 @@ io.on("connection", (socket) => {
     try {
       const room = await Room.findOne({ roomName });
       if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room) || !canSendToRoom(room, userId) || await directBlockMessage(room)) return;
+      if (sequence !== typingSequence || !socket.connected || !socket.rooms.has(chatRoom(roomName))) return;
+      if (data.active && !(await User.exists({ _id: userId, isDeleted: { $ne: true }, "privacySettings.typing": { $ne: false } }))) return;
       if (sequence !== typingSequence || !socket.connected || !socket.rooms.has(chatRoom(roomName))) return;
       const indicator = { room: roomName, userId, username: socket.data.user.username, source: socket.id };
       await typing(roomName, indicator, data.active);

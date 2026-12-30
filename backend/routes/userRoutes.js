@@ -11,6 +11,7 @@ router.post("/login", signInLimit, userController.login);
 router.post("/firebase-signup", signInLimit, userController.firebaseSignup);
 router.post("/logout", userController.authenticate, asyncHandler(userController.logout));
 router.get("/devices", userController.authenticate, asyncHandler(userController.listSessions));
+router.delete("/devices/others", userController.authenticate, asyncHandler(userController.revokeOtherSessions));
 router.delete("/devices/:id", userController.authenticate, asyncHandler(userController.revokeSession));
 router.get("/me", userController.authenticate, userController.me);
 router.patch("/me", userController.authenticate, userController.updateProfile);

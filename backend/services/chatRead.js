@@ -11,6 +11,7 @@ async function markChatRead(user, roomName, messageId, io) {
     throw commandError(403, "Chat unavailable.");
   }
   const uid = String(user._id);
+  const share = !room.isDirect || user.privacySettings?.readReceipts !== false;
   const cutoff = (user.clearedRooms || []).find((entry) => entry.room === roomName)?.clearedAt;
   const visible = {
     room: roomName, _id: { $nin: user.hiddenMessages || [] }, deleted: { $ne: true },
@@ -28,19 +29,19 @@ async function markChatRead(user, roomName, messageId, io) {
       : [{ timestamp: null, _id: { $lte: latest._id } }];
     through = { id: String(latest._id), timestamp: latest.timestamp ? new Date(latest.timestamp).getTime() : 0 };
   }
-  const unreadFilter = { ...visible, ...boundary, userId: { $ne: user._id }, readBy: { $ne: user._id } };
+  const unreadFilter = { ...visible, ...boundary, userId: { $ne: user._id }, readBy: { $ne: user._id }, privatelyReadBy: { $ne: user._id } };
   const unread = await Message.find(unreadFilter).select("_id userId").lean();
   let read = 0;
   if (unread.length) {
     const result = await Message.updateMany({
       ...unreadFilter, _id: { ...visible._id, $in: unread.map((message) => message._id) },
     },
-      { $addToSet: { readBy: user._id, deliveredTo: user._id } });
+      { $addToSet: { [share ? "readBy" : "privatelyReadBy"]: user._id, deliveredTo: user._id } });
     read = result.modifiedCount;
   }
   if (read) {
     for (const message of unread) {
-      if (message.userId) io?.to(userRoom(message.userId)).emit("messageRead", { messageId: String(message._id), readerId: uid, room: roomName });
+      if (share && message.userId) io?.to(userRoom(message.userId)).emit("messageRead", { messageId: String(message._id), readerId: uid, room: roomName });
     }
     io?.to(userRoom(uid)).emit("roomRead", { room: roomName, refresh: true, through });
   }

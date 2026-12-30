@@ -8,8 +8,8 @@ android {
         applicationId "com.whisper.chat"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 35
-        versionName "2.1.5"
+        versionCode 36
+        versionName "2.1.6"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
@@ -20,6 +20,11 @@ android {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
+    }
+    if (project.hasProperty("mlsStage")) {
+        sourceSets.debug.assets.srcDir(layout.buildDirectory.dir("mlsStage"))
+        sourceSets.debug.manifest.srcFile("src/mlsStage/AndroidManifest.xml")
+        sourceSets.debug.res.srcDir("src/mlsStage/res")
     }
 }
 

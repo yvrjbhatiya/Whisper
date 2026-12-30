@@ -1,3 +1,4 @@
+import { curves, motionTiming } from "../lib/motion";
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion as Motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { FiX, FiArrowLeft, FiDelete, FiImage, FiSearch, FiSmile } from "react-icons/fi";
@@ -35,7 +36,7 @@ function TabContent({ direction, children }) {
   const reduce = useReducedMotion() || document.hidden;
   return <Motion.div className="absolute inset-0 overflow-hidden" inert={present ? undefined : ""} aria-hidden={!present}
     variants={movement} custom={direction} initial="enter" animate="visible" exit="exit"
-    transition={{ duration: reduce ? 0 : .135, ease: [.4, 0, .2, 1] }}>
+    transition={{ duration: reduce ? 0 : motionTiming.tab / 1000, ease: curves.change }}>
     {children}
   </Motion.div>;
 }
@@ -69,7 +70,7 @@ const EmojiGrid = memo(function EmojiGrid({ edit, theme }) {
   </div>;
 });
 
-function EmojiPanel({ edit, choose, sendSticker, surface }) {
+function EmojiPanel({ edit, choose, sendSticker, surface, textOnly }) {
   const { tab = 0, direction = 0, search, openSearch, exitSearch } = surface;
   const content = search ? 0 : tab;
   return <div className="flex h-full flex-col">
@@ -78,7 +79,7 @@ function EmojiPanel({ edit, choose, sendSticker, surface }) {
       <div className="composer-segments relative flex overflow-hidden rounded-full border border-fog-300 dark:border-white/20">
         <span className="composer-indicator absolute inset-y-0 left-0 w-1/3 bg-iris-500/15" style={{ transform: `translateX(${tab * 100}%)` }} />
         {tabs.map((name, index) => <button key={name} type="button" aria-label={name} aria-pressed={tab === index}
-          onClick={() => surface.switchTab(index)}
+          disabled={textOnly && index === 1} onClick={() => surface.switchTab(index)}
           className={`relative flex-1 transition-colors ${tab === index ? "text-ink-900 dark:text-white" : "text-ink-500 dark:text-neutral-400"}`}>
           {index === 0 ? <FiSmile size={21} /> : index === 1 ? <span className="text-xs font-black tracking-wider">GIF</span> : <LuSticker size={21} />}
         </button>)}
@@ -86,7 +87,7 @@ function EmojiPanel({ edit, choose, sendSticker, surface }) {
       <button type="button" aria-label="Backspace" onClick={() => edit("")}><FiDelete size={20} /></button>
     </div>}
     <div className="relative min-h-0 flex-1 overflow-hidden">
-      <div className="absolute inset-0" hidden={search || content !== 0}>
+      <div className="motion-tab absolute inset-0" hidden={search || content !== 0}>
         <EmojiGrid edit={edit} theme={document.documentElement.classList.contains("dark") ? "dark" : "light"} />
       </div>
       <AnimatePresence initial={false} custom={direction}>

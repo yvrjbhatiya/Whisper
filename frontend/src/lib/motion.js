@@ -1,5 +1,35 @@
 let preference;
-export const motionTiming = { screen: 210, media: 260, snap: 245, easeOut: "cubic-bezier(.2,.75,.3,1)" };
+export const motionTiming = {
+  press: 95, icon: 110, message: 130, tab: 135, menu: 150, reaction: 175,
+  panelOpen: 200, panelClose: 165, close: 180, modal: 200, screen: 220, snap: 245, sheet: 250, media: 260,
+  easeOut: "cubic-bezier(.16,1,.3,1)", easeIn: "cubic-bezier(.4,0,1,1)", easeChange: "cubic-bezier(.4,0,.2,1)",
+};
+export const curves = { enter: [.16, 1, .3, 1], exit: [.4, 0, 1, 1], change: [.4, 0, .2, 1] };
+export const settleSpring = { type: "spring", stiffness: 500, damping: 44, restDelta: .35 };
+
+export function pullStart(event, height) {
+  return { id: event.pointerId, x: event.clientX, y: event.clientY, last: event.clientY,
+    time: event.timeStamp, speed: 0, height };
+}
+
+export function pullDistance(drag, event) {
+  const dt = event.timeStamp - drag.time;
+  if (event.clientY !== drag.last && dt > 0) {
+    const velocity = (event.clientY - drag.last) / dt;
+    drag.speed = dt > 80 ? velocity : .75 * velocity + .25 * drag.speed;
+    drag.time = event.timeStamp;
+    drag.last = event.clientY;
+  }
+  return Math.max(0, event.clientY - drag.y);
+}
+
+export function shouldDismiss(drag, event) {
+  if (event.type !== "pointerup" || event.pointerId !== drag.id) return false;
+  const distance = pullDistance(drag, event);
+  const speed = event.timeStamp - drag.time < 90 ? drag.speed : 0;
+  return distance > Math.abs(event.clientX - drag.x) * 1.2 && speed > -.45 &&
+    (distance >= Math.min(90, Math.max(42, drag.height * .24)) || (distance > 20 && speed >= .55));
+}
 
 export function motionAllowed() {
   preference ??= window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -22,16 +52,22 @@ export function springOffsets(start, end, velocity = 0) {
 
 export function createArrivalQueue() {
   const pending = new Map();
+  const consumed = new Set();
   return {
     mark(id, now) {
+      if (!id || consumed.has(String(id)) || pending.has(String(id))) return;
       if (pending.size >= 64) pending.delete(pending.keys().next().value);
       pending.set(String(id), now + 1500);
     },
     take(id, now) {
       const deadline = pending.get(String(id));
       pending.delete(String(id));
+      if (deadline) {
+        if (consumed.size >= 128) consumed.delete(consumed.values().next().value);
+        consumed.add(String(id));
+      }
       return deadline > now;
     },
-    clear() { pending.clear(); },
+    clear() { pending.clear(); consumed.clear(); },
   };
 }
