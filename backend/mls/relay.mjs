@@ -51,9 +51,30 @@ export async function mountMls({db,router,io,sendPush}) {
     return row.device;
   }
 
+  function testTimings(res) {
+    const start = performance.now();
+    let last = start;
+    const steps = [];
+    return {
+      mark(name) {
+        const now = performance.now();
+        steps.push(name+";dur="+(now-last).toFixed(1));
+        last = now;
+      },
+      finish() {
+        steps.push("relay;dur="+(performance.now()-start).toFixed(1));
+        res.set("Timing-Allow-Origin","https://localhost");
+        res.set("Server-Timing",steps.join(", "));
+      },
+    };
+  }
+
   router.use(rateLimiter("mls-ip",1200),route(async (req,res,next) => {
+    if (process.env.WHISPER_TEST_TIMINGS === "1" && /\/(send|events)$/.test(req.path))
+      req.timings = testTimings(res);
     const token = req.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
-    const auth = await controller.getSession(token,"",true);
+    const auth = await controller.getSession(token,"",true,req.timings?.mark);
+    req.timings?.mark("session");
     if (!auth) fail(401);
     if (!auth.firebaseAuthenticated) fail(403);
     req.owner = String(auth.user._id);
@@ -109,6 +130,7 @@ export async function mountMls({db,router,io,sendPush}) {
     if (!/^mls:[a-f0-9]{24}$/.test(room)) fail(404);
     const [state,chat,record] = await Promise.all([rooms.findOne({_id:room}),
       Room.findById(room.slice(4)).lean(),endpoints.findOne({_id:room+":"+req.sessionId})]);
+    req.timings?.mark("room");
     if (!state || !allowed(chat,req.owner) || !record || accountOf(record.device) !== req.owner ||
         state.revoked.includes(record.device) || chat.isDirect === state.group ||
         (state.group && String(chat.owner) !== state.admin)) fail(403);
@@ -117,6 +139,7 @@ export async function mountMls({db,router,io,sendPush}) {
     if (!state.devices.includes(sender) && !(req.method === "GET" && req.path === "/admission" ||
         req.method === "PUT" && req.path === "/package")) fail(403);
     if (await User.countDocuments({_id:{$in:members},isDeleted:{$ne:true},blockedUsers:{$nin:members}}) !== members.length) fail(403);
+    req.timings?.mark("members");
     req.sender = sender;
     req.mls = {room,state,chat,members,admissions:new Map(state.admissions)};
     next();
@@ -185,7 +208,9 @@ export async function mountMls({db,router,io,sendPush}) {
     const change = kind === "change", add = operation === "add";
     if (!validId(id) || !(change || kind === "send") || fields !== (change ?
         add ? "cursor,id,operation,target,welcome,wire" : "cursor,id,operation,target,wire" : "id,wire")) fail(400);
+    req.timings?.mark("body");
     const previous = await events.findOne({room,id});
+    req.timings?.mark("dedup");
     if (previous) {
       if (previous.sender !== sender || previous.wire !== wire || previous.target !== target || previous.operation !== operation) fail(409);
       return res.json({status:200,id,seq:previous.seq,duplicate:true});
@@ -218,9 +243,11 @@ export async function mountMls({db,router,io,sendPush}) {
       try { validateFrame("application",wire,room,sender,id,{epoch:state.epoch}); }
       catch { fail(state.epoch > 1 ? 409 : 400); }
     }
+    req.timings?.mark("frame");
     await transact(async session => {
       if (!change) await writable(req,session);
       else if (!await liveDevices(room,[sender],session)) fail(403);
+      req.timings?.mark("devices");
       const match = {_id:chat._id,updatedAt:chat.updatedAt,members:chat.members};
       const update = { $inc:{mlsWrites:1} };
       if (operation === "remove" && members.includes(accountOf(target))) {
@@ -230,6 +257,7 @@ export async function mountMls({db,router,io,sendPush}) {
         update.$set = {updatedAt:new Date()};
       }
       if (!(await Room.collection.updateOne(match,update,{session})).matchedCount) fail(409);
+      req.timings?.mark("guard");
       if (change) {
         if (!(await rooms.updateOne({_id:room,epoch:state.epoch,seq:state.seq},{$set:changes},{session})).matchedCount) fail(409);
       } else {
@@ -238,9 +266,14 @@ export async function mountMls({db,router,io,sendPush}) {
         if (!advanced) fail(409);
         event.seq = advanced.seq;
       }
+      req.timings?.mark("sequence");
       await events.insertOne(event,{session});
+      req.timings?.mark("insert");
     });
+    req.timings?.mark("commit");
     notify(members,room,id);
+    req.timings?.mark("emit");
+    req.timings?.finish();
     if (!change && sendPush) {
       const message = {_id:event._id,timestamp:Date.now()};
       void endpoints.distinct("sessionId",{room,device:{$in:state.devices}})
@@ -261,6 +294,8 @@ export async function mountMls({db,router,io,sendPush}) {
       const seq = after ? parseInt(after,16) : 0;
       if (!Number.isSafeInteger(seq) || seq > state.seq) fail(400);
       const rows = await events.find({room,sender:{$ne:sender},seq:{$gt:seq,$lte:state.seq}}).sort({seq:1}).limit(40).toArray();
+      req.timings?.mark("events");
+      req.timings?.finish();
       return res.json(rows.map(row=>({...row,_id:cursor(row.seq)})));
     }
     const eligible = target => {

@@ -49,7 +49,7 @@ const deviceName = (agent = "") => {
   const browser = /Edg\//i.test(agent) ? "Edge" : /Firefox\//i.test(agent) ? "Firefox" : /Chrome\//i.test(agent) && !/; wv\)/i.test(agent) ? "Chrome" : /Safari\//i.test(agent) && !/Chrome\//i.test(agent) ? "Safari" : "";
   return browser ? `${os} · ${browser}` : os;
 };
-exports.getSession = async (token, agent = "", checkRevoked = false) => {
+exports.getSession = async (token, agent = "", checkRevoked = false, mark) => {
   if (typeof token !== "string" || !token || token.length > 8192 || /\s/.test(token)) return null;
   const opaque = /^[a-f0-9]{64}$/i.test(token);
   if (!opaque && !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) &&
@@ -66,6 +66,7 @@ exports.getSession = async (token, agent = "", checkRevoked = false) => {
       if (invalidFirebaseToken(error)) return null;
       throw error;
     }
+    mark?.("firebase");
     if (!Number.isSafeInteger(decoded.auth_time)) return null;
     const tokenHash = hashToken(`firebase:${decoded.uid}:${decoded.auth_time}`);
     [user, session] = await Promise.all([

@@ -19,6 +19,7 @@ async function start() {
   process.env.WHISPER_DISABLE_DOWNLOADS = "true";
   await require("../config/firebaseAdmin").firebaseAuth().projectConfigManager().getProjectConfig();
   await checkMongo(process.env.MONGO);
+  process.env.WHISPER_TEST_TIMINGS = "1";
   require("../index.js");
 }
 
