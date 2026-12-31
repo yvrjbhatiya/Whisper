@@ -35,9 +35,8 @@ export async function mountMls({db,router,io,sendPush}) {
   const setupId = (room,kind,id) => room+":"+kind+":"+id;
   const notify = (members,room,id) => io.to(members.map(userRoom)).emit("mls:hint",{room,id});
 
-  async function endpoint(room,user,sessionId) {
+  async function endpoint(room,user,sessionId,row) {
     const _id = room+":"+sessionId;
-    let row = await endpoints.findOne({_id});
     if (!row) {
       try {
         await endpoints.insertOne({_id,room,sessionId,device:user});
@@ -68,7 +67,14 @@ export async function mountMls({db,router,io,sendPush}) {
     const chats = await Room.find({members:req.owner,$or:[{isPrivate:true},{isDirect:true}]})
       .select("roomName displayName owner admins adminsOnlyMessages mutedMembers members bannedMembers requestStatus isPrivate isDirect").sort({_id:1}).lean();
     const ids = [...new Set(chats.flatMap(chat => chat.members.map(String)))];
-    const users = await User.find({_id:{$in:ids},isDeleted:{$ne:true}}).select("username blockedUsers").lean();
+    const roomIds = chats.map(chat => "mls:"+chat._id);
+    const [users,states,records] = await Promise.all([
+      User.find({_id:{$in:ids},isDeleted:{$ne:true}}).select("username blockedUsers").lean(),
+      rooms.find({_id:{$in:roomIds}},{projection:{admin:1,group:1,initial:1,devices:1,revoked:1}}).toArray(),
+      endpoints.find({_id:{$in:roomIds.map(room => room+":"+req.sessionId)}}).toArray(),
+    ]);
+    const byRoom = new Map(states.map(state => [state._id,state]));
+    const bySession = new Map(records.map(record => [record._id,record]));
     const names = new Map(users.map(user => [String(user._id),user.username]));
     const blocked = new Map(users.map(user => [String(user._id),new Set((user.blockedUsers || []).map(String))]));
     const rows = [];
@@ -81,12 +87,12 @@ export async function mountMls({db,router,io,sendPush}) {
       if (!members.includes(admin)) continue;
       const room = "mls:"+chat._id;
       const initial = [admin,...members.filter(id => id !== admin)];
-      const state = await rooms.findOneAndUpdate({_id:room},{$setOnInsert:{
+      const state = byRoom.get(room) || await rooms.findOneAndUpdate({_id:room},{$setOnInsert:{
         initial,admin,group:!chat.isDirect,devices:initial,seq:0,epoch:1,revoked:[],admissions:[],
         memberSince:initial.map(user => [user,1]),
       }},{upsert:true,returnDocument:"after",includeResultMetadata:false});
       if (state.admin !== admin || state.group !== !chat.isDirect) continue;
-      const device = await endpoint(room,req.owner,req.sessionId);
+      const device = await endpoint(room,req.owner,req.sessionId,bySession.get(room+":"+req.sessionId));
       if (state.revoked.includes(device)) continue;
       const known = [...new Set([...state.initial,...state.devices.map(accountOf),...members])];
       const peer = state.initial.find(user => user !== req.owner);
@@ -214,7 +220,7 @@ export async function mountMls({db,router,io,sendPush}) {
     }
     await transact(async session => {
       if (!change) await writable(req,session);
-      if (!await liveDevices(room,[sender],session)) fail(403);
+      else if (!await liveDevices(room,[sender],session)) fail(403);
       const match = {_id:chat._id,updatedAt:chat.updatedAt,members:chat.members};
       const update = { $inc:{mlsWrites:1} };
       if (operation === "remove" && members.includes(accountOf(target))) {
@@ -224,7 +230,14 @@ export async function mountMls({db,router,io,sendPush}) {
         update.$set = {updatedAt:new Date()};
       }
       if (!(await Room.collection.updateOne(match,update,{session})).matchedCount) fail(409);
-      if (!(await rooms.updateOne({_id:room,epoch:state.epoch,seq:state.seq},{$set:changes},{session})).matchedCount) fail(409);
+      if (change) {
+        if (!(await rooms.updateOne({_id:room,epoch:state.epoch,seq:state.seq},{$set:changes},{session})).matchedCount) fail(409);
+      } else {
+        const advanced = await rooms.findOneAndUpdate({_id:room,epoch:state.epoch},{$inc:{seq:1}},
+          {session,returnDocument:"after",projection:{seq:1},includeResultMetadata:false});
+        if (!advanced) fail(409);
+        event.seq = advanced.seq;
+      }
       await events.insertOne(event,{session});
     });
     notify(members,room,id);
