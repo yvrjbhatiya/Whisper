@@ -1,3 +1,4 @@
+import { notify } from "../lib/notify";
 import { useActions } from "../lib/useActions";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FiArrowLeft, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiFileText, FiPlay, FiSearch, FiTrash2, FiX } from "react-icons/fi";
@@ -301,6 +302,11 @@ function DevicePanel({runtime,entry,owner,view,source,onHistory,onPreference}) {
           proof={view.verifiedSession} pin={view.pins[id]}/>}
       </div>;
     })}
+    {entry.group?.members?.filter(id=>!accounts.includes(id) && runtime.canInvite(id)).map(id=>
+      <button key={id} type="button" className="block py-2 font-semibold" disabled={!view.online}
+        onClick={()=>runtime.approveContact(id).catch(()=>notify.error("Couldn’t connect this member."))}>
+        Connect {names[id]} via personal chat
+      </button>)}
     <button disabled={!view.online} onClick={runtime.candidates} className="py-2 font-semibold">Check requests</button>
     {view.candidates?.map(id => <form key={id} onSubmit={event => {
       event.preventDefault();
@@ -363,7 +369,7 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
   }
   async function forwardRow(row) {
     if (row.stickerId) return runtime.send({type:"sticker",stickerId:row.stickerId,caption:row.caption || undefined,forwarded:true});
-    if (!row.privateFile) return runtime.send({type:"text",text:row.text,forwarded:true,caption:row.caption || undefined,giphyCredit:row.giphyCredit});
+    if (!row.privateFile) return runtime.send({type:"text",text:row.text,forwarded:true,caption:row.caption || undefined,giphyCredit:row.giphyCredit,gifRatio:row.gifRatio});
     try {
       const blob = await runtime.download(row);
       if (!alive.current) return false;
@@ -375,6 +381,9 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
   const actions = useRef();
   const field = useRef();
   const opening = view.state === "opening";
+  const settingUp = view.state === "setup";
+  const encryption = conversationEncryption(entry,view);
+  const securing = encryption === "initializing";
   const draft = useRef(view.draft);
   useLayoutEffect(() => { draft.current = view.draft; },[view.draft]);
   const timer = useRef();
@@ -393,9 +402,9 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
     document.addEventListener("visibilitychange",flush);
     return () => { document.removeEventListener("visibilitychange",flush); flush(); };
   },[runtime]);
-  const send = async (text,quoted,giphyCredit) => {
+  const send = async (text,quoted,giphyCredit,gifRatio) => {
     const original = draft.current;
-    const ok = await runtime.send({type:"text",text,reply:quoted?._id,giphyCredit});
+    const ok = await runtime.send({type:"text",text,reply:quoted?._id,giphyCredit,gifRatio});
     if (ok && giphyCredit === undefined && draft.current === original && original.trim() === text) changed("");
     return ok;
   };
@@ -421,7 +430,8 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
     return () => { if (window.__whisperClosePrivateMenu === close) delete window.__whisperClosePrivateMenu; };
   },[members,search,forward]);
   return <>
-    <header className="safe-t page-gutter flex min-h-[calc(60px+var(--safe-top))] shrink-0 items-center gap-2 border-b border-fog-200 bg-white/95 dark:border-white/10 dark:bg-coal-header">
+    <header data-encryption={encryption} data-mls-verified={encryption === "verified" ? "" : undefined}
+      className="safe-t page-gutter flex min-h-[calc(60px+var(--safe-top))] shrink-0 items-center gap-2 border-b border-fog-200 bg-white/95 dark:border-white/10 dark:bg-coal-header">
       {button(selection ? "Close selection" : search !== null ? "Close search" : "Back to chats",<FiArrowLeft size={21}/>,back)}
       {selection ? <>
         <span className="min-w-0 flex-1">{selection.count}</span>
@@ -434,28 +444,29 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
         aria-label="Search loaded messages" placeholder="Search loaded messages" className="min-w-0 flex-1 bg-transparent p-2"
         value={search} onChange={event => setSearch(event.target.value)} /> : <>
         <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left"
-          onClick={onDetails || toggleMembers} aria-label={entry.group ? "View group details" : "View profile"}>
+          disabled={settingUp && !onDetails} onClick={onDetails || toggleMembers} aria-label={entry.group ? "View group details" : "View profile"}>
           {entry.isDirect ? <Avatar name={title} avatar={profiles?.[entry.peer]?.avatar ?? source?.peerAvatar} size={36}/> :
             <RoomIcon icon={source?.icon} size={36}/>}
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="truncate text-base font-bold leading-tight tracking-tight">{title}</span>
-            {activity && !mismatch && (view.online || opening) && !view.verificationFailed ? activity : opening ? null : <EncryptionStatus room={entry} view={view} compact />}
+            {(view.online || opening) && activity}
           </span>
         </button>
-        {button("Search messages",<FiSearch size={20}/>,() => setSearch(""))}
-        {button(entry.group ? "Group members" : "Encryption devices",<FiMoreVertical size={20}/>,toggleMembers)}
+        {!settingUp && button("Search messages",<FiSearch size={20}/>,() => setSearch(""))}
+        {!settingUp && button(entry.group ? "Group members" : "Encryption devices",<FiMoreVertical size={20}/>,toggleMembers)}
       </>}
     </header>
     {opening ? <div className="chat-wallpaper min-h-0 flex-1" aria-busy="true"/> : <>
-    {members && <DevicePanel runtime={runtime} entry={entry} owner={owner} view={view} source={source} onHistory={onHistory} onPreference={onPreference}/>}
+    {encryption === "unavailable" && <div className="px-4 py-2"><EncryptionStatus room={entry} view={view} /></div>}
+    {members && !settingUp && <DevicePanel runtime={runtime} entry={entry} owner={owner} view={view} source={source} onHistory={onHistory} onPreference={onPreference}/>}
     {!members && (mismatch || view.verifiedSession?.changed) &&
       <button onClick={toggleMembers} className="bg-amber-500/10 p-2 text-center text-xs">
         {mismatch ? "Device codes differ. Sending paused. Check codes" : "Devices or members changed. Review identities"}
       </button>}
     {view.warning && <p role="alert" className="p-2 text-sm">{view.warning}</p>}
     {notice && <button className="p-2 text-xs" onClick={() => setNotice("")}>{notice}</button>}
-    <Messages onViewingLatest={runtime.viewingLatest} arrivalHandler={runtime.arrivalHandler} messages={messages} userId={owner} user="You" isDirect={entry.isDirect} privateActions currentRoom={entry.name}
-      encryptedChat={conversationEncryption(entry,view) === "verified" ? {entry,runtime} : null}
+    {settingUp ? <div className="chat-wallpaper min-h-0 flex-1" /> : <Messages onViewingLatest={runtime.viewingLatest} arrivalHandler={runtime.arrivalHandler} messages={messages} userId={owner} user="You" isDirect={entry.isDirect} privateActions currentRoom={entry.name}
+      encryptedChat={encryption === "verified" ? {entry,runtime} : null}
       profiles={profiles} pendingTransfers={transfers.pending}
       onOpenProfile={onOpenProfile}
       privateAttachment={props => <PrivateAttachment {...props} runtime={runtime} online={view.online} open={download}/>}
@@ -469,7 +480,7 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
       }}
       onDeleteMessage={target => runtime.send({type:"delete",target})}
       onHideMessage={row => runtime.hide(row._id).catch(() => setNotice("Could not hide this message."))}
-      hasOlder={view.older >= 0} loadingPage={view.loading} onLoadOlder={runtime.older}/>
+      hasOlder={view.older >= 0} loadingPage={view.loading} onLoadOlder={runtime.older}/>}
     {preview && <PrivatePreview preview={preview} onClose={closePreview} onSave={() => saveFile({media:preview},preview.blob)} />}
     {forward && <div role="dialog" aria-label="Forward securely" className="motion-dialog flex items-center gap-2 p-3 text-sm">
       {button("Cancel forwarding",<FiX/>,() => setForward(null))}
@@ -479,9 +490,15 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
         for (const row of forward) if (!await forwardRow(row)) break;
       }}>Forward</button>
     </div>}
+    {securing && <div role="status" className="px-4 py-2 text-center text-xs text-ink-600 dark:text-neutral-400">
+      {view.online ? (entry.group ? "Securing the group…" : "Securing this chat…") + " You can type while devices connect." : "Reconnect to finish securing this chat."}
+      {settingUp && view.code && <button type="button" className="ml-2 font-semibold" onClick={runtime.manualApproval}>Other options</button>}
+      {!settingUp && entry.group && entry.creator && <button type="button" className="ml-2 font-semibold" onClick={toggleMembers}>Members</button>}
+      {settingUp && onHistory && <button type="button" className="ml-2 font-semibold" onClick={onHistory}>Older messages</button>}
+    </div>}
     {mismatch ? <button onClick={toggleMembers} className="p-3 text-sm">Review device codes to resume sending</button> :
     !entry.canSend ? <p role="status" className="p-3 text-center text-sm">You cannot send messages in this group.</p> :
-    <InputBox account={owner} typingRoom={entry.fixture ? undefined : entry.source} privateTextOnly privateEmoji privateMedia picker={picker} onSendMedia={sendFiles} currentRoom={entry.name} inputRef={field} clipboard={{}}
+    <InputBox account={owner} typingRoom={entry.fixture || securing ? undefined : entry.source} privateTextOnly privateEmoji privateMedia={!securing} sendDisabled={securing} picker={picker} onSendMedia={sendFiles} currentRoom={entry.name} inputRef={field} clipboard={{}}
       mentionMembers={entry.group ? (source?.memberIds || []).filter(id=>id !== owner && entry.roster.names[id])
         .map(id=>({id,username:entry.roster.names[id],displayName:profiles?.[id]?.displayName,avatar:profiles?.[id]?.avatar})) : []}
       privateDraft={view.draft} onPrivateDraft={changed} onSendMessage={send}
@@ -540,7 +557,7 @@ export default function MlsRoom({activity,directory,entry,onBack,profiles,source
     if (entry.source && view.state === "ready" && !view.verificationFailed && !document.hidden)
       void clearChatNotification(entry.source,owner,{id:"ffffffffffffffffffffffff",timestamp:Date.now()});
   }, [entry.source,owner,view.state,view.verificationFailed]);
-  const showConversation = view.state === "ready" || view.state === "opening";
+  const showConversation = view.state === "ready" || view.state === "opening" || view.state === "setup";
   return <section className="screen-content private-chat-screen h-app flex min-h-0 flex-col bg-[#f2f2f2] text-ink-900 dark:bg-coal dark:text-neutral-100">
     {!showConversation && <header className="safe-t page-gutter flex min-h-14 items-center gap-3 bg-white dark:bg-coal-header">
       <button aria-label="Back to chats" onClick={onBack} className="grid h-11 w-11 place-items-center"><FiArrowLeft size={21}/></button>
@@ -550,10 +567,6 @@ export default function MlsRoom({activity,directory,entry,onBack,profiles,source
     {view.error && <p className="p-2 text-center text-sm" role="alert">{view.error}
       <button className="ml-2 font-semibold" onClick={runtime.retry}>Retry</button></p>}
     {view.state === "verify" && <Verification runtime={runtime} entry={entry} code={view.code} required={view.required} warning={view.warning}/>}
-    {view.state === "setup" && <div className="m-auto max-w-sm space-y-3 p-5 text-center text-sm">
-      <p>{entry.group ? "Waiting for the original members to connect." : "Waiting for "+entry.displayName+" to connect."} Setup continues automatically when the devices are available.</p>
-      <button onClick={runtime.retry} className="p-2 font-semibold">Check again</button>
-    </div>}
     {!showConversation && onHistory && <button className="p-3 text-sm" onClick={onHistory}>Older messages · Read only</button>}
     {view.state === "offline" && <p className="m-auto p-5 text-sm">Reconnect to verify these devices.</p>}
     {entry.canSend && <input hidden type="file" ref={picker.input} onChange={picker.finish} onCancel={picker.finish}/>}

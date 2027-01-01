@@ -97,7 +97,8 @@ function DeviceCheck({ entry, runtime, view, method, onMethod, onBack, checkedAt
       </p>}
       <p className={"text-sm " + muted}>{mismatch ? "Confirm the codes in person before continuing." :
         verified ? "All other device codes match your checks." :
-        "Whisper checked the saved encryption keys. Verify each device with its owner below."}</p>
+        proof.changed ? "Check the new device codes with their owners before sharing sensitive information." :
+        "Encryption starts automatically. For extra assurance, you can compare codes with the other person."}</p>
       {!view.online && <p className={"text-xs " + muted}>Offline · Showing saved device information</p>}
     </section>
     <section className="border-y border-current/10 px-5 py-6">

@@ -1,3 +1,5 @@
+import { maxMembers } from "../mls/roster";
+import { requireMls } from "../lib/useMlsDirectory";
 import { useActions } from "../lib/useActions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import EncryptionStatus from "./EncryptionStatus";
@@ -23,7 +25,7 @@ import GroupIdPill from "./GroupIdPill";
 import AvatarPicker from "./AvatarPicker";
 import Modal, { fieldClass, primaryBtn, ghostBtn } from "./Modal";
 
-function PrivateRoomPage({ verificationFor, roomName, token, viewerId, chatRoom, messages, historyRevision, onChanged, onDeleteRoom, onLeaveRoom, onOpenProfile, onMute, onClearChat, onForward, onHideMessage, initialRoom, detailsRevision, loadDetails }) {
+function PrivateRoomPage({ onMemberAdded, verificationFor, roomName, token, viewerId, chatRoom, messages, historyRevision, onChanged, onDeleteRoom, onLeaveRoom, onOpenProfile, onMute, onClearChat, onForward, onHideMessage, initialRoom, detailsRevision, loadDetails }) {
   const [tab, setTab] = useState("members");
   const [query, setQuery] = useState("");
   useEffect(() => {
@@ -102,11 +104,12 @@ function PrivateRoomPage({ verificationFor, roomName, token, viewerId, chatRoom,
     if (!username.trim()) return;
     return run("member", async () => {
       try {
-        await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/members`, {
+        const result = await apiFetch(`/api/rooms/${encodeURIComponent(roomName)}/members`, {
           method: "POST",
           token,
           body: { username },
         });
+        if (result?.memberId && room.isOwner) onMemberAdded?.(roomName,result.memberId,username.trim().toLowerCase());
         setUsername(current => current === username ? "" : current);
         await load(true);
         onChanged?.();
@@ -124,6 +127,7 @@ function PrivateRoomPage({ verificationFor, roomName, token, viewerId, chatRoom,
     );
 
   const memberCount = room.detailsPending ? room.memberCount : room.members.length;
+  const full = requireMls && memberCount >= maxMembers;
 
   return (
     <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 page-content text-ink-900 dark:bg-coal dark:text-white">
@@ -140,7 +144,7 @@ function PrivateRoomPage({ verificationFor, roomName, token, viewerId, chatRoom,
             {room.isAdmin && <button type="button" aria-label="Edit group details" title="Edit group details" onClick={() => { setProfileDraft({ displayName: room.displayName || room.name, description: room.description || "" }); setEditingProfile(true); }} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 dark:bg-white/5 dark:text-iris-300 dark:hover:bg-white/10"><FiEdit2 size={18} /></button>}
           </div>
           {room.inviteId && <GroupIdPill key={room.inviteId} inviteId={room.inviteId} />}
-          <div className="mt-4 border-t border-fog-200 pt-4 dark:border-white/10"><p className="mb-1.5 text-xs font-medium text-ink-500 dark:text-neutral-400">Description</p><p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200">{room.description || "No group description yet."}</p></div>
+          <div className="mt-4 border-t border-fog-200 pt-4 dark:border-white/10"><p className="mb-1.5 text-xs font-medium text-ink-500 dark:text-neutral-400">About</p><p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200">{room.description || "No group description yet."}</p></div>
           <div className="mt-4 border-t border-fog-200 pt-3 dark:border-white/10">
             <EncryptionRow chat={verificationFor?.(chatRoom)} fallback={<EncryptionStatus room={chatRoom || room || {name:roomName}} />} />
           </div>
@@ -160,7 +164,9 @@ function PrivateRoomPage({ verificationFor, roomName, token, viewerId, chatRoom,
             <FiUsers className="text-iris-600 dark:text-iris-300" />
             <h2 className="font-semibold">Members{memberCount != null && ` (${memberCount})`}</h2>
           </div>
-          {room.isPrivate && room.isAdmin && (
+          {room.isPrivate && room.isAdmin && (full ? (
+            <p className="mt-4 text-sm text-ink-500 dark:text-neutral-400">Group full · {maxMembers} people including the owner</p>
+          ) : (
             <form onSubmit={addMember} className="mt-4 flex gap-2">
               <input
                 value={username}
@@ -177,7 +183,7 @@ function PrivateRoomPage({ verificationFor, roomName, token, viewerId, chatRoom,
                 <FiPlus />
               </button>
             </form>
-          )}
+          ))}
           <div className="mt-3 flex items-center gap-2 rounded-xl border border-fog-200 bg-fog-50 px-3 dark:border-white/10 dark:bg-coal">
             <FiSearch className="shrink-0 text-ink-500" />
             <input aria-label="Search members" placeholder="Search members" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent py-2.5 text-base outline-none sm:text-sm" />
@@ -233,7 +239,7 @@ function PrivateRoomPage({ verificationFor, roomName, token, viewerId, chatRoom,
         </div>
         <div className="space-y-2">
           <label className="block text-sm font-semibold" htmlFor="edit-room-about">About</label>
-          <textarea id="edit-room-about" maxLength={280} disabled={busy} rows={3} value={profileDraft.description} onChange={(event) => setProfileDraft((draft) => ({ ...draft, description: event.target.value }))} className={`${fieldClass} resize-none`} />
+          <textarea id="edit-room-about" placeholder="What's this group for?" maxLength={280} disabled={busy} rows={3} value={profileDraft.description} onChange={(event) => setProfileDraft((draft) => ({ ...draft, description: event.target.value }))} className={`${fieldClass} resize-none`} />
         </div>
         <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setEditingProfile(false)} className={ghostBtn}>Cancel</button><button type="submit" disabled={busy || !profileDraft.displayName.trim()} className={`${primaryBtn} px-4 py-2`}>{busy ? "Saving…" : "Save"}</button></div>
       </form></Modal>}

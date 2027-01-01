@@ -39,6 +39,14 @@ test("verification is bound to the current device, epoch, roster, transport and 
   assert.equal(conversationEncryption(room,{state:"setup"}),"initializing");
 });
 
+test("a group waits for the actual MLS membership, including membership changes", () => {
+  const group = {...room,group:{members:["a","b","c"]}};
+  assert.equal(conversationEncryption(group,view),"initializing");
+  assert.equal(conversationEncryption(group,{...view,state:"opening"},{profile:true}),"initializing");
+  assert.equal(conversationEncryption(group,{...view,members:["a","b","d"],pins:{...view.pins,d:"D"}}),"initializing");
+  assert.equal(conversationEncryption(group,{...view,members:["a","b","c"],pins:{...view.pins,c:"C"}}),"verified");
+});
+
 test("a profile may show a saved session after leaving the chat without enabling sends", () => {
   const closed = {...view,state:"opening"};
   const status = patch => conversationEncryption(room,{...closed,...patch},{profile:true});
@@ -51,7 +59,7 @@ test("a profile may show a saved session after leaving the chat without enabling
   assert.equal(status({verificationFailed:true}),"unavailable");
 });
 
-test("only a verified chat renders the encrypted badge and legacy warning is scoped to mixed history", () => {
+test("only verified chats show verified status and legacy warnings are scoped to mixed history", () => {
   const bundle = buildSync({
     entryPoints: [fileURLToPath(new URL("../src/utility/EncryptionStatus.jsx",import.meta.url))],
     bundle:true, platform:"node", packages:"external", jsx:"automatic", format:"cjs", write:false,
@@ -59,14 +67,14 @@ test("only a verified chat renders the encrypted badge and legacy warning is sco
   const compiled = {};
   new Function("module","require",bundle.outputFiles[0].text)(compiled,createRequire(import.meta.url));
   const render = props => renderToStaticMarkup(createElement(compiled.exports.default,props));
-  assert.match(render({room,view,compact:true}),/data-mls-verified/);
+  assert.match(render({room,view}),/data-encryption="verified"/);
   assert.match(render({room,view}),/Messages and media are end-to-end encrypted/);
   assert.doesNotMatch(render({room,view}),/Older messages/);
   assert.match(render({room:{...room,hasLegacyHistory:true},view}),/Older messages/);
   for (const state of ["opening","verify","error"]) {
-    const markup = render({room,view:{...view,state},compact:true});
+    const markup = render({room,view:{...view,state}});
     assert.ok(markup.includes(encryptionText[conversationEncryption(room,{state})]));
-    assert.doesNotMatch(markup,/data-mls-verified/);
+    assert.doesNotMatch(markup,/data-encryption="verified"|Messages and media are end-to-end encrypted/);
   }
   assert.match(render({room:{name:"ordinary"}}),/readable by the server/);
   assert.match(render({account:{}}),/currently inactive/);

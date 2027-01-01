@@ -32,7 +32,7 @@ export default function useComposerSurface(composer, input, mobile, enabled = tr
   }, []);
   const update = useCallback((mode, panel, motion, tab = 0, search = false, expanded) => {
     const previous = current.current;
-    const tall = mode === "emoji" && Boolean(expanded ?? previous.tall);
+    const tall = custom(mode) && (expanded ?? (mode === previous.mode && Boolean(previous.tall)));
     if (mode === previous.mode && panel === previous.panel && motion === previous.motion &&
         tab === previous.tab && search === previous.search && tall === previous.tall) return;
     if (mode !== previous.mode || search !== previous.search || tall !== previous.tall) holdTimeline();
@@ -97,7 +97,7 @@ export default function useComposerSurface(composer, input, mobile, enabled = tr
     });
     const offset = layout.offset + "px";
     const size = (m.overlay && !searching && reserved ? Math.min(available - 64, reserved) : layout.content) + "px";
-    const tallSize = Math.round(Math.min(m.resting * .71, m.resting - 172)) + "px";
+    const tallSize = Math.round(Math.min(m.resting * (panel === "attachments" ? .82 : .71), m.resting - 150)) + "px";
     if (node.style.getPropertyValue("--picker-max") !== tallSize) node.style.setProperty("--picker-max", tallSize);
     const compact = String(layout.compact || layout.content < 225);
     if (node.style.getPropertyValue("--panel-offset") !== offset) node.style.setProperty("--panel-offset", offset);
@@ -134,7 +134,7 @@ export default function useComposerSurface(composer, input, mobile, enabled = tr
   const switchTab = (tab) => update("emoji", "emoji", "follow", tab);
   const resizePicker = useCallback(tall => {
     const state = current.current;
-    if (state.mode === "emoji" && !state.search) update("emoji", "emoji", "snap", state.tab, false, tall);
+    if (custom(state.mode) && !state.search) update(state.mode, state.mode, "snap", state.tab, false, tall);
   }, [update]);
 
   const exitSearch = useCallback(() => {

@@ -1,5 +1,40 @@
 # Whisper upgrade roadmap
 
+## Android 2.2.0 (40) · release preparation
+
+Build 40 uses the existing production app ID, Firebase project and Render origin. The backend supports the previous recipient's public identity lookup during rollout. A build 39 style request and a build 40 style request were exercised with the local relay. Actual mixed APKs still need testing. Update all participants before using larger groups or new introductions. Keep the existing update advertisement until the signed APK has been tested, uploaded and its downloaded SHA-256 verified. Use `backend/releases/whisper-2.2.0.apk` and the corresponding `/downloads/whisper-2.2.0.apk` path.
+
+## MLS hardening and simultaneous setup · local only
+
+The existing MLS transport now handles simultaneous direct requests, atomic one-time package consumption, remembered device identities, periodic device key updates and a restrictive release Content Security Policy. See WHISPER_SECURITY.md for trust assumptions and retry rules.
+
+Changed paths include backend/controllers/roomController.js, backend/mls/{relay,keyPackages,wire}.mjs, frontend/src/mls/{device,identity,runtime,wire}.js, frontend/src/lib/{mlsSession,firebaseAuth}.js, frontend/index.html and frontend/vite.config.js. Regression coverage lives in frontend/tests/mls/{release,releaseBrowser,releaseClient,twoWay,releasePolicy}.mjs and the mlsIdentity and themeStartup unit tests.
+
+Local verification using Node 24, a disposable MongoDB replica set, Firebase Auth emulator and Edge
+
+- 92/92 focused Node tests passed across frontend tests, MLS phase 4 and backend room management.
+- From frontend, `node tests/mls/release.mjs --browser --capacity` passed. Coverage included concurrent requests and Welcome retries, invalid Welcome and cross-room package reuse rejection, an artificially overdue refresh, old-client capability gating, a queued reply across refresh, two-way ciphertext inspection, browser media recovery, reconnect, code mismatch, five browser members and delivery to 24 recipients in a 25-client group using in-memory stores.
+- Lint, MLS release build, release marker checks, Android sync and `node tests/mls/releasePolicy.mjs` passed. The policy test intercepts network requests and uses mobile emulation. It checks login rendering, theme, the real built encryption worker, blocked inline script and blocked connection.
+- Offline debug Java compilation and 3/3 JVM tests passed, including two MLS vault scope tests. Vite reported a large chat chunk. There were also deprecation and test-bundler warnings.
+
+Rollout requires coordinated backend and app updates after independent review. The relay adds a unique sparse index on mls_setup.initKey, public package metadata, mls_endpoints.refreshV1, the room identities endpoint and a refresh Commit operation. No new environment variables, protocol library, version change, APK or live data migration. Keep the existing directKey unique index. Avoid a mixed-client setup window. Build 39 recipients read public signing credentials from the original signed frames. Build 40 recipients use the identities endpoint. Updates only begin after every current endpoint advertises support. Do not downgrade clients after the first refresh Commit. Preserve database and device state.
+
+Before publishing, check delayed or expired initial enrollment, client replacements, mixed-version upgrades and rollback, real sign-in and push, and a signed update on physical phones. Expired unused packages fail closed and may require enrollment recovery. Release policy permits the configured Whisper service for APK downloads. Review any additional download host, Firebase challenge provider or OAuth provider before use. No live deployment or physical-phone verification was performed.
+
+## 25-person private groups · local only
+
+The owner counts toward the limit. Deploy the updated backend first and update all apps before expanding beyond eight people. Older builds may reject larger rosters. No new environment variables or database migration. Changes cover the room controller, MLS limits, relay, roster and wire validation, client device and runtime, PrivateRoomPage and capacity tests. Recovery now omits undefined captions when collecting text history.
+
+The local release test with --capacity --browser --groups-only passed using disposable MongoDB and Firebase Auth emulator accounts. An invitation and a password join raced for the last slot. Only one succeeded, both paths rejected the 26th account, and that account could not read the package list. All 24 recipients authenticated the sender's message in the 25-client test using in-memory client stores. Five browser contexts also passed automatic addition and reload tests. All 91 focused tests, frontend lint, MLS-only production build and Android sync passed. Vite warned about large chunks. The 100-device limit was checked in roster tests only. Physical Android load and mixed-version rollout remain untested.
+
+## Automatic personal and group connections · local only
+
+Accepting a request and adding an accepted contact as the group owner start encryption automatically on eligible primary devices. Users can draft while waiting and compare codes from the contact or group profile if desired. The owner’s pending Add action survives a directory refresh or app restart. A changed identity, linked device, missing direct channel or unrecorded older invitation can still require attention.
+
+Update the backend first, then update all participating apps. No new environment variables or migration. The MLS directory now signals group setup and includes the current accounts. Group additions notify connected clients. The relay accepts quiet direct MLS events for public code exchange. Existing pending additions can be approved by the owner from Members using Connect via personal chat. No action is required for normal original-member enrollment. Members must connect at least once. Offline or missing keys can delay sending.
+
+Changed the room controller, MLS relay, Chat, PrivateRoomPage, mlsSession, MLS runtime, device and groupSetup, MlsRoom, VerifyEncryption, composer, encryption status and related tests. Local verification used tests/mls/release.mjs --browser with disposable MongoDB, Firebase Auth emulator and Edge. Four accepted personal chats, original group setup, two offline additions across an owner reload, five-account delivery, earlier history isolation, mismatch blocking, recovery, media and receipts passed. Composer opening and notice tests passed for direct and group drafts, disabled early sending and message anchoring. All 83 unit and room-management tests, lint, the MLS-only production web build and Capacitor Android sync passed. Vite reported large chunks. Physical phones, mixed-version rollout, live delivery and independent security review remain outstanding.
+
 ## Post-build 37 chat fixes · local only
 
 The operator reports that main messaging is live. The checks below for build 37 are historical. Ship the updated backend before distributing the next signed client. No new environment variables or data migration are needed.

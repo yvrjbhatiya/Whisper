@@ -5,8 +5,9 @@ import { historyPage, privateTimeline } from "../lib/mlsTimeline.js";
 import { messageLabel } from "../lib/messageLabel.js";
 import { API_URL } from "../lib/config.js";
 import { nativeStage } from "../lib/mlsPlatform.js";
+import { groupSetup, directChannel, memberAdded } from "./groupSetup.js";
 import { device } from "./device.js";
-import { validDevice, accountOf } from "./roster.js";
+import { validDevice, accountOf, maxMembers } from "./roster.js";
 
 const fixture = import.meta.env.MODE === "mls-stage";
 function parse(data, owner) {
@@ -17,12 +18,15 @@ function parse(data, owner) {
   if (!Array.isArray(known) || new Set(known).size !== known.length || known.length > (fixture ? 8 : 100) ||
       !known.includes(owner) || known.some(id => !validDevice(id) || id.length !== 24) ||
       !Array.isArray(initial) || initial.some((id,i) => id !== known[i]) ||
-      (data.group ? initial.length < 2 : initial.length !== 2) || !initial.includes(data.peer) ||
+      (data.group ? initial.length < 2 || initial.length > maxMembers : initial.length !== 2) || !initial.includes(data.peer) ||
       !validDevice(device) || accountOf(device) !== owner || admin !== initial[0] ||
       data.creator !== (device === admin)) throw new Error("Invalid roster");
   const names = !fixture ? data.names : Object.fromEntries(known.map((id,i) => [id,["Alice","Bob","Charlie","Diana","Evan","Finn","Gia","Hana"][i]]));
   const roster = {initial,known,device,admin,names,joining:!initial.includes(device)};
-  const group = data.group ? {admin,names,others:initial.filter(id => id !== device)} : null;
+  if (data.members && (!Array.isArray(data.members) || data.members.length > maxMembers ||
+      new Set(data.members).size !== data.members.length || !data.members.every(id=>known.includes(id)) ||
+      !data.members.includes(owner) || !data.members.includes(admin))) throw new Error("Invalid group members");
+  const group = data.group ? {admin,names,members:data.members,others:initial.filter(id => id !== device)} : null;
   return {owner:data.owner, session:data.session, rows:[{
     name:data.room, source:data.source, session:data.session, fixture, autoSetup:!fixture || data.autoSetup === true,
     canSend:fixture || data.canSend === true,
@@ -39,6 +43,7 @@ export function startSession(options) {
       const all = method => Promise.allSettled(Array.from(clients.values(),client=>client[method]()));
       return {
         room:name=>clients.get(name),
+        memberAdded:(...args)=>memberAdded(directory,...args),
         resume:()=>all("resume"), pause:()=>all("pause"), resumeOffline:()=>all("resumeOffline"), end:()=>all("end"),
       };
     }});
@@ -61,7 +66,9 @@ function runtime(directory,report,deny,token,entry) {
   const me = directory.owner;
   let session, controller, opening, current = false, ended = false, status = "";
   let watchdog, displaying, setupTimer, viewRevision = 0;
-  const automatic = entry.autoSetup && !entry.roster.joining;
+  const active = client => Boolean(client && session === client && !ended && directory.authorized && !document.hidden);
+  const groups = groupSetup(directory,entry,()=>snapshot,active);
+  const automatic = entry.autoSetup && (!entry.roster.joining || Boolean(groups.join));
   let setupDelay = 1200, viewingLatest = true;
   function stopWatch() {
     clearTimeout(setupTimer);
@@ -92,6 +99,7 @@ function runtime(directory,report,deny,token,entry) {
     listeners.forEach(listener => listener());
   };
   function pause() {
+    groups.stop();
     stopWatch();
     session?.offline();
     patch({online:false});
@@ -100,6 +108,7 @@ function runtime(directory,report,deny,token,entry) {
     latestHint = undefined;
     viewRevision++;
     stopWatch();
+    groups.stop();
     controller?.abort();
     session = opening = displaying = null;
     patch({state:"opening",rows:[],draft:"",code:null,online:false,pins:null,verifiedSession:null,verificationFailed:false,candidates:[],required:null,warning:""});
@@ -142,6 +151,10 @@ function runtime(directory,report,deny,token,entry) {
       origin:fixture ? (nativeStage ? "http://127.0.0.1:5000" : location.origin) : API_URL,
       getToken:() => currentSessionToken(token.current),
       adapter:{...timeline,arrival,
+        checkIdentity:fixture ? undefined : pins=>directory.checkIdentity(entry,pins),
+        introduction:room=>{
+          if (!signal.aborted) directory.runtime.room(room)?.setup();
+        },
         receipts(receipts) { if (!signal.aborted) patch({receipts}); },
         progress(id,percent) {
           if (signal.aborted || !current) return;
@@ -162,6 +175,7 @@ function runtime(directory,report,deny,token,entry) {
         members:(pins,verifiedSession) => {
           if (!signal.aborted) patch({members:Object.keys(pins),pins,verifiedSession,
             ...(snapshot.verifiedSession?.epoch !== verifiedSession.epoch && {candidates:[],warning:""})});
+          if (!signal.aborted && !verifiedSession.rotating) groups.refresh(session);
         },
         unsupported:() => patch({warning:"An unsupported encrypted message was retained on this device."}),
         conflict:() => patch({warning:"A new message arrived. Check the member list and retry this change."}),
@@ -196,24 +210,49 @@ function runtime(directory,report,deny,token,entry) {
     return task;
   }
 
+  function resumeInvitations() {
+    if (!entry.isDirect || fixture || ended) return;
+    for (const row of directory.rows) {
+      if (!row.group?.members?.includes(entry.peer)) continue;
+      const invited = row.creator ? !row.roster.initial.includes(entry.peer) :
+        row.roster.joining && row.roster.admin === entry.peer;
+      if (invited) directory.runtime.room(row.name)?.setup();
+    }
+  }
+
   async function setup(link) {
-    if (link.saved || !automatic || ended || !directory.authorized || document.hidden) return;
+    if (link.saved || !automatic || !active(link.client)) return;
     if (link.settingUp) return link.settingUp;
-    link.settingUp = link.client.setup().then(async ready => {
+    link.settingUp = (groups.join ? groups.join(link) : link.client.setup()).then(async ready => {
       if (!ready || link.client !== session) return;
       link.saved = true;
       await link.client.local(link.timeline.unread);
-    }).finally(() => { link.settingUp = null; });
+      resumeInvitations();
+    }).finally(() => {
+      link.settingUp = null;
+      if (link.retrySetup && !link.saved && active(link.client)) { link.retrySetup = false; setupHint(); }
+    });
     return link.settingUp;
   }
 
   function setupHint() {
     if (!automatic || ended || !directory.authorized || document.hidden) return;
-    if (current) {
-      if (snapshot.state === "setup") void display();
-    } else {
-      void connect().then(setup).catch(() => {});
-    }
+    void connect().then(async link => {
+      if (!active(link.client)) return;
+      if (link.settingUp) {
+        link.retrySetup = true;
+        return;
+      }
+      if (link.saved) { groups.refresh(link.client); return; }
+      await setup(link);
+      if (!active(link.client)) return;
+      if (link.saved && current && snapshot.state !== "ready") void display();
+      else if (!link.saved && !current && setupDelay <= 9600) {
+        clearTimeout(setupTimer);
+        setupTimer = setTimeout(setupHint,setupDelay);
+        setupDelay *= 2;
+      }
+    }).catch(()=>{ /* Opening the room surfaces enrollment failures. */ });
   }
 
   async function showHistory(revision) {
@@ -229,7 +268,11 @@ function runtime(directory,report,deny,token,entry) {
         await setup(link);
         if (!valid()) return;
         if (!link.saved) {
-          patch({state:"setup",error:""});
+          if (snapshot.state !== "setup") {
+            const draft = await client.local(db=>db.read(":draft"));
+            if (!valid()) return;
+            patch({state:"setup",error:"",code:link.code,draft:draft?.text || ""});
+          }
           if (directory.authorized && !document.hidden) {
             setupTimer = setTimeout(() => { if (valid() && !document.hidden) void display(); },setupDelay);
             setupDelay = Math.min(30000,setupDelay*2);
@@ -263,6 +306,28 @@ function runtime(directory,report,deny,token,entry) {
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     arrivalHandler,
     setup:setupHint,
+    async codes(room,pins,approve=false) {
+      if (!entry.isDirect || ended || !directory.authorized || document.hidden) return null;
+      const link = await connect();
+      if (link.saved && active(link.client)) return link.client.groupCodes(room,pins,approve);
+      return null;
+    },
+    canInvite:id=>Boolean(entry.creator && entry.group?.members?.includes(id) &&
+      !entry.roster.initial.includes(id) && directChannel(directory,id)),
+    async approveContact(id) {
+      if (!entry.group || !entry.creator || !entry.group.members?.includes(id) ||
+          entry.roster.initial.includes(id) || ended || !directory.authorized || document.hidden) return false;
+      await connect();
+      if (!active(session)) return false;
+      const dm = directChannel(directory,id);
+      if (!dm || !await dm.codes(entry.name,undefined,true)) {
+        patch({warning:"Open the personal chat and check the device before inviting this member."});
+        return false;
+      }
+      patch({warning:""});
+      groups.refresh(session);
+      return true;
+    },
     hint(id) {
       if (id && session?.sentHere(id)) return;
       if (id) arrival(id);
@@ -304,10 +369,15 @@ function runtime(directory,report,deny,token,entry) {
     async resume() {
       if (ended || !entry) return;
       const catchUp = !fixture && session && snapshot.online;
-      if (!session) await connect();
-      if (ended || !directory.authorized) return;
-      session?.online();
+      const link = await connect();
+      if (!active(link.client)) return;
+      link.client.online();
       if (catchUp) session?.wake();
+      // The creator may have published the Welcome while we were offline.
+      // That room is no longer pending on the server, but our enrollment is.
+      if (groups.join || (automatic && !fixture && !link.saved && !link.settingUp &&
+          await link.client.local(db=>db.read(":enrollment")))) setupHint();
+      else groups.refresh(session);
       watch();
       if (!snapshot.online) patch({online:true});
       if (current && ["opening","offline","error","setup"].includes(snapshot.state)) void display();
@@ -328,10 +398,12 @@ function runtime(directory,report,deny,token,entry) {
       if (!session || ended || snapshot.verificationFailed || !hasVerifiedSession(entry,snapshot) ||
           snapshot.verifiedSession.rotating || (proof ? proof !== snapshot.verifiedSession : !current || snapshot.state !== "ready"))
         throw new Error("Room unavailable");
-      return session.compare(member,code,{epoch:snapshot.verifiedSession.epoch,pin:snapshot.pins[member]});
+      const match = await session.compare(member,code,{epoch:snapshot.verifiedSession.epoch,pin:snapshot.pins[member]});
+      if (match) resumeInvitations();
+      return match;
     },
     async verify(pin) {
-      if (automatic) return;
+      if (automatic && !groups.join) return;
       const attempt = opening;
       try {
         const link = await attempt;
@@ -344,6 +416,11 @@ function runtime(directory,report,deny,token,entry) {
         suspend();
         patch({state:"error",error:"Verification failed. Check the code and confirm the other device has finished setup."});
       }
+    },
+    manualApproval() {
+      if (!groups.join || !current || snapshot.state !== "setup" || !snapshot.code) return;
+      clearTimeout(setupTimer);
+      patch({state:"verify"});
     },
     async admission() {
       const client = session;
@@ -431,7 +508,7 @@ function runtime(directory,report,deny,token,entry) {
       if (initial) arrival(id);
       if (initial) patch({rows:snapshot.rows.concat({_id:id,clientMessageId:id,userId:me,user:"You",
         text:action.type === "sticker" ? "Sticker" : action.text,stickerId:action.stickerId,
-        giphyCredit:action.giphyCredit,caption:action.caption,timestamp:Date.now(),pendingState:"pending",forwarded:action.forwarded,
+        giphyCredit:action.giphyCredit,gifRatio:action.gifRatio,caption:action.caption,timestamp:Date.now(),pendingState:"pending",forwarded:action.forwarded,
         replyTo:action.reply && {id:action.reply}})});
       try {
         await session.send(JSON.stringify({...action,version:1}),id);

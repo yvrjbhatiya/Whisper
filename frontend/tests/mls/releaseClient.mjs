@@ -63,15 +63,25 @@ export async function exerciseClient({users,room,url,db,marker}) {
     const a=await install(users[0]),b=await install(users[1]);
     a.client.online(); b.client.online();
     if (users[0].dir.rows.find(row=>row.room===room).group) {
-      const c=await install(users[2]);
-      c.client.online();
-      assert.equal(await b.client.setup(),false);
-      assert.equal(await a.client.setup(),false);
-      assert.equal(await c.client.setup(),false);
+      const recipients=[b,...await Promise.all(users.slice(2).map(install))];
+      for (const peer of recipients) peer.client.online();
+      // All recipients publish a package before the creator connects.
+      await Promise.all(recipients.map(async peer=>assert.equal(await peer.client.setup(),false)));
       assert.equal(await a.client.setup(),true);
-      assert.equal(await b.client.setup(),true);
-      assert.equal(await c.client.setup(),true);
-      console.log("PASS automatic three-device group enrollment without code entry");
+      await Promise.all(recipients.map(async peer=>assert.equal(await peer.client.setup(),true)));
+      const id=randomUUID();
+      await a.client.send(JSON.stringify({type:"text",version:1,text:marker}),id);
+      await until(async()=>await db.collection("mls_events").countDocuments({room,id})===1);
+      const event=await db.collection("mls_events").findOne({room,id});
+      assert.ok(!JSON.stringify(event).includes(marker));
+      for (const recipient of recipients) {
+        recipient.client.wake();
+        await until(()=>recipient.client.local(async store=>{
+          const row=(await store.read(":row:"+id))?.row;
+          return row?.authenticated && row.text===marker;
+        }));
+      }
+      console.log(`PASS automatic ${users.length}-device group setup and authenticated delivery to all ${recipients.length} peers, no plaintext marker in stored event`);
       return;
     }
     const alice=await a.client.register(),bob=await b.client.register();
@@ -91,6 +101,33 @@ export async function exerciseClient({users,room,url,db,marker}) {
     await until(()=>b.client.local(async store=>(await store.read(":row:"+id))?.row.text===marker));
     await until(()=>reopened.client.local(async store=>(await store.load()).length===0));
     assert.equal(await db.collection("mls_events").countDocuments({room}),1);
+    const stateOf=client=>client.local(store=>store.read(":state"));
+    await until(async()=>await db.collection("mls_endpoints").countDocuments({room,refreshV1:true})===2);
+    b.client.offline();
+    const capabilities=async (user,support)=>{
+      const endpoint=url+"/"+room+"/events?receipts=1"+(support ? "&refresh=1" : "");
+      const response=await fetchLocal(endpoint,{headers:{Authorization:"Bearer "+user.token}});
+      assert.equal(response.status,200);
+      return (await response.json()).refresh;
+    };
+    assert.equal(await capabilities(users[1],false),undefined);
+    assert.equal(await capabilities(users[0],true),undefined);
+    assert.equal(await capabilities(users[1],true),true);
+    const reply=randomUUID();
+    await b.client.send(JSON.stringify({type:"text",version:1,text:marker+" refreshed"}),reply);
+    const before=await stateOf(reopened.client);
+    await reopened.client.local(async store=>store.save({...await store.read(":state"),refreshedAt:1}));
+    reopened.client.wake();
+    await until(async()=>(await stateOf(reopened.client)).epoch===2);
+    b.client.online();
+    await until(async()=>(await stateOf(b.client)).epoch===2);
+    assert.deepEqual((await stateOf(reopened.client)).pins,before.pins);
+    assert.deepEqual((await stateOf(reopened.client)).trust,before.trust);
+    await until(async()=>await db.collection("mls_events").countDocuments({room,id:reply})===1);
+    reopened.client.wake();
+    await until(()=>reopened.client.local(async store=>(await store.read(":row:"+reply))?.row.text===marker+" refreshed"));
+    assert.equal(await db.collection("mls_events").countDocuments({room,operation:"refresh"}),1);
+    console.log("PASS automatic key refresh, stable verification and post-refresh reply");
     console.log("PASS production client adapter, verified DM, in-memory offline queue reopen, delivery, acknowledgement");
   } finally {
     active.forEach(c=>c.abort());

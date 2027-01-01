@@ -5,7 +5,7 @@ import {
   processKeyPackage, processMessage, protocolVersions, wireformats, zeroOutUint8Array,
   privateKeyPackageEncoder, privateKeyPackageDecoder, defaultProposalTypes,
 } from "ts-mls";
-import { accountOf, changeRoster, validDevice } from "./roster.js";
+import { accountOf, changeRoster, validDevice, maxDevices, maxMembers, devicesPerAccount } from "./roster.js";
 import { InvalidAction } from "../lib/mlsTimeline.js";
 import { mediaTransport } from "./media.js";
 import { io } from "socket.io-client";
@@ -16,6 +16,9 @@ const fixture = import.meta.env.MODE === "mls-stage" || import.meta.env.MODE ===
 const native = location.origin === "https://localhost" && window.Capacitor?.getPlatform() === "android";
 if (!isSecureContext || !navigator.locks || (fixture ? !native && location.hostname !== "127.0.0.1" : location.protocol !== "https:")) throw new Error("Unsupported origin");
 
+// Refresh on an authenticated sync, without a background timer or delaying
+// an already queued send. Each device maintains its own refresh deadline.
+const refreshInterval = 7 * 24 * 60 * 60 * 1000;
 const suite = getCiphersuiteImpl(suiteName);
 const encodeState = state => {
   const bytes = encode(clientStateEncoder, state);
@@ -105,22 +108,45 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
   }
 
   function verify(state, ctx, epoch) {
-    const count = Object.keys(ctx.pins).length;
+    const devices = Object.keys(ctx.pins);
+    const count = devices.length;
+    const accounts = new Map();
+    for (const id of devices) {
+      const account = accountOf(id);
+      accounts.set(account,(accounts.get(account) || 0) + 1);
+      if (accounts.get(account) > devicesPerAccount) throw new Error("Too many devices");
+    }
     const roster = getGroupMembers(state);
     if (text(state.groupContext.groupId) !== room || state.groupContext.epoch !== BigInt(epoch) ||
-        count < 2 || count > 12 || new Set(Object.values(ctx.pins)).size !== count || roster.length !== count || new Set(roster.map(identity)).size !== count || identity(getOwnLeafNode(state)) !== me ||
+        accounts.size < 2 || accounts.size > (group ? maxMembers : 2) || count > maxDevices ||
+        new Set(Object.values(ctx.pins)).size !== count || roster.length !== count || new Set(roster.map(identity)).size !== count || identity(getOwnLeafNode(state)) !== me ||
         !roster.every(ctx.trusted)) throw new Error("Incorrect verified roster");
   }
 
   let trust = {};
-  function changedRoster(previous,pins) {
+  function changedRoster(previous,pins,priorPins) {
     const mismatch = Object.fromEntries(Object.keys(previous?.mismatch || {}).filter(id => pins[id]).map(id => [id,true]));
+    // Adding an account to a group does not change existing device keys.
+    // Keep actual device-change warnings and previous mismatches intact.
+    const added = Object.keys(pins).filter(id=>!priorPins[id]);
+    if (group && added.length === 1 && added[0] === accountOf(added[0]) &&
+        Object.entries(priorPins).every(([id,pin])=>pins[id] === pin && accountOf(id) !== added[0]))
+      return {...previous,mismatch};
     return {checked:{},changed:true,mismatch};
   }
   function reportVerified(pins,epoch,rotating = false) {
     if (!adapter || signal.aborted) return;
     adapter.members(pins, {room,device:me,epoch,rotating,...trust,
       encryptedOnly:Boolean(media && typeof media.seal === "function" && typeof media.download === "function" && typeof Worker !== "undefined")});
+  }
+
+  let checkedPins;
+  async function checkIdentity(pins) {
+    if (!adapter?.checkIdentity) return;
+    const key = JSON.stringify(pins);
+    if (key === checkedPins) return;
+    await adapter.checkIdentity(pins);
+    checkedPins = key;
   }
 
   async function enroll() {
@@ -170,7 +196,8 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     }
     const epoch = admission?.epoch || 1;
     verify(state,ctx,epoch);
-    const saved = {id:":state", pins, admin, epoch, state:encodeState(state), cursor:admission?.cursor || "", order:0, welcome};
+    await checkIdentity(pins);
+    const saved = {id:":state", pins, admin, epoch, refreshedAt:Date.now(), state:encodeState(state), cursor:admission?.cursor || "", order:0, welcome};
     trust = saved.trust = {checked:packages ? {} : pins};
     await db.commit([saved],[":enrollment",":first-use"]);
     keys = null;
@@ -196,18 +223,48 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     }
     if (!keys) {
       const own = await enroll();
-      try { await request("package",own.wire); }
+      try { await request(fixture ? "package" : "package?identities=1",own.wire); }
       catch (error) { keys = null; throw error; }
     }
     const first = await db.read(":first-use") || {id:":first-use",pins:{}};
     const packages = {};
-    for (const member of others) {
-      let bundle;
-      try { bundle = await request("package?member="+member); }
-      catch (error) {
-        if (error.status === 404) return false;
+    // Only the creator needs a KeyPackage. Late recipients can still check
+    // public credentials after the relay has retired the invitation packages.
+    if (!fixture && me !== admin) {
+      const {pins} = await request("identities");
+      for (const member of others) {
+        const pin=pins?.[member];
+        if (!pin) continue;
+        if (typeof pin !== "string" || pin.length>160 || first.pins[member] && first.pins[member]!==pin)
+          throw Object.assign(new Error("Device identity changed"),{status:409});
+        if (!first.pins[member]) {
+          first.pins[member]=pin;
+          await db.save(first);
+        }
+      }
+      if (others.some(member=>!pins?.[member])) return false;
+      try {
+        await establish(group ? first.pins : first.pins[peer],false,undefined,packages);
+        return true;
+      } catch (error) {
+        if (error.status===404) return false;
         throw error;
       }
+    }
+    // One directory read per device for large groups, including partial retries.
+    // Each package still passes the same per-member checks below.
+    const batch = group && !fixture && participants.length > 8 ? (await request("packages")).packages : null;
+    const bundles = await Promise.all(others.map(async member => {
+      if (batch) return batch[member] ? {wire:batch[member]} : null;
+      try { return await request("package?member="+member); }
+      catch (error) {
+        if (error.status === 404) return null;
+        throw error;
+      }
+    }));
+    for (const [i,member] of others.entries()) {
+      const bundle = bundles[i];
+      if (!bundle) continue;
       const leaf = readFrame(bundle.wire,wireformats.mls_key_package).keyPackage.leafNode;
       const pin = bytesToBase64(leaf.signaturePublicKey);
       if (identity(leaf) !== member || (first.pins[member] && first.pins[member] !== pin))
@@ -218,6 +275,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       }
       packages[member] = bundle.wire;
     }
+    if (bundles.includes(null)) return false;
     try {
       await establish(group ? first.pins : first.pins[peer],me === admin,undefined,packages);
       return true;
@@ -234,6 +292,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       const ctx = context(saved.pins);
       const state = decodeState(saved.state);
       verify(state,ctx,saved.epoch);
+      await checkIdentity(saved.pins);
       return {saved,ctx,state};
     } catch (error) {
       adapter?.invalidState?.();
@@ -242,6 +301,10 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
   }
 
   function transition(pins,actor,target,operation,wire) {
+    if (operation==="refresh") {
+      if (actor!==target || !pins[actor] || wire) throw new Error("Invalid key update");
+      return {removed:[],pins};
+    }
     const {removed} = changeRoster({devices:Object.keys(pins),actor,target,operation,admin,group});
     const next = {...pins};
     for (const id of removed) delete next[id];
@@ -258,8 +321,11 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
   async function changeMembership(operation,target,code) {
     requireOnline();
     const {saved,state} = await load();
+    if (verificationFailed || Object.keys(saved.trust?.mismatch || {}).length) throw new Error("Identity mismatch");
     if (saved.rotation || (await db.load()).length) throw new Error("Pending operation");
     const addition = operation === "add";
+    const refresh = operation === "refresh";
+    if (refresh && (fixture || target!==me)) throw new Error("Invalid refresh");
     const bundle = addition && (await request("package?member="+encodeURIComponent(target))).wire;
     const {removed,pins,packageToAdd} = transition(saved.pins,me,target,operation,bundle);
     const ctx = context({...saved.pins,...pins});
@@ -275,7 +341,8 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       }
     }
     const id = crypto.randomUUID();
-    const result = await createCommit({context:ctx,state,authenticatedData:utf8(id),extraProposals,ratchetTreeExtension:addition});
+    const result = await createCommit({context:ctx,state,authenticatedData:utf8(id),extraProposals,ratchetTreeExtension:addition,
+      ...(refresh && {leafNodePatch:{}})});
     verify(result.newState,context(pins),saved.epoch+1);
     const wire = pack(result.commit);
     validateFrame(operation,wire,room,me,id,{epoch:saved.epoch});
@@ -298,16 +365,41 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       verify(decodeState(rejected),context(saved.pins),saved.epoch);
       await db.save(saved);
       reportVerified(saved.pins, saved.epoch);
-      adapter.conflict();
+      // Another device can win the epoch or lose its session mid-sync.
+      // Process its changes first and defer our refresh to a later sync.
+      if (payload.operation === "refresh") refreshRetryAt = Date.now() + 60000;
+      else adapter.conflict();
       return;
     }
     verify(decodeState(next),context(pins),saved.epoch + 1);
-    trust = changedRoster(saved.trust,pins);
-    await db.save({...saved,pins,trust,state:next,epoch:saved.epoch+1});
+    await checkIdentity(pins);
+    if (payload.operation === "refresh") {
+      saved.refreshedAt = Date.now();
+      trust = saved.trust || {};
+    } else {
+      saved.membershipEpoch = saved.epoch + 1;
+      trust = changedRoster(saved.trust,pins,saved.pins);
+    }
+    // Retain the exact public roster at admission for an offline invitee.
+    const records = [{...saved,pins,trust,state:next,epoch:saved.epoch+1}];
+    if (group && payload.operation === "add" && payload.target === accountOf(payload.target))
+      records.push({id:":admitted:"+payload.target,pins,epoch:saved.epoch+1});
+    await db.commit(records);
     reportVerified(pins, saved.epoch + 1);
   }
 
-  async function enqueue(body, id = crypto.randomUUID(), upload) {
+  // Public group codes travel as application data in an existing authenticated
+  // one-to-one channel. They never appear in the timeline, previews or pushes.
+  function originalPair(saved) {
+    return !fixture && !group && me === accountOf(me) && peer === accountOf(peer) &&
+      Object.keys(saved.pins).length === 2 && Boolean(saved.pins[me] && saved.pins[peer]);
+  }
+  function directReady(saved) {
+    return originalPair(saved) && !verificationFailed && !saved.rotation &&
+      !saved.trust?.changed && !Object.keys(saved.trust?.mismatch || {}).length;
+  }
+  const groupId = id => typeof id === "string" && /^mls:[a-f0-9]{24}$/.test(id);
+  async function enqueue(body, id = crypto.randomUUID(), upload, introduction) {
     if (verificationFailed) throw new Error("Unverified incoming event");
     if (typeof body !== "string" || !body.length || body.length > (adapter ? 14000 : 2000)) throw new Error("Invalid text");
     if (upload) {
@@ -317,6 +409,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     const {saved,ctx,state} = await load();
     if (saved.rotation) throw new Error("Membership change in progress");
     if (Object.keys(saved.trust?.mismatch || {}).length) throw new Error("Identity mismatch");
+    if (introduction && !directReady(saved)) throw new Error("Untrusted contact");
     const bytes = utf8(body);
     const start = performance.now();
     try {
@@ -326,8 +419,12 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       validateFrame("application",wire,room,me,id,{epoch:state.groupContext.epoch});
       saved.state = encodeState(result.newState);
       result.consumed.forEach(zeroOutUint8Array);
-      const change = await adapter?.prepare(db,body,id,accountOf(me));
+      const change = introduction ? {records:[introduction],publish(){}} : await adapter?.prepare(db,body,id,accountOf(me));
       const job = {id,time:++saved.order,wire,epoch:Number(state.groupContext.epoch)};
+      // Kept only inside the authenticated local queue record. Never send
+      // this field to the relay or rebuild an operation across a roster change.
+      if (!fixture && !introduction) job.retryBody = body;
+      if (introduction) job.quiet = true;
       if (upload) job.files = change.files;
       await db.commit([job,saved,...change?.records || []],change?.remove,upload);
       change?.publish();
@@ -351,21 +448,46 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     if (!socket.connected) throw new Error("Disconnected");
     return socket.timeout(12000).emitWithAck("probe:send",frame);
   };
+  async function reissueAfterRefresh(id,epoch) {
+    const job = await db.read(id);
+    if (!job?.retryBody || job.epoch !== epoch) return false;
+    const {saved,ctx,state} = await load();
+    if (epoch >= saved.epoch || epoch < (saved.membershipEpoch || 1) ||
+        saved.rotation || verificationFailed || Object.keys(saved.trust?.mismatch || {}).length) return false;
+    const bytes = utf8(job.retryBody);
+    try {
+      const result = await createApplicationMessage({context:ctx,state,message:bytes,authenticatedData:utf8(id)});
+      const wire = pack(result.message);
+      validateFrame("application",wire,room,me,id,{epoch:saved.epoch});
+      saved.state = encodeState(result.newState);
+      result.consumed.forEach(zeroOutUint8Array);
+      await db.commit([{...job,wire,epoch:saved.epoch},saved]);
+      return wire;
+    } finally { bytes.fill(0); }
+  }
+
   async function drain() {
     if (!connected || (fixture && !socket.connected)) return;
     const jobs = await db.load();
     if (!jobs.length) return;
     const {saved} = await load();
-    for (const {id,wire,files,epoch} of jobs) {
+    for (const {id,wire,files,epoch,quiet} of jobs) {
       if (Object.keys(saved.trust?.mismatch || {}).length || Object.keys(trust.mismatch || {}).length) return;
       if (files && epoch === saved.epoch)
         await media.upload(id,files,await db.upload(id),network.signal);
-      const ack = await submit({id,wire});
-      if (ack.status === 401 || ack.status === 403) adapter?.denied();
+      let ack = await submit({id,wire,...(quiet && {quiet:true})});
       if (adapter && ack.status === 409 && epoch < saved.epoch) {
-        await locked(() => adapter.stale(db,id));
-        continue;
+        // Submit the exact original first. Only a definite rejection can
+        // trigger re-encryption, with the same id and unchanged membership.
+        const replacement = await locked(() => reissueAfterRefresh(id,epoch));
+        if (!replacement) {
+          await locked(() => adapter.stale(db,id));
+          continue;
+        }
+        if (files) await media.upload(id,files,await db.upload(id),network.signal);
+        ack = await submit({id,wire:replacement});
       }
+      if (ack.status === 401 || ack.status === 403) adapter?.denied();
       if (ack.status !== 200 || ack.id !== id || !Number.isSafeInteger(ack.seq) || ack.seq < 1) throw new Error("Pending send retained");
       if (adapter) await locked(() => adapter.confirm(db,id,ack.seq));
       else await db.finish(id);
@@ -387,6 +509,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       const result = await processMessage({context:context({...saved.pins,...pins}),state,message,callback:change => {
         if (change.kind !== "commit" || identity(getLeafNodeAt(state,change.senderLeafIndex)) !== event.sender) return "reject";
         const proposals = change.proposals.map(item => item.proposal);
+        if (event.operation === "refresh") return proposals.length===0 ? "accept" : "reject";
         if (event.operation === "add") {
           const [add] = proposals;
           if (proposals.length !== 1 || add.proposalType !== defaultProposalTypes.add) return "reject";
@@ -401,7 +524,17 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       if (result.kind !== "newState" || result.actionTaken !== "accept" || text(result.aad) !== event.id ||
           identity(getLeafNodeAt(state,result.senderLeafIndex)) !== event.sender) throw new Error("Invalid commit");
       verify(result.newState,context(pins),saved.epoch+1);
-      trust = changedRoster(saved.trust,pins);
+      await checkIdentity(pins);
+      if (event.operation==="refresh") {
+        const leaf = getLeafNodeAt(state,result.senderLeafIndex);
+        const next = getLeafNodeAt(result.newState,result.senderLeafIndex);
+        if (identity(next)!==event.sender || bytesToBase64(leaf.hpkePublicKey)===bytesToBase64(next.hpkePublicKey))
+          throw new Error("Missing MLS key update");
+        trust = saved.trust || {};
+      } else {
+        saved.membershipEpoch = saved.epoch + 1;
+        trust = changedRoster(saved.trust,pins,saved.pins);
+      }
       await db.save({...saved,pins,trust,epoch:saved.epoch+1,state:encodeState(result.newState),cursor:event._id});
       result.consumed.forEach(zeroOutUint8Array);
       reportVerified(pins, saved.epoch + 1);
@@ -417,6 +550,21 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       saved.cursor = event._id;
       result.consumed.forEach(zeroOutUint8Array);
       if (adapter) {
+        if (!fixture && !group && body.startsWith('{"type":"group-codes",')) {
+          let info;
+          try { info = JSON.parse(body); }
+          catch { await db.save(saved); return; }
+          // Retain authenticated codes during a mismatch, but never use or share
+          // them until the same direct epoch passes directReady again.
+          if (info.version === 1 && groupId(info.room) && originalPair(saved) && event.sender === peer &&
+              info.pins && typeof info.pins === "object" && !Array.isArray(info.pins) &&
+              Object.keys(info.pins).length <= maxDevices && Object.hasOwn(info.pins,peer) &&
+              Object.entries(info.pins).every(([id,pin])=>validDevice(id) && typeof pin === "string" && pin.length > 0 && pin.length < 160)) {
+            await db.commit([saved,{id:":codes:"+info.room,pins:info.pins,epoch:saved.epoch}]);
+            if (directReady(saved)) adapter.introduction?.(info.room);
+          } else await db.save(saved);
+          return;
+        }
         let change;
         try { change = await adapter.prepare(db,body,event.id,accountOf(event.sender),true,event.seq); }
         catch (error) {
@@ -455,10 +603,12 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     finally { reporting = false; }
   }
 
+  let nextRefresh = Infinity, refreshRetryAt = 0;
   async function sync() {
     for (;;) {
-      const {cursor} = await db.read(":state");
-      const response = await request("events?after=" + cursor + (fixture ? "" : "&receipts=1"));
+      const {cursor,refreshedAt} = await db.read(":state");
+      const response = await request("events?after=" + cursor + (fixture ? "" : "&receipts=1&refresh=1"));
+      nextRefresh = !fixture && response.refresh===true ? (refreshedAt || 0)+refreshInterval : Infinity;
       const page = Array.isArray(response) ? response : response.page;
       for (const event of page) {
         if (adapter) await locked(async () => {
@@ -515,6 +665,22 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
           }
           if (verificationFailed) throw new Error("Missing verified event");
           await drain();
+          if (Date.now() >= Math.max(nextRefresh,refreshRetryAt) && connected && !again && !rotationPending) {
+            await locked(async()=>{
+              const saved=await db.read(":state");
+              if (saved.rotation || saved.trust?.changed || Object.keys(saved.trust?.mismatch || {}).length ||
+                  Date.now() < (saved.refreshedAt || 0)+refreshInterval || (await db.load()).length) return;
+              // Phase in older rooms on their first upgraded sync.
+              if (!saved.refreshedAt) {
+                await db.save({...saved,refreshedAt:Date.now()});
+              } else {
+                await changeMembership("refresh",me);
+                rotationPending=true;
+                again=pull=true;
+              }
+              nextRefresh=Infinity;
+            });
+          }
         } while (again && connected && (!fixture || socket.connected));
         backoff = 1000;
         adapter.status("");
@@ -584,6 +750,27 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
           return true;
         });
       },
+      async groupCodes(target,send,approve = false) {
+        if (!groupId(target) || !ready || !connected || group) return null;
+        return locked(async()=>{
+          const {saved} = await load();
+          if (!directReady(saved)) return null;
+          const key = ":approved:"+target;
+          if (approve) await db.save({id:key,epoch:saved.epoch});
+          const approved = (await db.read(key))?.epoch === saved.epoch;
+          const received = await db.read(":codes:"+target);
+          if (send) {
+            const id = ":shared:"+target;
+            const prior = await db.read(id);
+            if (prior?.epoch !== saved.epoch || JSON.stringify(prior.pins) !== JSON.stringify(send)) {
+              await enqueue(JSON.stringify({type:"group-codes",version:1,room:target,pins:send}),
+                crypto.randomUUID(),undefined,{id,epoch:saved.epoch,pins:send});
+              wake(false);
+            }
+          }
+          return {approved,pins:received?.epoch === saved.epoch ? received.pins : null};
+        });
+      },
       async register() {
         const own = await locked(async () => { keys = null; return enroll(); });
         await request("package",own.wire);
@@ -624,8 +811,8 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
           return matches;
         });
       },
-      async verify(pin,creator) {
-        await locked(() => establish(pin,creator));
+      async verify(pin,creator,automatic = false) {
+        await locked(() => establish(pin,creator,undefined,automatic ? {} : undefined));
         ready = true;
         wake();
       },
@@ -659,7 +846,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
         const value = await request("admission");
         if (value.pending) return null;
         if (!Number.isSafeInteger(value.epoch) || value.epoch < 2 || !/^[a-f0-9]{24}$/.test(value.cursor) ||
-            !Array.isArray(value.devices) || !value.devices.every(permitted) || value.devices.length > 12 ||
+            !Array.isArray(value.devices) || !value.devices.every(permitted) || value.devices.length > maxDevices ||
             !value.devices.includes(me) || !value.devices.some(id => accountOf(id) === admin) ||
             new Set(value.devices).size !== value.devices.length) throw new Error("Invalid admission");
         admission = value;

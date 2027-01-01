@@ -2548,7 +2548,7 @@ function Chat({
     } else if (window.__whisperClosePrivateMenu) {
       window.__whisperClosePrivateMenu();
     } else if (mlsEntry && !viewProfileId && !privateRoomPage && !groupMember) {
-      navigateScreen("back", () => setMlsEntry(null));
+      navigateScreen("chat-back", () => setMlsEntry(null));
     } else if (window.__whisperCloseRoomEditor) {
       window.__whisperCloseRoomEditor();
     } else if (roomConfirmation) {
@@ -2682,11 +2682,11 @@ function Chat({
     };
   }, [homeSearchOpen]);
 
-  const createPrivateRoom = (roomName, isPrivate, password, description) => {
+  const createPrivateRoom = (roomName, isPrivate, password) => {
     apiFetch("/api/rooms/createRoom", {
       method: "POST",
       token,
-      body: { roomName, isPrivate, password, description },
+      body: { roomName, isPrivate, password },
     })
       .then(() => {
         setShowCreate(false);
@@ -2759,6 +2759,8 @@ function Chat({
       setMessageRequests(previous => previous.filter(item => item.name !== request.name));
       refreshChangedRooms();
       if (action === "accept") {
+        // A directory read started before acceptance may still exclude this chat.
+        if (requireMls) void mls.directory?.changed();
         setNotificationsOpen(false);
         setViewProfileId(null);
         setGroupMember(null);
@@ -3012,10 +3014,10 @@ function Chat({
       if (protectedRoom(room) && (!selectedHomeChatSet.size || !selectableChat(room))) {
         const entry = mls.directory?.rows.find(item => item.name === (room.encryptedRoom || room.name));
         if (MlsRoom && !selectedHomeChatSet.size && entry)
-          navigateScreen("forward", () => setMlsEntry(entry));
+          navigateScreen("chat", () => setMlsEntry(entry));
         return;
       }
-      if (!selectedHomeChatSet.size) return navigateScreen("forward", () => joinRoom(room));
+      if (!selectedHomeChatSet.size) return navigateScreen("chat", () => joinRoom(room));
       setSelectedHomeChatNames((previous) => previous.includes(room.name)
         ? previous.filter((name) => name !== room.name) : [...previous, room.name]);
     },
@@ -3455,7 +3457,7 @@ function Chat({
           setPrivateRoomPage("");
           enterRoom(linkedRoom.name,true);
         }) : undefined}
-        onBack={() => navigateScreen("back", () => setMlsEntry(null))} />
+        onBack={() => navigateScreen("chat-back", () => setMlsEntry(null))} />
   );
   if (currentRoom && !chatAuthorized(locks, currentRoom))
     return <button className="h-app w-full" onClick={leaveRoom}>Return to chats</button>;
@@ -3852,7 +3854,7 @@ function Chat({
                 if (Capacitor.getPlatform() === "android")
                   Keyboard.hide().catch(() => {});
               }}
-              onChat={room => navigateScreen("forward", () => joinRoom(room))}
+              onChat={room => navigateScreen("chat", () => joinRoom(room))}
               onPerson={(person) => {
                 setHomeSearchOpen(false);
                 setViewProfileId(null);
@@ -3869,7 +3871,7 @@ function Chat({
                     !room.peerDeleted &&
                     String(room.peerId) === String(person.id),
                 );
-                if (existing) joinRoom(existing);
+                if (existing) navigateScreen("chat", () => joinRoom(existing));
                 else {
                   setDirectUsername(person.username);
                   setDirectLookup(null);
@@ -3956,6 +3958,10 @@ function Chat({
             <PrivateRoomPage
               key={privateRoomPage}
               verificationFor={verificationFor}
+              onMemberAdded={(source,id,username)=>{
+                void mls.directory?.runtime?.memberAdded(source,id,username)
+                  .catch(()=>notify.warning("Couldn’t finish group setup. Check group members."));
+              }}
               roomName={privateRoomPage}
               initialRoom={roomDetailsCacheRef.current.get(privateRoomPage)}
               detailsRevision={roomDetailsVersionsRef.current.get(privateRoomPage) || 0}
@@ -4138,11 +4144,11 @@ function Chat({
                       <HomeConversationList rooms={pageRooms} previews={roomPreviews} selected={selectedHomeChatSet}
                         actions={homeRowActionsRef} scrollRef={scrollRef} initialScroll={initialScroll}
                         listRef={id === homeFilter ? listRef : null} />
-                    ) : !roomsLoadError && (
-                      <div className="px-6 py-14 text-center">
+                    ) : (
+                      <div role="status" className="px-6 py-14 text-center">
                         <p className="text-sm text-ink-600 dark:text-neutral-400">
-                          {!roomsFetchedRef.current ? "Loading chats…" : id === "groups"
-                            ? "No groups yet" : id === "unread" ? "No unread chats" : "No chats yet"}
+                          {id === "unread" ? "No unread chats" : id === "groups" ? "No groups"
+                            : id === "all" ? "No chats" : "No chats in this filter"}
                         </p>
                       </div>
                     )}

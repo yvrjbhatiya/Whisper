@@ -165,7 +165,7 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji = false, privateMedia = false, picker, privateDraft = "", onPrivateDraft, onPrivateDocument, active = true, currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onSendMedia, onSendSticker, mentionMembers = [], inputRef }) {
+function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly = false, privateEmoji = false, privateMedia = false, picker, privateDraft = "", onPrivateDraft, onPrivateDocument, active = true, currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onSendMedia, onSendSticker, mentionMembers = [], inputRef }) {
   const [recent, setRecent] = useState(null);
   const history = useMemo(() => recent && recent.account === account ? recent.items : readPickerHistory(account), [account, recent]);
   const remember = (group, ids) => {
@@ -650,6 +650,7 @@ function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji =
   };
 
   const send = () => {
+    if (sendDisabled) return;
     stopTyping();
     const text = message.trim();
     if (!privateTextOnly && !editing && text === "/leave") {
@@ -664,7 +665,7 @@ function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji =
     if (editing || fileTransfer || sendInProgressRef.current || !isGiphyMedia(item.url)) return;
     sendInProgressRef.current = true;
     try {
-      const saved = await onSendMessage(item.url, replying, item.credit);
+      const saved = await onSendMessage(item.url, replying, item.credit, item.ratio);
       if (saved) onCancelReply?.();
       else notify.error("Couldn’t send GIF. Tap to try again.");
       return saved;
@@ -1014,7 +1015,7 @@ function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji =
           <button
             type="button"
             data-alternate={Boolean(hasText || editing)}
-            disabled={Boolean((textOnly || editing) && !hasText && !removingCaption)}
+            disabled={sendDisabled || Boolean((textOnly || editing) && !hasText && !removingCaption)}
             onMouseDown={keepFocus}
             onClick={hasText || editing ? send : undefined}
             onPointerDown={hasText || editing ? undefined : onMicDown}
@@ -1039,7 +1040,7 @@ function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji =
           <p className="sr-only">Hold the microphone button to record a voice message, release to send.</p>
         )}
         <ComposerPanel surface={surface} textOnly={textOnly || Boolean(editing || fileTransfer)} edit={editAtCursor}
-          history={history} stickerPacks={Boolean(onSendSticker)} sendReaction={sendReaction} account={account} sendGiphy={sendGiphy}
+          history={history} stickerPacks={Boolean(onSendSticker)} sendReaction={sendReaction} sendGiphy={sendGiphy}
           photos={recentPhotos.current} room={currentRoom}
           selectPhoto={(file) => { surface.close(); void prepareSelection([file], "media"); }}
           choose={(name, keepPanel) => !textOnly && chooseFile({

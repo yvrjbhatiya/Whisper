@@ -331,6 +331,8 @@ function Messages({
     getItemKey: useCallback((index) => timelineKey(visibleMessages[index]), [visibleMessages]),
     estimateSize: useCallback((index) => estimateMessageHeight(visibleMessages[index]), [visibleMessages]),
     initialRect: { width: 360, height: 640 },
+    // Measure the newest rows on mount, before the first paint.
+    initialOffset: list => Math.max(0, list.getTotalSize() - list.options.initialRect.height),
     scrollMargin: listOffset,
     overscan: 8,
     anchorTo: "end",
@@ -941,7 +943,7 @@ function Messages({
                             </div>
                           ) : giphy ? (
                             <>
-                              <GifMessage key={msg.text} row={msg} account={userId} timestamp={caption ? null : timestamp} onPreview={openGif}/>
+                              <GifMessage key={msg.text} row={msg} timestamp={caption ? null : timestamp} onPreview={openGif}/>
                               {caption && <MessageBody timestamp={timestamp}><MessageText text={caption} mine={mine} highlight={search}/></MessageBody>}
                             </>
                           ) : (privateTextOnly || privateActions) && msg.privateFile ? (

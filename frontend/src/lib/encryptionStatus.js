@@ -16,11 +16,18 @@ export function conversationEncryption(room, view, { profile = false } = {}) {
   if (Object.keys(view.verifiedSession?.mismatch || {}).length) return "mismatch";
   if (view.state === "setup") return "initializing";
   if (view.state === "opening") {
-    return profile && hasVerifiedSession(room, view) && !view.verifiedSession.rotating ? "verified" : "initializing";
+    return profile && hasVerifiedSession(room, view) && !view.verifiedSession.rotating && !awaitingGroupMembers(room,view) ? "verified" : "initializing";
   }
   if (view.state === "verify" || view.state === "offline") return "verify";
   if (view.state !== "ready" || !hasVerifiedSession(room,view)) return "unavailable";
-  return view.verifiedSession.rotating ? "initializing" : "verified";
+  return view.verifiedSession.rotating || awaitingGroupMembers(room,view) ? "initializing" : "verified";
+}
+
+export function awaitingGroupMembers(room,view) {
+  const members = room?.group?.members;
+  if (!members || !view?.members) return false;
+  const accounts = new Set(view.members.map(id=>id.split(".")[0]));
+  return accounts.size !== members.length || members.some(id=>!accounts.has(id));
 }
 
 export function hasVerifiedSession(room,view) {

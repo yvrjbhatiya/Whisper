@@ -1,5 +1,6 @@
 import { mlsOriginAllowed, nativeMls } from "./mlsPlatform.js";
 import { openMlsQueue } from "./mlsQueue.js";
+import { rememberIdentity } from "../mls/identity.js";
 import { vault } from "./deviceVault.js";
 
 const maxOffline = 24 * 60 * 60 * 1000;
@@ -66,6 +67,27 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
       setLabels?.(keep);
       key = signature;
       next.events = new EventTarget();
+      next.checkIdentity = (entry,pins) => access(store => {
+        if (stopped || directory !== next) throw new Error("Inactive directory");
+        return rememberIdentity(store,entry,pins);
+      });
+      // Keep a successful Add action across directory replacements and restarts.
+      // Only local UI actions may create these records, never a roster update.
+      next.invites = (room, direct, peer, action) => access(async store => {
+        const id = [":invite",next.session,room,direct,peer].join(":");
+        if (action === "forget") return store.finish(id);
+        if (stopped || directory?.session !== next.session) return false;
+        if (action === "remember") {
+          await store.save({id,time:Date.now()});
+          return true;
+        }
+        const record = await store.read(id);
+        if (!record) return false;
+        const age = Date.now() - record.time;
+        if (age >= 0 && age < 7 * maxOffline) return true;
+        await store.finish(id);
+        return false;
+      });
       next.runtime = createRuntime(next, (room, count, label) => {
         if (directory !== next) return;
         if (label !== undefined) setLabels?.(previous => Object.hasOwn(previous,room) &&

@@ -3,7 +3,7 @@ import { motionAllowed, pullDistance, pullStart, shouldDismiss } from "../lib/mo
 
 export default function PickerGrip({ surface }) {
   const { slot, close, tall, resizePicker, holdTimeline } = surface;
-  const picker = surface.mode === "emoji";
+  const label = surface.mode === "attachments" ? "attachments" : "picker";
   const drag = useRef(null);
   const moved = useRef(false);
 
@@ -35,9 +35,9 @@ export default function PickerGrip({ surface }) {
     const gesture = drag.current;
     if (gesture?.id !== event.pointerId) return;
     if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 5) moved.current = true;
-    const down = pullDistance(gesture, event);
-    const distance = picker ? event.clientY - gesture.y : down;
-    slot.current.style.setProperty("--drag-size", gesture.height - distance + "px");
+    pullDistance(gesture, event);
+    const size = gesture.height + gesture.y - event.clientY;
+    slot.current.style.setProperty("--drag-size", size + "px");
   };
 
   const finish = event => {
@@ -46,7 +46,7 @@ export default function PickerGrip({ surface }) {
     drag.current = null;
     const node = slot.current;
     const down = shouldDismiss(gesture, event);
-    const up = picker && !tall && shouldDismiss(gesture, event, -1);
+    const up = !tall && shouldDismiss(gesture, event, -1);
     const dismiss = down && !tall;
     delete node.dataset.dragging;
     node.dataset.motion = motionAllowed() ? (dismiss ? "close" : "snap") : "follow";
@@ -56,12 +56,11 @@ export default function PickerGrip({ surface }) {
   };
 
   return <button type="button" className="composer-grip" onPointerDown={start}
-    aria-label={picker ? tall ? "Collapse picker" : "Expand picker" : "Close attachments"}
-    aria-expanded={picker ? Boolean(tall) : undefined}
+    aria-label={(tall ? "Collapse " : "Expand ") + label}
+    aria-expanded={Boolean(tall)}
     onClick={event => {
       if (!moved.current || event.detail === 0) {
-        if (picker) resizePicker(!tall);
-        else close();
+        resizePicker(!tall);
       }
     }}
     onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>

@@ -17,13 +17,15 @@ html[data-navigation]::view-transition-new(whisper-screen) {
   animation: screen-enter var(--screen-duration) var(--motion-easeOut, ease-out) both;
   mix-blend-mode: normal;
 }
-html[data-navigation="back"] { --screen-offset: -12px; }
-@supports not (view-transition-name: whisper-screen) {
-  @media (prefers-reduced-motion: no-preference) {
-    html:not([data-motion-paused]) .private-chat-screen {
-      animation: screen-enter var(--motion-screen, 220ms) var(--motion-easeOut, ease-out);
-    }
-  }
+html[data-navigation$="back"] { --screen-offset: -12px; }
+html[data-navigation^="chat"] .screen-content { view-transition-name: none; }
+html[data-navigation^="chat"] .h-app { view-transition-name: whisper-screen; }
+html[data-navigation^="chat"]::view-transition-group(whisper-screen) {
+  animation: none;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: none;
 }
 @keyframes screen-enter {
   from { opacity: .72; transform: translateX(var(--screen-offset, 12px)); }

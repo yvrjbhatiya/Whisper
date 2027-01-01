@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import useViewportHeight from "../src/lib/useViewportHeight";
 import InputBox from "../src/utility/InputBox";
 import Messages from "../src/utility/Messages";
+import MlsRoom from "../src/utility/MlsRoom";
+import { navigateScreen } from "../src/lib/screenMotion";
 import { attachmentLease, cacheAttachment, setAttachmentAccount } from "../src/lib/attachmentCache";
 import { ConfirmationContext } from "../src/lib/confirmation";
 import "../src/index.css";
@@ -36,6 +38,48 @@ function ComposerFixture() {
     }}
       editing={editing} onSubmitEdit={() => true} onCancelEdit={() => setEditing(null)}
       replying={replying} onCancelReply={() => setReplying(null)} />
+  </ConfirmationContext.Provider>;
+}
+
+function OpeningFixture() {
+  const [room, setRoom] = useState(null);
+  const back = () => navigateScreen("chat-back", () => setRoom(null));
+  function enter(group, waiting = false) {
+    const name = group ? "family" : "direct";
+    const entry = {name,protocol:"mls",displayName:name,peer:"peer",canSend:true,isDirect:!group,
+      group:group ? {} : null,roster:{device:"me",names:{me:"Me",peer:"Alex"}}};
+    let snapshot = {state:"opening",rows:[],older:-1};
+    const listeners = new Set();
+    const runtime = {
+      snapshot:()=>snapshot,
+      draft:()=>{},
+      subscribe:listener=>{ listeners.add(listener); return ()=>listeners.delete(listener); },
+      open() {
+        let active = true;
+        const ready=()=>{
+          if (!active) return;
+          snapshot = {state:"ready",rows:Array.from({length:40},(_,i)=>message(i+1)),older:40,
+            online:true,draft:"",members:["me","peer"],pins:{me:"first",peer:"second"},
+            verifiedSession:{room:name,device:"me",epoch:1,encryptedOnly:true}};
+          listeners.forEach(listener=>listener());
+        };
+        if (waiting) {
+          snapshot = {state:"setup",online:true,draft:"",rows:[],older:-1};
+          window.finishSetup=ready;
+          listeners.forEach(listener=>listener());
+        } else requestAnimationFrame(ready);
+        return ()=>{ active=false; delete window.finishSetup; };
+      },
+    };
+    navigateScreen("chat",()=>setRoom({entry,directory:{owner:"me",runtime:{room:()=>runtime}}}));
+  }
+  return <ConfirmationContext.Provider value={async()=>true}>
+    {room ? <MlsRoom {...room} onBack={back}/> : <main className="h-app">
+      <button onClick={()=>enter(false)}>Direct</button>
+      <button onClick={()=>enter(true)}>Group</button>
+      <button onClick={()=>enter(true,true)}>Pending group</button>
+      <button onClick={()=>enter(false,true)}>Pending direct</button>
+    </main>}
   </ConfirmationContext.Provider>;
 }
 
@@ -153,7 +197,8 @@ async function renderLayoutFixture() {
   );
 }
 
-if (location.search === "?notice") createRoot(document.querySelector("#root")).render(<NoticeFixture/>);
+if (location.search === "?opening") createRoot(document.querySelector("#root")).render(<OpeningFixture/>);
+else if (location.search === "?notice") createRoot(document.querySelector("#root")).render(<NoticeFixture/>);
 else if (location.search === "?gestures") void import("./gestures.browser").then(({ default: Gestures }) =>
   createRoot(document.querySelector("#root")).render(<Gestures />));
 else if (new URLSearchParams(location.search).has("layout")) void renderLayoutFixture();

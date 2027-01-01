@@ -94,7 +94,8 @@ export async function historyPage(db, page) {
     ids.push(...index.ids.slice(Math.max(0,start - i*40),end - i*40));
   }
   if (page === undefined && latest.pending) ids.push(...latest.pending);
-  const records = await Promise.all(ids.map(id => db.read(rowKey(id))));
+  const keys = ids.map(rowKey);
+  const records = db.readMany ? await db.readMany(keys) : await Promise.all(keys.map(key => db.read(key)));
   return {rows:records.map(item => item.row).filter(row => !row.hidden), older:start || -1, unread:latest.unread};
 }
 
@@ -138,7 +139,11 @@ export function privateTimeline({me, peerName, names, report, current, update, p
           authenticated:true, text:sticker ? "Sticker" : event.text, forwarded:event.forwarded === true,
           timestamp:Date.now(), seq:local ? undefined : seq, pendingState:local ? "pending" : undefined};
         if (sticker) row.stickerId = event.stickerId;
-        if (event.type === "text" && isGiphyMedia(event.text)) row.giphyCredit = creditFor(event.giphyCredit);
+        if (event.type === "text" && isGiphyMedia(event.text)) {
+          row.giphyCredit = creditFor(event.giphyCredit);
+          if (Number.isFinite(event.gifRatio) && event.gifRatio >= .5 && event.gifRatio <= 2)
+            row.gifRatio = event.gifRatio;
+        }
         if (event.type === "media") {
           Object.assign(row,attachment(event));
           files = {file:row.privateFile,thumbnail:row.media.info.thumbnail_file};

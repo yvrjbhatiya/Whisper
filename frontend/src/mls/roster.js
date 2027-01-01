@@ -1,3 +1,8 @@
+// Keep in sync with backend/mls/limits.js.
+export const maxMembers = 25;
+export const devicesPerAccount = 4;
+export const maxDevices = maxMembers * devicesPerAccount;
+
 export const validDevice = id => typeof id === "string" && /^[a-f0-9]{24}(?:\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})?$/.test(id);
 export const accountOf = id => id.split(".")[0];
 export const accountsOf = ids => [...new Set(ids.map(accountOf))];
@@ -8,8 +13,8 @@ export function changeRoster({devices,actor,target,operation,admin,group}) {
   const sameAccount = owner === accountOf(actor);
   const accountDevices = devices.filter(id => accountOf(id) === owner);
   if (operation === "add") {
-    if (devices.includes(target) || devices.length >= 12 || accountDevices.length >= 4 ||
-        !(sameAccount || (group && accountOf(actor) === admin && !accountDevices.length && accountsOf(devices).length < 8)))
+    if (devices.includes(target) || devices.length >= maxDevices || accountDevices.length >= devicesPerAccount ||
+        !(sameAccount || (group && accountOf(actor) === admin && !accountDevices.length && accountsOf(devices).length < maxMembers)))
       throw new Error("Cannot add this device");
     return {next:[...devices,target],removed:[]};
   }

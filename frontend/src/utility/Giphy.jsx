@@ -1,51 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import useGifPlayback from "./useGifPlayback";
-import { creditFor, loadGif, requestGifs } from "../lib/giphy";
+import { loadGif, requestGifs } from "../lib/giphy";
 import darkLogo from "../assets/giphy-Dark.png";
 import lightLogo from "../assets/giphy-Light.png";
 
 const key = import.meta.env.VITE_GIPHY_KEY?.trim();
-const eventName = "whisper:gif-privacy";
-const memory = new Map();
-const subscribe = callback => {
-  window.addEventListener(eventName, callback);
-  window.addEventListener("storage", callback);
-  return () => {
-    window.removeEventListener(eventName, callback);
-    window.removeEventListener("storage", callback);
-  };
-};
-
-function usePrivacy(account) {
-  const id = "whisper:giphy:" + account;
-  const mode = useSyncExternalStore(subscribe, () => {
-    try { return localStorage.getItem(id) || memory.get(id) || "auto"; }
-    catch { return memory.get(id) || "auto"; }
-  });
-  return [mode, value => {
-    try { localStorage.setItem(id, value); }
-    catch { memory.set(id, value); }
-    window.dispatchEvent(new Event(eventName));
-  }];
-}
-
-export function GifPrivacy({ account, compact = false }) {
-  const [mode, save] = usePrivacy(account);
-  if (compact && mode !== "off") return null;
-  return <div className="space-y-2 px-2 py-1 text-sm text-ink-700 dark:text-neutral-200">
-    <p>GIPHY receives your search words and IP address. Loading a GIF also shares your IP address with GIPHY.{mode === "off" && " Allowing GIPHY enables automatic loading in chats. You can turn it off in Settings → Storage → GIFs."}</p>
-    {mode === "off" ? <button type="button" className="rounded-full bg-iris-500 px-4 py-2 font-semibold text-ink-950"
-      onClick={() => save("auto")}>Allow GIPHY</button> : <>
-      <label className="flex min-h-9 items-center justify-between gap-2">
-        Load GIFs automatically in chats
-        <input type="checkbox" className="h-5 w-5 accent-iris-600" checked={mode === "auto"}
-          onChange={event => save(event.target.checked ? "auto" : "manual")} />
-      </label>
-      {!compact && <button type="button" className="font-semibold text-iris-600 dark:text-iris-300"
-        onClick={() => save("off")}>Turn off GIPHY</button>}
-    </>}
-  </div>;
-}
 
 function useGifSource(url, chat = false) {
   const [blob,setBlob] = useState(null);
@@ -117,28 +76,22 @@ export function Attribution({ credit }) {
   </span>;
 }
 
-export function GifMessage({ row, account, timestamp, onPreview }) {
-  const [mode] = usePrivacy(account);
-  const [manual,setManual] = useState(false);
-  const load = mode === "auto" || (manual && mode === "manual");
-  const {element,blob,status} = useGifSource(load ? row.text : "",true);
+export function GifMessage({ row, timestamp, onPreview }) {
+  const {element,blob,status} = useGifSource(row.text,true);
   const canvas = useRef(null);
   useGifPlayback(blob,canvas);
-  const credit = load && creditFor(row.giphyCredit);
   return <div className="relative w-[min(60vw,256px)] max-w-full overflow-hidden rounded-2xl">
     <button ref={element} type="button" data-reply-swipe="true"
+      style={{aspectRatio:row.gifRatio || 1, maxHeight:340}}
       className="relative grid min-h-20 w-full place-items-center text-sm font-semibold"
-      aria-label={load ? "Open GIF preview" : "Load GIF"} disabled={mode === "off"} onClick={event => {
-        if (!load) setManual(true);
-        else if (blob) onPreview(blob,event.currentTarget);
+      aria-label="Open GIF preview" onClick={event => {
+        if (blob) onPreview(blob,event.currentTarget);
       }}>
-      {load ? <><canvas ref={canvas} aria-label="GIF" width="240" height="180" className="block h-auto max-h-[340px] w-full object-contain"/>
-        {status && status !== "loading" && <span className="absolute text-xs">{status}</span>}</> :
-        mode === "off" ? "GIFs disabled in Storage" : "▶ GIF"}
+      <canvas ref={canvas} aria-label="GIF" width="240" height="180" className="absolute inset-0 h-full w-full object-contain"/>
+      {status && status !== "loading" && <span className="absolute text-xs">{status}</span>}
     </button>
-    {(credit || timestamp) && <div className="message-visual-overlay items-end gap-1 text-white">
-      {credit && <CreatorCredit credit={credit} />}
-      {timestamp && <span className="ml-auto flex shrink-0">{timestamp}</span>}
+    {timestamp && <div className="message-visual-overlay items-end text-white">
+      <span className="ml-auto flex shrink-0">{timestamp}</span>
     </div>}
   </div>;
 }
@@ -147,6 +100,7 @@ const initial = { items: [], next: null, status: "loading" };
 
 function GifGrid({ items, pending, choose }) {
   const grid = useRef(null);
+  const pressStart = useRef(0);
   const [width, setWidth] = useState(0);
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
@@ -161,24 +115,29 @@ function GifGrid({ items, pending, choose }) {
       className="relative mb-1 w-full overflow-hidden rounded-md bg-black/10"
       style={{ gridRowEnd: "span " + Math.max(12, Math.round(cell / item.ratio / 4) + 1) }}>
       <button type="button" aria-label={"Send GIF " + item.title} aria-busy={pending === index} disabled={pending === index}
-        className="absolute inset-0 grid h-full w-full place-items-center" onClick={() => choose(item, index)}>
+        className="group absolute inset-0 grid h-full w-full select-none place-items-center"
+        onPointerDown={event => { pressStart.current = event.timeStamp; }}
+        onContextMenu={event => event.preventDefault()}
+        onClick={event => {
+          if (item.credit && event.detail && event.timeStamp - pressStart.current >= 400) return;
+          choose(item, index);
+        }}>
         <GifImage url={item.preview} alt={item.title} />
+        {item.credit && <span className="pointer-events-none absolute inset-x-0 bottom-0 flex bg-gradient-to-t from-black/75 px-1 pb-1 pt-2 text-white opacity-0 group-active:delay-[400ms] group-active:opacity-100 group-focus-visible:opacity-100 transition-opacity">
+          <CreatorCredit credit={item.credit}/>
+        </span>}
       </button>
-      {item.credit && <span className="pointer-events-none absolute inset-x-0 bottom-0 flex bg-gradient-to-t from-black/65 px-1 pb-1 pt-2 text-white">
-        <CreatorCredit credit={item.credit}/>
-      </span>}
     </div> : <span key={index} style={{ gridRowEnd: "span 14" }}>GIF unavailable</span>)}
   </div>;
 }
 
-export function GiphyResults({ account, query, send, active }) {
-  const [mode] = usePrivacy(account);
+export function GiphyResults({ query, send, active }) {
   const [online, setOnline] = useState(navigator.onLine);
   const [result, setResult] = useState(initial);
   const [request, setRequest] = useState({ offset: 0 });
   const [pending, setPending] = useState(null);
   const sending = useRef(false);
-  const enabled = Boolean(key && active && online && mode !== "off");
+  const enabled = Boolean(key && active && online);
   useEffect(() => {
     const change = () => setOnline(navigator.onLine);
     window.addEventListener("online", change);
@@ -218,7 +177,6 @@ export function GiphyResults({ account, query, send, active }) {
     <div className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto overscroll-y-contain text-center text-sm">
       {!key ? <p role="status" className="p-2">Online GIF search is not configured.</p> :
         !online ? <p role="status" className="p-2">Offline. Connect to browse GIPHY.</p> : <>
-          <GifPrivacy account={account} compact />
           {enabled && <>
             <GifGrid items={items} pending={pending} choose={choose} />
             {status === "loading" ? <p role="status" className="p-3">Loading GIFs…</p> :

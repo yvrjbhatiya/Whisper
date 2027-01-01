@@ -13,13 +13,19 @@ test("startup applies the saved theme and text size before React loads", () => {
   ]) {
     const saved = { whisperThemeMode: mode, whisperTheme: dark ? "light" : "dark", whisperFontSize: "large" };
     const root = { style: {}, classList: { toggle: (name, active) => assert.deepEqual([name, active], ["dark", dark]) } };
-    let themeColor;
+    let themeColor, loaded;
+    const fonts = {media:"print"};
     runInNewContext(startupScript, {
-      document: { documentElement: root, querySelector: () => ({ setAttribute: (_, value) => { themeColor = value; } }) },
+      document: {
+        addEventListener(event,fn) { assert.equal(event,"DOMContentLoaded"); loaded=fn; },
+        getElementById(id) { assert.equal(id,"whisper-fonts"); return fonts; },
+        documentElement: root, querySelector: () => ({ setAttribute: (_, value) => { themeColor = value; } }) },
       window: { matchMedia: () => ({ matches: systemDark }) },
       localStorage: { getItem: (key) => saved[key] },
     });
     assert.equal(root.style.fontSize, "19px");
+    loaded();
+    assert.equal(fonts.media,"all");
     assert.equal(themeColor, dark ? "#141414" : "#f5f7fd");
   }
 });

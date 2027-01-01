@@ -47,16 +47,16 @@ function MediaChoices({ tab, history, sendReaction, term, animate }) {
   </div>;
 }
 
-function PickerSearch({ tab, edit, history, exitSearch, account, sendGiphy, stickerPacks, searching, openSearch, switchTab, ...props }) {
-  const [query, setQuery] = useState("");
+function PickerSearch({ tab, edit, history, exitSearch, sendGiphy, stickerPacks, searching, openSearch, switchTab, ...props }) {
+  const [queries, setQueries] = useState({});
+  const query = queries[tab] || "";
+  const setQuery = value => setQueries(previous => ({...previous, [tab]:value}));
+  const swipe = useRef(null);
   const field = useRef(null);
   const [filter, setFilter] = useState("");
   const onlineGif = tab === 1 && Boolean(sendGiphy);
   const packView = tab === 2 && stickerPacks;
   const mediaSearch = onlineGif || packView;
-  useLayoutEffect(() => {
-    if (mediaSearch && !searching) setQuery("");
-  }, [mediaSearch, searching]);
   const selectTab = next => {
     if (next === tab) return;
     if (next === 1 ? sendGiphy : stickerPacks) openSearch(next);
@@ -71,20 +71,48 @@ function PickerSearch({ tab, edit, history, exitSearch, account, sendGiphy, stic
     if (saved && input && input === field.current) exitSearch();
   };
   const term = query.trim().toLowerCase();
-  return <div className="emoji-search flex h-full flex-col text-ink-700 dark:text-neutral-200">
+  const preview = mediaSearch && searching;
+  const gesture = preview ? {
+    onPointerDown(event) {
+      swipe.current = null;
+      if (!event.isPrimary || event.button !== 0 || event.target.closest("input,.overflow-x-auto,.sticker-recent")) return;
+      swipe.current = {id:event.pointerId, x:event.clientX, y:event.clientY};
+    },
+    onPointerMove(event) {
+      const start = swipe.current;
+      if (start?.id !== event.pointerId) return;
+      const dx = Math.abs(event.clientX - start.x);
+      const dy = Math.abs(event.clientY - start.y);
+      if (dy > 9 && dy > dx) swipe.current = null;
+      else if (dx > 10 && dx > dy * 1.3) event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    onPointerCancel() { swipe.current = null; },
+    onPointerUp(event) {
+      const start = swipe.current;
+      swipe.current = null;
+      if (start?.id !== event.pointerId) return;
+      const dx = event.clientX - start.x;
+      if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(event.clientY - start.y) * 1.3)
+        selectTab(dx < 0 ? 2 : 1);
+    },
+  } : {};
+  return <div className="emoji-search flex h-full flex-col text-ink-700 dark:text-neutral-200" {...gesture}>
+    {mediaSearch ? <div key={tab} className={"flex min-h-0 flex-1 flex-col" + (preview ? " media-search-content" : "")}
+      style={{"--tab-offset":packView ? "16px" : "-16px"}}>
     {packView ? <StickerPicker query={query} recentIds={history.sticker} send={send} /> :
-    onlineGif ? <>
+    <>
       {!searching && <ReactionFilters value={filter} onChange={setFilter} />}
-      <GiphyResults key={searching ? query : filter} account={account} query={searching ? query : filter} send={send} active />
-    </> :
-    tab === 0 ? <Suspense fallback={<div className="flex-1" />}>
+      <GiphyResults key={searching ? query : filter} query={searching ? query : filter} send={send} active />
+    </>}
+    </div> : tab === 0 ? <Suspense fallback={<div className="flex-1" />}>
       <EmojiResults key={term} term={term} ids={history.emoji} edit={edit} />
     </Suspense> : <MediaChoices key={term} tab={tab} history={history} term={term} {...props} />}
-    {mediaSearch && searching && <div className="-order-1 mx-3 mb-2 flex h-8 shrink-0 overflow-hidden rounded-full border border-ink-400/40 text-sm">
+    {preview && <div className="media-search-tabs relative -order-1 mx-3 mb-2 flex h-8 shrink-0 overflow-hidden rounded-full border border-ink-400/40 text-sm">
+      <span className="composer-indicator absolute inset-y-0 left-0 w-1/2 bg-iris-500/15" style={{transform:packView ? "translateX(100%)" : "translateX(0)"}}/>
       <button type="button" onClick={() => selectTab(1)} aria-pressed={onlineGif}
-        className="flex-1 border-r border-ink-400/40 font-bold opacity-60 aria-pressed:bg-iris-500/10 aria-pressed:opacity-100">GIF</button>
+        className="flex-1 font-bold opacity-60 aria-pressed:opacity-100">GIF</button>
       <button type="button" aria-label="Stickers" aria-pressed={packView} onClick={() => selectTab(2)}
-        className="grid flex-1 place-items-center opacity-60 aria-pressed:bg-iris-500/10 aria-pressed:opacity-100"><LuSticker size={20} /></button>
+        className="grid flex-1 place-items-center opacity-60 aria-pressed:opacity-100"><LuSticker size={20} /></button>
     </div>}
     {(!mediaSearch || searching) && <div className={"flex h-11 shrink-0 items-center " + (mediaSearch ? "mx-3 mb-2 -order-2 rounded-full bg-black/5 dark:bg-black/70" : "")}>
       <button type="button" aria-label="Back to picker" onClick={() => {
@@ -101,7 +129,7 @@ function PickerSearch({ tab, edit, history, exitSearch, account, sendGiphy, stic
   </div>;
 }
 
-function EmojiPanel({ edit, surface, textOnly, history, sendReaction, account, sendGiphy, stickerPacks }) {
+function EmojiPanel({ edit, surface, textOnly, history, sendReaction, sendGiphy, stickerPacks }) {
   const { tab = 0, search, openSearch, exitSearch, switchTab } = surface;
   const pager = useRef(null);
   const destination = useRef(null);
@@ -125,7 +153,7 @@ function EmojiPanel({ edit, surface, textOnly, history, sendReaction, account, s
     previousLayout.current = layout;
     if (!changed && !search) return;
     destination.current = null;
-    if (open && (!search || mediaSearch)) node.scrollLeft = tab * node.clientWidth;
+    if (open && !search) node.scrollLeft = tab * node.clientWidth;
   }, [open, search, tab, mediaSearch]);
   const sync = event => {
     const node = event.currentTarget;
@@ -173,7 +201,7 @@ function EmojiPanel({ edit, surface, textOnly, history, sendReaction, account, s
       </div>
       <button type="button" aria-label="Backspace" onClick={() => edit("")}><FiDelete size={20} /></button>
     </div>}
-    <div ref={pager} hidden={search && !mediaSearch} className="picker-pages min-h-0 flex-1 scrollbar-hidden"
+    <div ref={pager} hidden={search} className="picker-pages min-h-0 flex-1 scrollbar-hidden"
       onPointerDown={interrupt} onWheel={interrupt} onScroll={sync}>
       <div aria-hidden={tab !== 0} inert={tab !== 0 ? "" : undefined}>
         <Suspense fallback={<div className="grid grid-cols-8 gap-y-2 overflow-hidden p-1 text-2xl">
@@ -183,13 +211,14 @@ function EmojiPanel({ edit, surface, textOnly, history, sendReaction, account, s
         </Suspense>
       </div>
       {!textOnly && [1, 2].map(index => <div key={index} aria-hidden={tab !== index} inert={tab !== index ? "" : undefined}>
-        {open && ((index === 1 ? sendGiphy : stickerPacks) ? (tab === index && <PickerSearch tab={index} searching={search}
+        {open && !search && ((index === 1 ? sendGiphy : stickerPacks) ? (tab === index && <PickerSearch tab={index} searching={search}
           history={history} stickerPacks={stickerPacks} sendReaction={sendReaction}
-          openSearch={openSearch} switchTab={switchTab} exitSearch={exitSearch} account={account} sendGiphy={sendGiphy} />) :
+          openSearch={openSearch} switchTab={switchTab} exitSearch={exitSearch} sendGiphy={sendGiphy} />) :
           <MediaChoices tab={index} history={history} animate={animate && !search} sendReaction={sendReaction} />)}
       </div>)}
     </div>
-    {search && !mediaSearch && <PickerSearch tab={tab} exitSearch={exitSearch} edit={edit} history={history}
+    {search && <PickerSearch tab={tab} exitSearch={exitSearch} edit={edit} history={history}
+      searching sendGiphy={sendGiphy} stickerPacks={stickerPacks} openSearch={openSearch} switchTab={switchTab}
       animate={animate} sendReaction={sendReaction} />}
   </div>;
 }
@@ -218,7 +247,7 @@ export default function ComposerPanel({ surface, ...props }) {
     <div
       ref={slot}
       className="composer-slot"
-      data-picker={surface.mode === "emoji" && !surface.search ? surface.tall ? "tall" : "normal" : undefined}
+      data-picker={panel && !surface.search ? surface.tall ? "tall" : "normal" : undefined}
       data-media-search={Boolean(surface.search && ((props.sendGiphy && surface.tab === 1) || (props.stickerPacks && surface.tab === 2)))}
       data-search-open={Boolean(surface.search)}
       onMouseDownCapture={(event) => {

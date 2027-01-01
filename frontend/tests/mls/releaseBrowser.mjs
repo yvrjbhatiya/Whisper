@@ -3,9 +3,10 @@ import { build } from "esbuild";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import encodeQR from "qr";
+import { exerciseTwoWay } from "./twoWay.mjs";
 
 const require = createRequire(import.meta.url);
-export async function exerciseBrowser({users,room,url,db,accept,clearSource}) {
+export async function exerciseBrowser({users,room,url,db,accept,clearSource,automaticGroup,freshPair}) {
   const host = "https://whisper.invalid";
   const {chromium}=require(process.env.PLAYWRIGHT_MODULE);
   const {outputFiles:[worker]}=await build({absWorkingDir:process.cwd(),entryPoints:["./src/lib/mlsMediaWorker.js"],
@@ -60,7 +61,7 @@ export async function exerciseBrowser({users,room,url,db,accept,clearSource}) {
   let leaked=false;
   try {
     const pages=[];
-    for(const user of users.slice(0,2)){
+    const createPage=async user=>{
       const context=await browser.newContext({serviceWorkers:"block"});
       if (pages.length===1) await context.addInitScript(()=>{window.androidTest=true;});
       const page=await context.newPage();
@@ -88,6 +89,13 @@ export async function exerciseBrowser({users,room,url,db,accept,clearSource}) {
           contentType:response.headers.get("content-type") || "application/json"});
       });
       await page.goto(host);
+      return page;
+    };
+    if (!process.argv.includes("--groups-only")) {
+    await exerciseTwoWay({createPage,db,...await freshPair()});
+    if (process.argv.includes("--two-way-only")) return;
+    for(const user of users.slice(0,2)){
+      const page=await createPage(user);
       await page.evaluate(({room,owner,token})=>{
         window.labels={};
         window.stopSession=window.start({owner,currentToken:{current:token},locked:new Set(),setCounts(){},
@@ -293,8 +301,89 @@ export async function exerciseBrowser({users,room,url,db,accept,clearSource}) {
     assert.deepEqual(await b.evaluate(()=>window.client.snapshot().rows.map(r=>r.seq)),[12]);
     assert.equal(await b.evaluate(()=>!!window.triedNetwork),false);
     console.log("PASS encrypted last message restored on offline startup before opening any conversation");
-    assert.equal(leaked,false);
+    for (const page of pages) await page.context().close();
     console.log("PASS two Edge contexts, three ordered offline sends after reload, Socket.IO hints, simulated foreground push and automatic missed-hint recovery");
+    }
+    const {name,dms,add}=await automaticGroup();
+    const groupPages=[];
+    const members=users.map(u=>u.user.id);
+    async function startMember(user,existing) {
+      const page=existing || await createPage(user);
+      if (!existing) page.on("pageerror",e=>console.log("Group fixture",e.message));
+      await page.evaluate(({owner,token,dms,name})=>{
+        window.group=()=>window.directory?.runtime?.room(name);
+        window.direct=(i=1)=>window.directory?.runtime?.room(dms[i-1]);
+        window.stopSession=window.start({owner,locked:new Set(),currentToken:{current:token},setCounts(){},
+          apiRead:async path=>{
+            const directory=await (await fetch(path,{headers:{authorization:"Bearer "+token}})).json();
+            directory.rows=directory.rows.filter(row=>[...dms,name].includes(row.room));
+            return directory;
+          },
+          setDirectory(dir){
+            if(!dir?.runtime) return;
+            window.detach?.();
+            window.socket?.disconnect();
+            window.directory=dir;
+            window.attach(token);
+          }});
+      },{owner:user.user.id,token:user.token,name,dms});
+      await page.waitForFunction(()=>window.socket?.connected);
+      if (!existing) groupPages.push(page);
+    }
+    for (const user of users.slice(0,3)) await startMember(user);
+    const [owner,late,original]=groupPages;
+    const invite = async i=>owner.evaluate(args=>window.directory.runtime.memberAdded(...args),await add(i));
+    for(const page of [owner,original]) await page.waitForFunction(()=>window.group()?.snapshot().verifiedSession?.epoch===1);
+    for(const page of [owner,late]) await page.waitForFunction(()=>window.direct()?.snapshot().verifiedSession?.epoch===1);
+    console.log("PASS group enrollment from Home without opening the group or entering a code");
+    const lateId=members[1];
+    const correctCode=await owner.evaluate(id=>window.direct().snapshot().pins[id],lateId);
+    assert.equal(await owner.evaluate(id=>window.direct().compare(id,"wrong",window.direct().snapshot().verifiedSession),lateId),false);
+    await invite(1);
+    await owner.waitForFunction(()=>window.directory.rows.find(row=>row.group)?.group.members.length===3);
+    await late.waitForFunction(()=>!!window.group());
+    await late.evaluate(()=>window.group().open());
+    await late.waitForFunction(()=>window.group().snapshot().state==="setup");
+    assert.equal(await late.evaluate(()=>window.group().send({type:"text",text:"blocked"})),false);
+    assert.equal(await owner.evaluate(id=>window.direct().snapshot().verifiedSession.mismatch[id],lateId),true);
+    assert.equal(await owner.evaluate(()=>window.group().snapshot().verifiedSession.epoch),1);
+    assert.equal(await owner.evaluate(([id,value])=>window.direct().compare(id,value,window.direct().snapshot().verifiedSession),[lateId,correctCode]),true);
+    console.log("PASS incorrect personal-chat code blocks group approval until corrected");
+    await late.waitForFunction(()=>window.group()?.snapshot().state==="ready");
+    for(const page of [owner,original]) {
+      await page.evaluate(()=>window.group().open());
+      await page.waitForFunction(()=>window.group()?.snapshot().verifiedSession?.epoch===2);
+    }
+    assert.equal(await late.evaluate(text=>window.group().send({type:"text",text}),marker),true);
+    for(const page of [owner,original]) await page.waitForFunction(text=>window.group().snapshot().rows.some(r=>r.text===text),marker);
+    for(const page of [owner,late]) {
+      await page.evaluate(()=>window.direct().open());
+      await page.waitForFunction(()=>window.direct().snapshot().state==="ready");
+      assert.equal(await page.evaluate(()=>window.direct().snapshot().rows.length),0);
+    }
+    assert.equal(leaked,false);
+    console.log("PASS owner-approved later addition over existing direct session, rotation, encrypted delivery and no visible DM");
+    await invite(3);
+    await invite(4);
+    await owner.waitForFunction(()=>window.directory.rows.find(row=>row.group)?.group.members.length===5);
+    await owner.evaluate(()=>{window.group().open();});
+    await owner.waitForFunction(()=>window.group().snapshot().state==="ready");
+    assert.equal(await owner.evaluate(()=>window.group().send({type:"text",text:"too early"})),false);
+    await owner.reload();
+    await startMember(users[0],owner);
+    for(const user of users.slice(3)) await startMember(user);
+    for(const page of groupPages) {
+      await page.waitForFunction(()=>window.group()?.snapshot().verifiedSession?.epoch===4);
+      assert.equal(await page.evaluate(()=>!!window.group().snapshot().verifiedSession.changed),false);
+      await page.evaluate(()=>window.group().open());
+      await page.waitForFunction(()=>window.group().snapshot().state==="ready");
+    }
+    const final=marker+"-five";
+    assert.equal(await groupPages[4].evaluate(text=>window.group().send({type:"text",text}),final),true);
+    for(const page of groupPages) await page.waitForFunction(text=>window.group().snapshot().rows.some(r=>r.text===text),final);
+    for(const page of groupPages.slice(3)) assert.equal(await page.evaluate(text=>window.group().snapshot().rows.some(r=>r.text===text),marker),false);
+    assert.equal(leaked,false);
+    console.log("PASS four accepted DMs, two offline additions across owner reload, five-way automatic encrypted group delivery and restricted prior history");
   } finally { await browser.close(); }
 }
 

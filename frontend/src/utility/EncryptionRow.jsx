@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, useSyncExternalStore } from "react";
 import { FiChevronRight, FiLock, FiAlertTriangle, FiUnlock } from "react-icons/fi";
-import { hasVerifiedSession } from "../lib/encryptionStatus";
+import { conversationEncryption } from "../lib/encryptionStatus";
 
 const Verification = lazy(() => import("./VerifyEncryption"));
 
@@ -43,8 +43,7 @@ function ChatRow({ entry, runtime, onClick }) {
   const view = useSyncExternalStore(runtime.subscribe,runtime.snapshot);
   const proof = view.verifiedSession;
   const mismatch = Object.keys(proof?.mismatch || {}).length > 0;
-  const active = !view.verificationFailed && ["ready","opening"].includes(view.state) &&
-    !proof?.rotating && hasVerifiedSession(entry,view);
+  const active = conversationEncryption(entry,view,{profile:true}) === "verified";
   return <Row onClick={onClick} warning={mismatch || view.verificationFailed}>
     {mismatch ? "Device codes differ. Tap to check." : active ?
       "Messages and media are end-to-end encrypted. Tap to verify." :

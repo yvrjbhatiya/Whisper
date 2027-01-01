@@ -12,8 +12,13 @@ import { createApplicationMessage, createCommit, createGroup, defaultCredentialT
 
 process.chdir(fileURLToPath(new URL("../../",import.meta.url)));
 const backend = createRequire(new URL("../../../backend/package.json",import.meta.url));
-const users = ["Alice","Bob","Charlie"].map(username=>({user:{username,id:randomBytes(12).toString("hex")},firebaseUid:randomUUID()}));
-const auth = await testAuth(users,{replica:true});
+const accounts = ["Alice","Bob","Charlie","Diana","Eli"].map(username=>({user:{username,id:randomBytes(12).toString("hex")},firebaseUid:randomUUID()}));
+const users = accounts.slice(0,3);
+const capacity = process.argv.includes("--capacity");
+const logins = capacity ? [...accounts,...Array.from({length:21},(_,i)=>({
+  user:{username:"member"+i,id:randomBytes(12).toString("hex")},firebaseUid:randomUUID(),
+}))] : accounts;
+const auth = await testAuth(logins,{replica:true});
 let server, transport;
 try {
   const {mountMls} = await import("../../../backend/mls/relay.mjs");
@@ -42,19 +47,21 @@ try {
   const chats = await Room.create([2,3].map(count=>({roomName:"synthetic-"+count,owner:ids[0],
     isPrivate:true,isDirect:count===2,members:ids.slice(0,count)})));
   assert.equal(backend("./services/roomPermissions").canSendToRoom(chats[0],ids[0]),false);
-  const app=backend("express")(), hints=[];
-  await mountMls({db,router:app,io:{to:targets=>({emit:(event,body)=>{
+  const app=backend("express")(), hints=[], pushes=[];
+  await mountMls({db,router:app,sendPush:(chat,sender,message,sessions)=>{
+    pushes.push({room:chat.roomName,sender,message,sessions});
+  },io:{to:targets=>({emit:(event,body)=>{
     hints.push({event,body});
     transport?.to(targets).emit(event,body);
   }})}});
   server=app.listen(0,"127.0.0.1");
   await once(server,"listening");
   const call=(i,path,body)=>fetch("http://127.0.0.1:"+server.address().port+"/"+path,{
-    method:body?"PUT":"GET",headers:{Authorization:"Bearer "+users[i].token,
+    method:body?"PUT":"GET",headers:{Authorization:"Bearer "+logins[i].token,
       "Content-Type":body instanceof Blob ? "application/octet-stream":"application/json"},
     body:body instanceof Blob ? body : JSON.stringify(body)});
   assert.equal((await call(0,"directory")).status,401);
-  for (const [i,user] of users.entries()) {
+  for (const [i,user] of logins.entries()) {
     const login=await fetch("http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=test",{
       method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({email:user.email,password:user.secret,returnSecureToken:true})});
@@ -63,7 +70,7 @@ try {
     const dir=await call(i,"directory");
     assert.equal(dir.status,200);
     user.dir=await dir.json();
-    assert.equal(user.dir.rows.length,i===2?1:2);
+    assert.equal(user.dir.rows.length,i>2?0:i===2?1:2);
   }
   const push = backend("./controllers/userController").registerPushToken;
   const token = randomBytes(48).toString("hex");
@@ -88,15 +95,41 @@ try {
     }}};
     for(const [i,pair] of pairs.entries()){
       const wire=pack({version:protocolVersions.mls10,wireformat:wireformats.mls_key_package,keyPackage:pair.publicPackage});
-      assert.ok((await call(i,path+"package",{wire})).ok);
+      const legacyRecipient = !index && i===1;
+      assert.ok((await call(i,path+(legacyRecipient ? "package" : "package?identities=1"),{wire})).ok);
       if(i) assert.equal((await (await call(0,path+"package?member="+participants[i])).json()).wire,wire);
     }
+    const readCreator = () => call(1,path+"package?member="+participants[0]);
+    assert.equal((await readCreator()).status,index ? 403 : 200);
     const initial=await createGroup({context,groupId:utf8(room),keyPackage:pairs[0].publicPackage,privateKeyPackage:pairs[0].privatePackage});
     const extraProposals=await Promise.all(pairs.slice(1).map(p=>processKeyPackage({context,state:initial,keyPackage:p.publicPackage})));
     const added=await createCommit({context,state:initial,extraProposals,ratchetTreeExtension:true});
     const welcome=pack(added.welcome);
     assert.equal((await call(1,path+"welcome",{wire:welcome})).status,403);
-    assert.equal((await call(0,path+"welcome",{wire:welcome})).status,200);
+    const wrong=structuredClone(added.welcome);
+    wrong.welcome.secrets[0].newMember[0]^=1;
+    assert.equal((await call(0,path+"welcome",{wire:pack(wrong)})).status,409);
+    const packages=db.collection("mls_setup");
+    assert.equal(await packages.countDocuments({room,usedBy:{$exists:true}}),0);
+    const attempts=await Promise.all([0,1].map(()=>call(0,path+"welcome",{wire:welcome})));
+    assert.deepEqual(attempts.map(res=>res.status),[200,200]);
+    assert.equal(await packages.countDocuments({room,usedBy:{$exists:true},wire:{$exists:false}}),participants.length);
+    assert.equal((await call(0,path+"package?member="+participants[1])).status,404);
+    const retry=pack({version:protocolVersions.mls10,wireformat:wireformats.mls_key_package,keyPackage:pairs[1].publicPackage});
+    assert.equal((await call(1,path+"package",{wire:retry})).status,200);
+    assert.equal((await call(0,path+"package?member="+participants[1])).status,404);
+    if (!index) assert.equal((await call(1,"mls:"+chats[1]._id+"/package",{wire:retry})).status,409);
+    const historical=await readCreator();
+    if (!index) {
+      const {wire}=await historical.json();
+      assert.equal(wire,pack({version:protocolVersions.mls10,wireformat:wireformats.mls_key_package,keyPackage:pairs[0].publicPackage}));
+      assert.equal((await call(0,"mls:"+chats[1]._id+"/package",{wire})).status,409);
+      console.log("PASS build 39 recipient reads original public identity after Welcome, cross-room reuse rejected");
+    } else {
+      assert.equal(historical.status,403);
+      assert.equal(await packages.countDocuments({room,publicIdentity:{$exists:true}}),0);
+    }
+    console.log("PASS atomic one-time KeyPackages and concurrent Welcome retry");
     assert.equal((await (await call(1,path+"welcome")).json()).wire,welcome);
     const bob=await joinGroup({context,keyPackage:pairs[1].publicPackage,privateKeys:pairs[1].privatePackage,welcome:structuredClone(added.welcome.welcome)});
     const file=randomUUID();
@@ -148,12 +181,46 @@ try {
   await exerciseClient({users,room:"mls:"+group._id,url:"http://127.0.0.1:"+server.address().port,db,marker});
   await deleteForMe(group);
   console.log("PASS per-user group deletion retains group membership and search entry");
+  if (capacity) {
+    const password=randomUUID(), inviteId="AABBCCDD";
+    const full=await Room.create({roomName:"full-group",owner:ids[0],isPrivate:true,inviteId,
+      password:await backend("bcrypt").hash(password,4),members:logins.slice(0,24).map(u=>u.user.id)});
+    const add = async i=>{
+      const res={status(n){this.code=n;return this;},json(data){this.body=data;}};
+      await controller.addMember({app,user:await User.findById(ids[0]),params:{roomName:full.roomName},
+        body:{username:logins[i].user.username}},res);
+      return res;
+    };
+    const join = async i=>{
+      const res={status(n){this.code=n;return this;},json(data){this.body=data;}};
+      await controller.joinPrivateRoom({app,user:await User.findById(logins[i].user.id),body:{password,inviteId}},res);
+      return res;
+    };
+    const race = await Promise.all([add(24),join(25)]);
+    assert.equal(race.filter(r=>r.body.success).length,1);
+    assert.equal(race.filter(r=>r.code===409).length,1);
+    const excluded = race[0].body.success ? 25 : 24;
+    for(const result of [await add(excluded),await join(excluded)]) {
+      assert.equal(result.code,409);
+      assert.match(result.body.error,/25 people/);
+    }
+    assert.equal((await Room.findById(full._id)).members.length,25);
+    const room="mls:"+full._id;
+    const participants=logins.filter((_,i)=>i!==excluded);
+    for(const [i,user] of logins.entries()) {
+      user.dir=await (await call(i,"directory")).json();
+      assert.equal(user.dir.pendingSetup.includes(room),i!==excluded);
+    }
+    assert.equal((await call(excluded,room+"/packages")).status,403);
+    console.log("PASS 25-person atomic capacity across admin add and password join, excluded member denied");
+    await exerciseClient({users:participants,room,url:"http://127.0.0.1:"+server.address().port,db,marker});
+  }
   if (process.argv.includes("--browser")) {
     const {exerciseBrowser}=await import("./releaseBrowser.mjs");
     const {userRoom}=backend("./config/socketRooms");
     transport=new (backend("socket.io").Server)(server);
     transport.use((socket,next)=>{
-      const account=users.find(user=>user.token && user.token===socket.handshake.auth.token);
+      const account=accounts.find(user=>user.token && user.token===socket.handshake.auth.token);
       if(!account) return next(new Error("Authentication required"));
       socket.data.id=account.user.id;
       next();
@@ -169,7 +236,50 @@ try {
       const directory=await (await call(1,"directory")).json();
       assert.ok(directory.pendingSetup.includes("mls:"+chat._id));
     };
-    await exerciseBrowser({users,room:"mls:"+chat._id,url:"http://127.0.0.1:"+server.address().port,db,accept,clearSource:()=>deleteForMe(chat)});
+    const automaticGroup = async()=>{
+      const dms = [];
+      for (const {user} of accounts.slice(1)) {
+        const dm = await Room.create({roomName:"intro-"+user.username,members:[user.id,ids[0]],
+          isPrivate:true,isDirect:true,requestedBy:user.id,requestStatus:"pending"});
+        await controller.respondToMessageRequest({app,params:{action:"accept",roomName:dm.roomName},user:{_id:ids[0]}},
+          {json:data=>assert.equal(data.status,"accepted")});
+        dms.push("mls:"+dm._id);
+      }
+      const group = await Room.create({roomName:"intro-group",members:[ids[0],ids[2]],owner:ids[0],isPrivate:true,isDirect:false});
+      const name = "mls:"+group._id;
+      const dir = await (await call(0,"directory")).json();
+      for (const room of [name,...dms]) assert.ok(dir.pendingSetup.includes(room));
+      return {name,dms,add:async i=>{
+        const username = accounts[i].user.username.toLowerCase();
+        let added;
+        await controller.addMember({app,params:{roomName:group.roomName},user:await User.findById(ids[0]),body:{username}},
+          {json:data=>{added=data.memberId;}});
+        assert.equal(added,accounts[i].user.id);
+        return [group.roomName,added,username];
+      }};
+    };
+    const freshPair=async()=>{
+      const pair=accounts.slice(3,5);
+      const members=pair.map(account=>account.user.id);
+      const results=await Promise.all(pair.map(async(_,i)=>{
+        let result;
+        await controller.createDirectRoom({app,user:await User.findById(members[i]),
+          body:{username:pair[1-i].user.username,targetId:members[1-i]}},{json:data=>{result=data;}});
+        return result;
+      }));
+      assert.deepEqual(results.map(row=>row.status).sort(),["incoming","outgoing"]);
+      assert.equal(results[0].room.name,results[1].room.name);
+      const matches=await Room.find({directKey:[...members].sort().join(":")});
+      assert.equal(matches.length,1);
+      const [direct]=matches;
+      assert.equal(direct.requestStatus,"pending");
+      console.log("PASS simultaneous requests created one DM pending explicit acceptance");
+      return {pair,room:"mls:"+direct._id,source:direct.roomName,hints,pushes,
+        accept:()=>controller.respondToMessageRequest({
+          app,params:{action:"accept",roomName:direct.roomName},user:{_id:members.find(id=>id!==String(direct.requestedBy))},
+        },{json:data=>assert.equal(data.status,"accepted")})};
+    };
+    await exerciseBrowser({users:accounts,automaticGroup,freshPair,room:"mls:"+chat._id,url:"http://127.0.0.1:"+server.address().port,db,accept,clearSource:()=>deleteForMe(chat)});
   }
   for(const collection of ["mls_rooms","mls_events","mls_setup","mls_media"]){
     const records=await db.collection(collection).find({},{promoteBuffers:true}).toArray();

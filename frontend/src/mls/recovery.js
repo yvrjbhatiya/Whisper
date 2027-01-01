@@ -12,7 +12,8 @@ export async function collectHistory(db,lock = fn => fn()) {
     const {rows,older} = await lock(() => historyPage(db,cursor));
     entries.unshift(...rows.filter(row => !row.pendingState && !row.deleted && !row.hidden)
       .map(({userId,timestamp,text,privateFile,media,stickerId,caption}) => {
-        const entry = {userId,timestamp,text,caption};
+        const entry = {userId,timestamp,text};
+        if (caption !== undefined) entry.caption = caption;
         if (stickerId) entry.stickerId = stickerId;
         if (privateFile) {
           entry.privateFile = privateFile;

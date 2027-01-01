@@ -1,9 +1,11 @@
 import { flushSync } from "react-dom";
 import { motionAllowed, motionTiming } from "./motion";
 
-let pending;
+let pending, chatMotion;
 
 export function finishNavigation() {
+  chatMotion?.cancel();
+  chatMotion = undefined;
   const previous = pending;
   if (!previous) return;
   previous.commit();
@@ -13,6 +15,20 @@ export function finishNavigation() {
 
 export function navigateScreen(direction, change) {
   finishNavigation();
+  // Keep the live timeline visible as local history becomes ready. A view
+  // transition would freeze the empty wallpaper for the whole slide.
+  if (direction === "chat" && motionAllowed()) {
+    flushSync(change);
+    const screen = document.querySelector(".h-app");
+    chatMotion = screen?.animate?.([
+      { opacity: .72, transform: "translateX(12px)" },
+      { opacity: 1, transform: "translateX(0)" },
+    ], { duration: motionTiming.screen, easing: motionTiming.easeOut });
+    if (chatMotion) chatMotion.onfinish = event => {
+      if (chatMotion === event.target) chatMotion = undefined;
+    };
+    return;
+  }
   if (!document.startViewTransition || !motionAllowed()) {
     change();
     return;
@@ -25,7 +41,7 @@ export function navigateScreen(direction, change) {
     flushSync(change);
   };
   root.dataset.navigation = direction;
-  root.style.setProperty("--screen-duration", (direction === "back" ? motionTiming.close : motionTiming.screen) + "ms");
+  root.style.setProperty("--screen-duration", (direction.endsWith("back") ? motionTiming.close : motionTiming.screen) + "ms");
   let transition;
   const clear = () => {
     if (pending && pending.transition !== transition) return;

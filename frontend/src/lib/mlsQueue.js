@@ -42,6 +42,15 @@ export async function openMlsQueue(prefix, roomId) {
   }
   const get = id => transaction("readonly", store => store.get(id));
   const read = async id => decode(await get(id), id);
+  async function readMany(ids) {
+    // One consistent IndexedDB read for the page. Authenticate each record
+    // against its requested ID just as for a single read.
+    const requests = [];
+    await transaction("readonly", store => {
+      for (const id of ids) requests.push(store.get(id));
+    });
+    return Promise.all(requests.map((request, i) => decode(request.result, ids[i])));
+  }
   async function commit(jobs, remove = [], upload) {
     const records = await Promise.all(jobs.map(encode));
     await transaction("readwrite", store => {
@@ -57,7 +66,7 @@ export async function openMlsQueue(prefix, roomId) {
     return task;
   }
   return {
-    read, commit,
+    read, readMany, commit,
     clearTimeline: index => commit([index], ["row", "page", "unsupported", "received"].map(
       prefix => IDBKeyRange.bound(":" + prefix + ":", ":" + prefix + ";", false, true)
     )),

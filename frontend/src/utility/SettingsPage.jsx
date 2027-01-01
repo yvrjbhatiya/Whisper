@@ -28,6 +28,7 @@ import AvatarPicker from "./AvatarPicker";
 import { useAvatarSelection } from "../lib/useAvatarSelection";
 import AccountPage from "./AccountPage";
 import StoragePage from "./StoragePage";
+import HelpCenter from "./HelpCenter";
 import DevicesPage from "./DevicesPage";
 import PrivacyControls from "./PrivacyControls";
 
@@ -40,33 +41,6 @@ import { useActions, usePreferences } from "../lib/useActions";
 import { notify } from "../lib/notify";
 
 const appShare = registerPlugin("AppShare");
-
-const helpTopics = [
-  [
-    "How do I send a direct message?",
-    "Tap +, find a username, and send a request. You can chat once they accept.",
-  ],
-  [
-    "How do I create or join a group?",
-    "Choose Private group to create one. To join, choose Join with ID and enter the group ID and password.",
-  ],
-  [
-    "Where is the group ID?",
-    "Tap the group name. Use the eye to show or hide the ID. You can copy it even while hidden.",
-  ],
-  [
-    "What is the file size limit?",
-    "You can send files up to 3 MB using the paperclip.",
-  ],
-  [
-    "Does clearing a chat delete it for everyone?",
-    "No. Open the chat profile and select Clear chat. Only your history is cleared.",
-  ],
-  [
-    "What happens when I block someone?",
-    "Tap Block user on their profile. Their messages in shared groups remain visible.",
-  ],
-];
 
 export default function SettingsPage({
   user,
@@ -770,26 +744,7 @@ export default function SettingsPage({
                 </button>
               </>
             )}
-            {section === "help" && (
-              <>
-                <p className={muted}>{"Quick guides."}</p>
-                <div className="space-y-3">
-                  {helpTopics.map(([question, answer]) => (
-                    <details key={question} className={`${card} group`}>
-                      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
-                        {question}
-                        <FiChevronRight className="shrink-0 transition-transform group-open:rotate-90" />
-                      </summary>
-                      <p
-                        className={`mt-3 border-t border-fog-200 pt-3 dark:border-white/10 ${muted}`}
-                      >
-                        {answer}
-                      </p>
-                    </details>
-                  ))}
-                </div>
-              </>
-            )}
+            {section === "help" && <HelpCenter card={card} muted={muted} />}
           </div>
         )}
       </div>

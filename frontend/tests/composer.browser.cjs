@@ -103,8 +103,16 @@ async function exerciseOverlay(browser, url, navigation) {
   await pullPicker(-100);
   assert.equal(await page.evaluate(() => window.__whisperCloseComposerPicker()),true);
   await page.waitForFunction(h => document.querySelector(".composer-slot").clientHeight === h,345-navigation);
+  await slot.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
   assert.equal(await top(),anchor);
-  console.log("PASS grip expansion, cancellation, tab switching, anchoring, collapse and Back", navigation);
+  await click("Open attachments");
+  await pullPicker(-110);
+  assert.ok(await space() >= expanded);
+  await slot.getByRole("button",{name:"Collapse attachments"}).waitFor();
+  await pullPicker(110);
+  assert.equal(await top(),anchor);
+  await click("Insert emoji");
+  console.log("PASS attachment and emoji grip expansion, cancellation, tab switching, anchoring, collapse and Back", navigation);
   if (navigation === 24) {
     const touch = await page.context().newCDPSession(page);
     const swipe = async (selector, direction, next) => {
@@ -495,10 +503,12 @@ async function profileTimeline(browser, origin) {
 }
 
 async function exerciseGestures(browser, origin) {
-  const page = await browser.newPage({viewport:{width:390,height:810}, isMobile:true, hasTouch:true});
+  const page = origin ? await browser.newPage({viewport:{width:390,height:810}, isMobile:true, hasTouch:true})
+    : (await bundledFixture(browser)).page;
+  if (!origin) await page.setViewportSize({width:390,height:810});
   const failures = [];
   page.on("pageerror", error => failures.push(error.message));
-  await page.goto(origin + "fixture.html?gestures", {waitUntil:"commit"});
+  await page.goto(origin ? origin + "fixture.html?gestures" : "https://whisper.invalid/?gestures", {waitUntil:"commit"});
   const bar = page.locator('[data-filter-id][aria-selected="true"]');
   await bar.waitFor({timeout:60000});
   const cdp = await page.context().newCDPSession(page);
@@ -616,7 +626,9 @@ async function exerciseGestures(browser, origin) {
 }
 
 async function exerciseHistory(browser, origin) {
-  const page = await browser.newPage({viewport:{width:390,height:800}});
+  const page = origin ? await browser.newPage({viewport:{width:390,height:800}})
+    : (await bundledFixture(browser)).page;
+  if (!origin) await page.setViewportSize({width:390,height:800});
   await page.addInitScript(() => {
     const original = Element.prototype.animate;
     window.arrivals = [];
@@ -626,7 +638,7 @@ async function exerciseHistory(browser, origin) {
       return original.call(this,frames,options);
     };
   });
-  await page.goto(origin+"fixture.html",{waitUntil:"commit"});
+  await page.goto(origin ? origin+"fixture.html" : "https://whisper.invalid/",{waitUntil:"commit"});
   const row = id => page.locator('[data-message-id="m'+id+'"]');
   const update = detail => page.evaluate(value => window.dispatchEvent(new CustomEvent("timeline-fixture",{detail:value})),detail);
   await row(6099).waitFor({timeout:60000});
@@ -684,6 +696,54 @@ async function bundledFixture(browser) {
     return route.abort();
   });
   return {page,errors};
+}
+
+async function exerciseOpening(browser) {
+  const {page,errors} = await bundledFixture(browser);
+  page.setDefaultTimeout(6000);
+  await page.goto("https://whisper.invalid/?opening");
+  for (const name of ["Direct","Group","Direct"]) {
+    const frames = await page.getByRole("button",{name,exact:true}).evaluate(async button=>{
+      const start = performance.now();
+      button.click();
+      const samples = [];
+      do {
+        await new Promise(requestAnimationFrame);
+        const el = document.querySelector(".message-timeline");
+        if (!el) continue;
+        const last = el.querySelector('[data-message-id="m40"]');
+        samples.push([Math.round(performance.now()-start),el.scrollHeight-el.clientHeight-el.scrollTop,
+          last ? Math.round(last.getBoundingClientRect().bottom) : null,
+          document.querySelector(".motion-latest")?.dataset.visible]);
+      } while (performance.now()-start < 400 || samples.length < 5 && performance.now()-start < 1200);
+      return samples;
+    });
+    console.log(name,JSON.stringify(frames.slice(0,8)));
+    assert.ok(frames.length);
+    assert.ok(frames.every(([,gap,y,visible])=>Math.abs(gap)<=1 && y && Math.abs(y-frames[0][2])<=1 && visible!=="true"));
+    await page.getByRole("button",{name:"Back to chats"}).click();
+    await page.getByText("Group",{exact:true}).waitFor();
+    await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished)));
+  }
+  for (const [name,status] of [["Pending group",/Securing the group/],["Pending direct",/Securing this chat/]]) {
+    await page.getByRole("button",{name}).click();
+    await page.getByText(status).waitFor();
+    const field=page.getByLabel("Message",{exact:true});
+    await field.fill("Draft while connecting");
+    const send=page.getByRole("button",{name:"Send message",exact:true});
+    assert.ok(await send.isDisabled());
+    assert.equal(await page.getByText(/Check again|Verify devices|Messages and media are end-to-end/).count(),0);
+    await page.evaluate(()=>window.finishSetup());
+    await page.locator(".message-timeline").waitFor();
+    assert.equal(await field.inputValue(),"Draft while connecting");
+    assert.ok(await send.isEnabled());
+    await page.getByRole("button",{name:"Back to chats"}).click();
+    await page.getByText("Group",{exact:true}).waitFor();
+  }
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log("PASS direct and group drafting across setup, no code prompt or early send");
+  console.log("PASS direct and group opening stays anchored from the first timeline frame");
 }
 
 async function exercisePhotos(browser) {
@@ -773,10 +833,15 @@ async function exerciseNotice(browser) {
 }
 
 async function run() {
-  if (process.argv.includes("--notice") || process.argv.includes("--photos") || process.argv.includes("--bundled-overlay")) {
+  if (process.argv.includes("--bundled-gestures") || process.argv.includes("--opening") || process.argv.includes("--notice") || process.argv.includes("--photos") || process.argv.includes("--bundled-overlay")) {
     const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
     try {
       if (process.argv.includes("--bundled-overlay")) for (const navigation of [24,48]) await exerciseOverlay(browser,null,navigation);
+      if (process.argv.includes("--bundled-gestures")) {
+        await exerciseGestures(browser);
+        await exerciseHistory(browser);
+      }
+      if (process.argv.includes("--opening")) await exerciseOpening(browser);
       if (process.argv.includes("--notice")) await exerciseNotice(browser);
       if (process.argv.includes("--photos")) await exercisePhotos(browser);
     }
