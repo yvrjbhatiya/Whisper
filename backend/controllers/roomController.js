@@ -1,6 +1,8 @@
 const { visible: privacyVisible, contactsFor, profileContacts } = require("../services/privacy");
 const { logError } = require("../services/safeLog");
 const Room = require("../models/Room");
+const { maxMembers } = require("../mls/limits");
+const { requiresEncryption } = require("../mls/policy");
 const Message = require("../models/Message");
 const Voice = require("../models/Voice");
 const Attachment = require("../models/Attachment");
@@ -250,7 +252,15 @@ exports.createDirectRoom = async (req, res) => {
   let room = await Room.findOne({ directKey });
   if (!room) {
     if (!privacyVisible(peer, "requests", req.user._id)) return res.status(403).json({ error: "This user is not accepting message requests." });
-    try { room = await Room.create({ roomName: `dm-${crypto.randomBytes(12).toString("hex")}`, isPrivate: true, isDirect: true, directKey, members: [req.user._id, peer._id], requestStatus: "pending", requestedBy: req.user._id }); }
+    try {
+      // Opposite requests share a unique pair. Only the insert chooses the
+      // initiator, and neither request can accept on the recipient's behalf.
+      room = await Room.findOneAndUpdate({ directKey }, { $setOnInsert: {
+        roomName: "dm-" + crypto.randomBytes(12).toString("hex"), isPrivate: true,
+        isDirect: true, directKey, members: [req.user._id, peer._id],
+        requestStatus: "pending", requestedBy: req.user._id,
+      } }, { upsert: true, returnDocument: "after" });
+    }
     catch (error) { if (error.code !== 11000) throw error; room = await Room.findOne({ directKey }); }
   } else if (room.requestStatus === "cancelled" || (room.requestStatus === "declined" && String(room.requestedBy) !== String(req.user._id))) {
     if (!privacyVisible(peer, "requests", req.user._id)) return res.status(403).json({ error: "This user is not accepting message requests." });
@@ -311,18 +321,39 @@ exports.findPrivateRoom = async (req, res) => {
   res.json({ room: { name: room.displayName || room.roomName, icon: room.icon || "users", description: room.description || "" } });
 };
 
+// Reserve a slot and add the account in one write. A simultaneous password
+// join and an admin invitation must not both take the last slot.
+async function admitMember(room, memberId, permission, res) {
+  const encrypted = requiresEncryption(room);
+  const updated = await Room.findOneAndUpdate({
+    _id:room._id, isDirect:{$ne:true}, isPrivate:room.isPrivate, ...permission,
+    members:{$ne:memberId}, bannedMembers:{$ne:memberId},
+    ...(encrypted && {[`members.${maxMembers - 1}`]:{$exists:false}}),
+  }, {$addToSet:{members:memberId}, $pull:{removedMembers:memberId}}, {returnDocument:"after"});
+  if (!updated) {
+    const full = encrypted && await Room.exists({_id:room._id,[`members.${maxMembers - 1}`]:{$exists:true}});
+    res.status(409).json({error:full ? `This group is full (${maxMembers} people including the owner).` :
+      "Group membership changed. Please refresh and try again."});
+  }
+  return updated;
+}
+
 exports.joinPrivateRoom = async (req, res) => {
   const inviteId = req.body.inviteId?.trim().toUpperCase();
   const { password } = req.body;
-  const room = await Room.findOne({ inviteId }).select("+password");
+  let room = await Room.findOne({ inviteId }).select("+password");
   if (!room || !room.isPrivate || !(await bcrypt.compare(password || "", room.password || ""))) return res.status(403).json({ error: "That group ID or password is incorrect." });
   if ((room.bannedMembers || []).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "You can't join this group." });
   const joined = !room.members.some((id) => String(id) === String(req.user._id));
-  if (joined) room.members.push(req.user._id);
-  room.removedMembers = (room.removedMembers || []).filter((id) => String(id) !== String(req.user._id));
-  await room.save();
+  if (joined) {
+    room = await admitMember(room,req.user._id,{inviteId,password:room.password},res);
+    if (!room) return;
+  }
   await reopenHistory(req.user, room.roomName);
-  if (joined) await logRoomActivity(req, room, `${displayUser(req.user)} joined the group`);
+  if (joined) {
+    await logRoomActivity(req, room, `${displayUser(req.user)} joined the group`);
+    req.app.get("io")?.to(room.members.map(userRoom)).emit("mls:directory");
+  }
   notifyRoomChange(req, room);
   res.json({ success: true, room: { name: room.roomName, displayName: room.displayName || room.roomName, icon: room.icon || "users", isPrivate: true, inviteId: room.inviteId } });
 };
@@ -384,7 +415,7 @@ exports.updateRoomProfile = async (req, res) => {
 };
 
 exports.addMember = async (req, res) => {
-  const room = await roomForMember(req, res);
+  let room = await roomForMember(req, res);
   if (!room) return;
   if (String(room.owner) !== String(req.user._id) && !(room.admins || []).some((id) => String(id) === String(req.user._id))) return res.status(403).json({ error: "Only group admins can add members." });
   const username = req.body.username?.trim().toLowerCase();
@@ -401,9 +432,18 @@ exports.addMember = async (req, res) => {
       return res.status(403).json({ error: "This user does not allow you to add them." });
     }
   }
-  if (!alreadyMember) { room.members.push(member._id); room.removedMembers = (room.removedMembers || []).filter((id) => String(id) !== String(member._id)); await room.save(); await reopenHistory(member, room.roomName); await logRoomActivity(req, room, `${displayUser(req.user)} added ${displayUser(member)}`, [member._id]); }
+  if (!alreadyMember) {
+    room = await admitMember(room,member._id,{
+      $and:[{members:req.user._id},{bannedMembers:{$ne:req.user._id}},
+        {$or:[{owner:req.user._id},{admins:req.user._id}]}],
+    },res);
+    if (!room) return;
+    await reopenHistory(member,room.roomName);
+    await logRoomActivity(req,room,`${displayUser(req.user)} added ${displayUser(member)}`,[member._id]);
+  }
   notifyRoomChange(req, room);
-  res.json({ success: true });
+  if (!alreadyMember) req.app.get("io")?.to(room.members.map(userRoom)).emit("mls:directory");
+  res.json({ success: true, memberId: String(member._id) });
 };
 
 exports.removeMember = async (req, res) => {

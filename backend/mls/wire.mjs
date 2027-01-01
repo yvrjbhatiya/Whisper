@@ -10,7 +10,7 @@ export const pack = message => bytesToBase64(encode(mlsMessageEncoder, message))
 export const validId = id => typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
 
 export function readFrame(wire, format) {
-  if (typeof wire !== "string" || !wire.length || wire.length > 32768) throw new Error("Invalid wire size");
+  if (typeof wire !== "string" || !wire.length || wire.length > (format === wireformats.mls_welcome ? 98304 : 32768)) throw new Error("Invalid wire size");
   const bytes = base64ToBytes(wire);
   const result = mlsMessageDecoder(bytes, 0);
   if (!result || result[1] !== bytes.length || result[0].version !== protocolVersions.mls10 ||
@@ -37,7 +37,7 @@ export function validateFrame(kind, wire, room, sender, id, {epoch=1, recipients
   const frame = readFrame(wire, wireformats.mls_private_message);
   const body = frame.privateMessage;
   const type = kind === "application" ? contentTypes.application : contentTypes.commit;
-  if (!["application","remove","add","revoke"].includes(kind) || !validId(id) || text(body.groupId) !== room || body.epoch !== BigInt(epoch) ||
+  if (!["application","remove","add","revoke","refresh"].includes(kind) || !validId(id) || text(body.groupId) !== room || body.epoch !== BigInt(epoch) ||
       body.contentType !== type || text(body.authenticatedData) !== id || !body.ciphertext.length)
     throw new Error("Invalid encrypted envelope");
   return frame;

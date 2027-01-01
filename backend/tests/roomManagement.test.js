@@ -163,9 +163,18 @@ test("an owner who leaves transfers ownership to another admin", async () => {
   assert.equal(res.body.success, true); assert.equal(room.owner, "admin"); assert(!room.members.includes("owner"));
 });
 
-test("rejoining after leaving advances the history cutoff and removes the kicked marker", async () => {
+test("rejoining after leaving advances the history cutoff and removes the kicked marker", async t => {
   const room = makeRoom(); room.isPrivate = true; room.inviteId = "ABCDEF12"; room.password = await bcrypt.hash("password", 4); room.members = ["owner", "admin"]; room.removedMembers = ["member"];
   Room.findOne = () => ({ select: async () => room });
+  t.mock.method(Room,"findOneAndUpdate",async (filter,change,options)=>{
+    assert.equal(filter.inviteId,room.inviteId);
+    assert.equal(filter.password,room.password);
+    assert.equal(filter.bannedMembers.$ne,"member");
+    assert.equal(options.returnDocument,"after");
+    room.members.push(change.$addToSet.members);
+    room.removedMembers = room.removedMembers.filter(id=>id !== change.$pull.removedMembers);
+    return room;
+  });
   let update; User.updateOne = async (_filter, body) => { update = body; };
   const req = request("member", { inviteId: "ABCDEF12", password: "password" });
   req.user.clearedRooms = [{ room: "test", clearedAt: new Date(0), hidden: true, left: true }];
