@@ -30,9 +30,9 @@ import AccountPage from "./AccountPage";
 import StoragePage from "./StoragePage";
 import DevicesPage from "./DevicesPage";
 import PrivacyControls from "./PrivacyControls";
-import AppLockSettings from "./AppLockSettings";
-import { chatTitle } from "../lib/chatTitle";
+
 import EncryptionStatus from "./EncryptionStatus";
+import EncryptionRow from "./EncryptionRow";
 import { apiFetch, apiRead } from "../lib/api";
 import { API_URL } from "../lib/config";
 import { getAndroidVersion } from "../lib/appUpdater";
@@ -74,7 +74,7 @@ export default function SettingsPage({
   rooms,
   chatLocks,
   encryptionAccount,
-  onLockChat,
+  encryptedChats,
   storageCacheRef,
   onSave,
   onProfile,
@@ -594,37 +594,19 @@ export default function SettingsPage({
                     </h3>
                   </div>
                   <div className="overflow-hidden rounded-[14px] border border-fog-200 bg-white dark:border-white/10 dark:bg-coal-raised">
+                    {encryptedChats?.length > 0 && !encryptionAccount?.unavailable && <div className="mx-3 border-b border-fog-200 dark:border-white/10">
+                      <EncryptionRow entries={encryptedChats} directory={encryptionAccount.directory} />
+                    </div>}
                     {[
-                      [
+                      ...(encryptedChats?.length && !encryptionAccount?.unavailable ? [] : [[
                         FiInfo,
-                        "Message encryption",
+                        "Encryption",
                         "",
                         <div className="space-y-3">
                           <EncryptionStatus showLabel={false} account={encryptionAccount || {}} />
                           <p className={muted}>Account sign-in does not verify an encryption device. Password recovery cannot recover encryption keys.</p>
                         </div>,
-                      ],
-                      [
-                        FiShield,
-                        "App lock",
-                        "Protect Whisper on this device.",
-                        <AppLockSettings />,
-                      ],
-                      ...(chatLocks.supported ? [[
-                        FiShield,
-                        "Chat lock",
-                        "Hide private conversations on this device.",
-                        <div className="space-y-2">
-                          <p className={muted}>Set an app PIN first. Open Locked Chats in All to view a chat or remove its lock. This protects access on this phone only.</p>
-                          {rooms.filter(room => (room.isDirect || room.isPrivate) && !room.kicked && !room.historyCleared)
-                            .map(room => <button key={room.name} type="button"
-                              className="flex min-h-11 w-full items-center justify-between gap-3 text-sm"
-                              onClick={() => onLockChat(room.name)}>
-                              <span className="truncate">{chatTitle(room)}</span>
-                              <span className="text-iris-600 dark:text-iris-300">Lock</span>
-                            </button>)}
-                        </div>,
-                      ]] : []),
+                      ]]),
                       [
                         FiUsers,
                         "Blocked users",

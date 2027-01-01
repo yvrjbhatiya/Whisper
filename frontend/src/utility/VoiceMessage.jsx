@@ -10,7 +10,7 @@ import { formatMediaDuration } from "../lib/messageLayout";
 let activeAudio = null;
 let analyzingAudio = false;
 
-function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar, metadata, onPlaybackChange }) {
+function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar, metadata, onPlaybackChange, privateSource }) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [current, setCurrent] = useState(0);
@@ -37,9 +37,9 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar, metada
     if (audioRef.current) return Promise.resolve(audioRef.current);
     if (loadingRef.current) return loadingRef.current;
     setDownloadPercent(null);
-    loadingRef.current = downloadAttachment(accountId, id,
+    loadingRef.current = (privateSource ? privateSource() : downloadAttachment(accountId, id,
       (signal) => authenticatedFetch(`${API_URL}/api/messages/voice/${id}`, { token, signal }),
-      (received, total) => { if (mountedRef.current && total) setDownloadPercent(Math.round(received * 100 / total)); })
+      (received, total) => { if (mountedRef.current && total) setDownloadPercent(Math.round(received * 100 / total)); }))
       .then((blob) => {
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
         if (AudioContextClass && mountedRef.current && !analyzingAudio && blob.size <= 512 * 1024) {
@@ -94,7 +94,7 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar, metada
       });
 
     return loadingRef.current;
-  }, [id, token, accountId, duration]);
+  }, [id, token, accountId, duration, privateSource]);
 
   useEffect(
     () => {

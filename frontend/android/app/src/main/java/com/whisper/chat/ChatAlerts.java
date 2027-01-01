@@ -50,7 +50,8 @@ final class ChatAlerts {
         String room = data.get("room");
         String id = data.get("messageId");
         if (room == null || room.length() > 128 || id == null || !id.matches("[0-9a-f]{24}")) return;
-        if (NotificationActionReceiver.protectedDestination(room) || !"legacy".equals(data.getOrDefault("protocol", "legacy"))) return;
+        boolean encrypted = "mls-v1".equals(data.get("protocol"));
+        if (NotificationActionReceiver.protectedDestination(room) || (!encrypted && !"legacy".equals(data.getOrDefault("protocol", "legacy")))) return;
         if (AppLock.protectedChat(context, binding.owner, room)) return;
         JSONObject policy = policy(context, binding.owner);
         boolean group = "room".equals(data.get("kind"));
@@ -64,7 +65,8 @@ final class ChatAlerts {
         List<JSONObject> history = history(state);
         if (history.stream().anyMatch(item -> id.equals(item.optString("id")))) return;
         boolean older = !history.isEmpty() && compare(sent, id, history.get(history.size() - 1)) < 0;
-        boolean unlocked = !AppLock.enabled(context);
+        state.put("encrypted", encrypted || state.optBoolean("encrypted"));
+        boolean unlocked = !AppLock.enabled(context) && !state.optBoolean("encrypted");
         boolean preview = unlocked && "1".equals(data.get("preview")) && policy.optBoolean("previews", true);
         boolean sender = unlocked && "1".equals(data.getOrDefault("sender", data.get("preview"))) && policy.optBoolean("sender", true);
         redact(history, sender, preview);
@@ -247,7 +249,12 @@ final class ChatAlerts {
             .setOnlyAlertOnce(silent).setContentIntent(tap)
             .setDeleteIntent(action(context, DISMISS, binding, room, id, timestamp, PendingIntent.FLAG_IMMUTABLE));
         if (picture != null) notification.setLargeIcon(picture.getBitmap());
-        if (unlocked) notification.addAction(reply).addAction(read).addAction(mute);
+        if (state.optBoolean("encrypted")) notification.addAction(android.R.drawable.ic_menu_send, "Open chat", tap);
+        else if (unlocked) {
+            if (BuildConfig.MLS_REQUIRED) notification.addAction(android.R.drawable.ic_menu_send, "Open chat", tap);
+            else notification.addAction(reply);
+            notification.addAction(read).addAction(mute);
+        }
         if (names && !tip.optString("senderId").isEmpty()) {
             ConversationShortcut.attach(context, notification, room, title, group ? null : latestSender, picture, open);
         } else ConversationShortcut.remove(context, room);

@@ -5,8 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "android:sync": "npm run build && npx cap sync android",
+    "build": "npm run build:mls",
+    "build:mls": "node scripts/buildMls.mjs",
+    "build:render-test": "node scripts/buildRenderTest.mjs",
+    "android:sync:mls": "npm run build:mls && cap sync android",
+    "android:sync": "npm run android:sync:mls",
     "android:open": "npx cap open android",
     "android:run": "npm run android:sync && npx cap run android",
     "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0",
@@ -19,16 +22,22 @@
     "@capacitor/keyboard": "^8.0.7",
     "@capacitor/push-notifications": "^8.1.4",
     "@matrix-org/matrix-sdk-crypto-wasm": "19.3.1",
+    "@noble/ciphers": "2.5.0",
+    "@noble/curves": "2.5.1",
+    "@noble/hashes": "2.5.1",
     "@tanstack/react-virtual": "^3.15.4",
     "emoji-picker-react": "^4.12.0",
     "firebase": "^11.10.0",
     "framer-motion": "^15.0.3",
+    "jose": "6.3.1",
     "prop-types": "^15.8.1",
+    "qr": "0.7.3",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-icons": "^5.0.1",
     "react-toastify": "^10.0.4",
-    "socket.io-client": "^4.7.2"
+    "socket.io-client": "^4.7.2",
+    "ts-mls": "2.0.1"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",
@@ -50,9 +59,6 @@
     },
     "@capacitor/cli": {
       "tar": "8.2.3"
-    },
-    "sucrase": {
-      "glob": "14.0.7"
     }
   }
 }

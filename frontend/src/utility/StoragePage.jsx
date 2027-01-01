@@ -7,6 +7,7 @@ import { notify } from "../lib/notify";
 import { chatTitle } from "../lib/chatTitle";
 import { ordinaryItems } from "../lib/chatLockPolicy";
 import { useConfirm } from "../lib/confirmation";
+import { GifPrivacy } from "./Giphy";
 
 const bytes = (size) => Math.max(0, Number(size) || 0);
 const sizeLabel = (size) => {
@@ -161,6 +162,10 @@ export default function StoragePage({ user, token, rooms = [], storageCacheRef, 
         {deviceUsage ? `${sizeLabel(deviceUsage.bytes)} cached on this device · ${sizeLabel(ATTACHMENT_CACHE_LIMIT)} cache limit` : "Manage downloaded copies on this device."}
       </p>
       <div className={`${card} overflow-hidden`}><button type="button" disabled={clearing} aria-busy={clearing} onClick={clearDownloads} className={`${row} ${hover}`}><span className={tile}><FiTrash2 size={18}/></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">Clear device downloads</span><span className={`mt-0.5 block ${muted}`}>Keep messages, pending uploads and files saved elsewhere.</span></span><FiChevronRight size={16} className="shrink-0 text-ink-400"/></button></div>
+    </section>}
+    {!roomName && <section className="space-y-2">
+      <h3 className="px-1 text-xs font-medium text-iris-600 dark:text-iris-300">GIFs</h3>
+      <div className={`${card} p-2`}><GifPrivacy account={user.id} /></div>
     </section>}
   </div>;
 }

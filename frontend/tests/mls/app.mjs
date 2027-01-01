@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { checkMedia } from "./mediaCheck.mjs";
+import { checkGiphy } from "./giphy.mjs";
 import { validateFrame } from "./wire.js";
 import { testAuth } from "./firebase.mjs";
 import { relay } from "../../../backend/tests/integration/mls.mjs";
@@ -12,6 +13,7 @@ process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
 const backend = createRequire(new URL("../../../backend/package.json", import.meta.url));
 const {chromium,_android} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 const android = process.argv.includes("--android");
+const automatic = process.argv.includes("--automatic");
 const durable = process.argv.includes("--durable");
 const stress = process.argv.includes("--stress");
 const devices = durable || process.argv.includes("--devices");
@@ -54,12 +56,14 @@ const inspect = (channel, data) => {
     attempts.set(data.id,{wire:data.wire,count:(previous?.count || 0)+1});
   }
   const value = typeof data === "string" ? data : JSON.stringify(data);
+  if (process.argv.includes("--stickers") && channel !== "web storage" &&
+      /mochi\.love|sprout\.cool|emoji\.1f600/.test(value)) leaks.add(channel);
   if ((recoverySecret && value.includes(recoverySecret)) || value.includes(marker) || /signaturePrivateKey|initPrivateKey|hpkePrivateKey|keySchedule|secretTree/.test(value))
     leaks.add(channel);
 };
 const pages = [];
 let browser, device, auth, server;
-const entry = page => page.locator("[data-room]").filter({hasText:"MLS staging"}).first();
+const entry = page => page.locator(automatic ? '[data-room="synthetic-source"]' : '[data-room^="mls-fixture-"]').first();
 const enter = page => entry(page).click();
 const exact = (page, text) => page.getByText(text,{exact:true}).first();
 const button = (page,name) => page.getByRole("button",{name,exact:true}).first().click();
@@ -99,12 +103,19 @@ try {
         res.set("Access-Control-Allow-Headers","Authorization,Content-Type");
         if (req.method === "OPTIONS") return res.sendStatus(204);
       }
-      res.set("Content-Security-Policy","default-src 'self'; connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:9099; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:");
+      res.set("Content-Security-Policy","default-src 'self'; connect-src 'self' ws://127.0.0.1:* http://127.0.0.1:9099" + (process.argv.includes("--giphy") ? " https://api.giphy.com https://media1.giphy.com https://media2.giphy.com" : "") + "; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:");
       next();
     });
     auth.mount(app);
     const users = backend("./controllers/userController");
     app.post("/api/users/logout",users.authenticate,users.logout);
+    if (automatic) {
+      app.get("/api/rooms", (req,res) => res.json([{name:"synthetic-source",displayName:"Private chat",isDirect:true,isPrivate:true}]));
+      app.get("/api/messages/getMessages/synthetic-source", (req,res) => res.json({messages:[{
+        _id:"1234567890abcdef12345678",room:"synthetic-source",text:"Old history sample",user:"Alice",
+        userId:accounts[0].user.id,timestamp:new Date().toISOString(),
+      }]}));
+    }
     app.use("/api",(req,res) => req.path === "/sync/chat" ? res.sendStatus(503) :
       res.json({rooms:[],requests:[],profiles:[]}));
     app.use(backend("express").static("node_modules/.cache/whisper-mls-stage"));
@@ -139,12 +150,22 @@ try {
     page.on("console",msg => inspect("console",msg.text()));
     page.on("websocket",ws => ws.on("framesent",frame => inspect("websocket",frame.payload.toString())));
     page.on("request",req => {
+      if (process.argv.includes("--giphy") && req.url() === "https://media2.giphy.com/media/v1.abc_DEF/Gif123/giphy.gif?cid=abc&rid=giphy.gif&ct=g&test=" + marker) return;
       const data = req.url() + (req.postDataBuffer()?.toString() || "");
       inspect("network",data);
       if (req.url().includes("/api/") && data.includes(server.room)) leaks.add("legacy");
     });
     if (native) page.on("worker",() => console.log("WebView worker created"));
-    if (!native) await page.goto(origin);
+    if (!native) {
+      if (pages.length === 1) await page.addInitScript(() => {
+        const listen = EventTarget.prototype.addEventListener;
+        EventTarget.prototype.addEventListener = function(type, ...args) {
+          if (type === "suspend" && this.constructor === EventTarget) window.roomEvents = this;
+          return listen.call(this, type, ...args);
+        };
+      });
+      await page.goto(origin);
+    }
     else {
       assert.equal(new URL(page.url()).origin,"https://localhost");
       await page.evaluate(() => {
@@ -160,6 +181,7 @@ try {
     await button(page,"Sign in");
     assert.equal((await response).status(),200);
     await enter(page);
+    if (automatic) return page;
     await page.getByLabel("Your device code").waitFor();
     assert.equal(await page.locator('[data-encryption="verify"]').count(),1);
     assert.equal(await page.locator("[data-mls-verified]").count(),0);
@@ -168,34 +190,68 @@ try {
   };
   for (const account of accounts) await login(account);
   const [a,b,c] = pages;
-  const codes = await Promise.all(pages.map(p => p.getByLabel("Your device code").inputValue()));
+  const codes = automatic ? [] : await Promise.all(pages.map(p => p.getByLabel("Your device code").inputValue()));
   const [alice,bob] = codes;
-  const verify = async (page,key) => {
+  if (automatic) {
+    for (const page of pages) await ready(page);
+    await button(a,"Encryption devices");
+    await button(b,"Encryption devices");
+    const pin = await b.getByLabel("Bob device code",{exact:true}).inputValue();
+    await button(b,"Encryption devices");
+    await exact(a,"Verify identity").click();
+    const compare = a.getByPlaceholder("Enter their code");
+    await compare.fill("wrong");
+    await button(a,"Compare codes");
+    await a.locator('[data-encryption="mismatch"]').first().waitFor();
+    assert.equal(await input(a).count(),0);
+    await compare.fill(pin);
+    await button(a,"Compare codes");
+    await exact(a,"Identity verified on this device").waitFor();
+    await button(a,"Encryption devices");
+    await send(a,marker);
+    await exact(b,marker).waitFor();
+    await button(b,"Back to chats");
+    await entry(b).getByText(marker).waitFor();
+    assert.equal(await b.locator('[data-room^="mls-fixture-"]').count(),0);
+    await enter(b);
+    await exact(b,marker).waitFor();
+    await button(b,"Encryption devices");
+    await button(b,"Older messages · Read only");
+    await exact(b,"Old history sample").waitFor();
+    assert.equal(await input(b).count(),0);
+    assert.equal(await b.locator("[data-mls-verified]").count(),0);
+    await button(b,"Older messages · Read only · Return to private chat");
+    await exact(b,marker).waitFor();
+    console.log("PASS single linked home row and read-only older history round trip");
+    console.log("PASS automatic setup UI, mismatch pause, manual verification, send, home preview and reopen");
+  } else {
+    const verify = async (page,key) => {
+      if (group) {
+        for (const [index,peer] of pages.entries()) if (page !== peer)
+          await page.getByLabel(names[index]+" device code").fill(page === a && peer === b ? key : codes[index]);
+      } else await page.getByLabel("Other device code").fill(key);
+      await button(page,"Verify device");
+    };
+    await verify(a,alice);
+    await a.getByRole("alert").filter({hasText:"Verification failed"}).waitFor();
+    assert.equal(await input(a).count(),0);
+    await button(a,"Retry");
+    assert.equal(await a.getByLabel("Your device code").inputValue(),alice);
+    await verify(a,bob);
+    await ready(a);
+    await verify(b,alice);
+    await ready(b);
     if (group) {
-      for (const [index,peer] of pages.entries()) if (page !== peer)
-        await page.getByLabel(names[index]+" device code").fill(page === a && peer === b ? key : codes[index]);
-    } else await page.getByLabel("Other device code").fill(key);
-    await button(page,"Verify device");
-  };
-  await verify(a,alice);
-  await a.getByRole("alert").filter({hasText:"Verification failed"}).waitFor();
-  assert.equal(await input(a).count(),0);
-  await button(a,"Retry");
-  assert.equal(await a.getByLabel("Your device code").inputValue(),alice);
-  await verify(a,bob);
-  await ready(a);
-  await verify(b,alice);
-  await ready(b);
-  if (group) {
-    await verify(c,alice);
-    await ready(c);
+      await verify(c,alice);
+      await ready(c);
+    }
+    for (const page of pages) assert.equal(await page.locator("[data-mls-verified]").getAttribute("data-encryption"),"verified");
+    console.log("PASS Firebase sign-in, chat entry, wrong code rejection, verified enrollment and encryption status");
   }
-  for (const page of pages) assert.equal(await page.locator("[data-mls-verified]").getAttribute("data-encryption"),"verified");
-  console.log("PASS Firebase sign-in, chat entry, wrong code rejection, verified enrollment and encryption status");
-  if (stress) {
+  if (!automatic && stress) {
     const {checkDurability} = await import("./durabilityCheck.mjs");
     await checkDurability({a,b,accounts,server,origin,marker,send,button,exact,input,enter,ready,checkStore,android,device,pages});
-  } else if (devices) {
+  } else if (!automatic && devices) {
     const [other,primary] = group || android ? [a,b] : [b,a];
     const toggle = page => button(page,group ? "Group members" : "Encryption devices");
     const history = marker+" before linking";
@@ -368,6 +424,13 @@ try {
       assert.equal(await exact(d,marker+" after restart").count(),0);
       console.log("PASS verified group addition, post-join history only, account-scoped archive and four-party messaging");
     }
+  } else if (automatic || process.argv.includes("--visuals")) {
+    await checkMedia({a,b,c,marker,server,android,enter,ready});
+  } else if (process.argv.includes("--stickers")) {
+    const { checkStickers } = await import("./stickers.mjs");
+    await checkStickers({a,b,c,server,marker,send,ready,button,checkStore});
+  } else if (process.argv.includes("--giphy")) {
+    await checkGiphy(a,b,marker);
   } else {
     const observeMotion = !android && process.argv.includes("--motion");
     if (observeMotion) for (const page of [a,b]) await page.evaluate(() => {

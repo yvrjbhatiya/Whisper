@@ -86,6 +86,10 @@ export function startPushNotifications(authToken, onOpenRoom, owner, onIncomingP
   };
   const onPush = ({ data }) => {
     if (!active() || !data?.room || data.recipientId !== account) return;
+    if (data.protocol === "mls-v1") {
+      window.dispatchEvent(new CustomEvent("whisper:mls-push", { detail: { owner:account, source:data.room } }));
+      return;
+    }
     const timestamp = Number(data.timestamp);
     onIncomingPush?.({
       id: data.messageId,

@@ -1,30 +1,77 @@
 apply plugin: 'com.android.application'
 apply plugin: 'com.google.gms.google-services'
 
+def renderTestOnly = project.hasProperty("whisperRenderTest")
+if (renderTestOnly && project.hasProperty("mlsStage")) {
+    throw new GradleException("Use one test environment at a time.")
+}
+
 android {
     namespace = "com.whisper.chat"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId "com.whisper.chat"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 36
-        versionName "2.1.6"
+        versionCode 37
+        versionName "2.1.7"
+        buildConfigField "boolean", "MLS_REQUIRED", "true"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
     buildTypes {
+        if (renderTestOnly) {
+            renderTest {
+                initWith debug
+                applicationIdSuffix ".mlstest"
+                matchingFallbacks = ['debug']
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
+    if (renderTestOnly) {
+        sourceSets.main.assets.setSrcDirs([])
+        sourceSets.renderTest.assets.setSrcDirs([file("../../.whisper-test/assets")])
+    }
     if (project.hasProperty("mlsStage")) {
         sourceSets.debug.assets.srcDir(layout.buildDirectory.dir("mlsStage"))
         sourceSets.debug.manifest.srcFile("src/mlsStage/AndroidManifest.xml")
         sourceSets.debug.res.srcDir("src/mlsStage/res")
+    }
+}
+
+if (renderTestOnly) {
+    androidComponents.beforeVariants(androidComponents.selector().all()) { variant ->
+        variant.enable = variant.buildType == "renderTest"
+    }
+    def verifyRenderTest = tasks.register("verifyRenderTest") {
+        def testFirebase = file("src/renderTest/google-services.json")
+        def testAssets = file("../../.whisper-test/assets")
+        doLast {
+            def json = new groovy.json.JsonSlurper()
+            def packageId = "com.whisper.chat.mlstest"
+            if (!testFirebase.isFile()) throw new GradleException("Missing Whisper Test Firebase Android configuration.")
+            def firebase = json.parse(testFirebase)
+            if (firebase.project_info.project_id != "whisper-test-4adeb" ||
+                firebase.project_info.project_number != "519441642977" ||
+                !firebase.client.any { it.client_info.android_client_info.package_name == packageId }) {
+                throw new GradleException("Incorrect Whisper Test Firebase project or package.")
+            }
+            def config = json.parse(new File(testAssets, "capacitor.config.json"))
+            if (config.appId != packageId || config.server?.url || config.server?.androidScheme != "https" ||
+                !new File(testAssets, "public/index.html").isFile()) {
+                throw new GradleException("Run npm run build:render-test in frontend.")
+            }
+        }
+    }
+    tasks.matching { it.name in ["mergeRenderTestAssets", "processRenderTestGoogleServices"] }.configureEach {
+        dependsOn(verifyRenderTest)
     }
 }
 
@@ -49,3 +96,38 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+
+def releaseAssets = layout.projectDirectory.dir("src/main/assets")
+def verifyMlsRelease = tasks.register("verifyMlsRelease") {
+    inputs.dir(releaseAssets)
+    inputs.file("google-services.json")
+    doLast {
+        def web = releaseAssets.dir("public").asFile
+        def manifest = new File(web, "whisper-mls-release.json")
+        def failure = "Missing or stale MLS release assets. Run npm run android:sync:mls in frontend."
+        if (!manifest.isFile()) throw new GradleException(failure)
+        def json = new groovy.json.JsonSlurper()
+        def config = json.parse(releaseAssets.file("capacitor.config.json").asFile)
+        def expected = json.parse(manifest)
+        def firebase = json.parse(file("google-services.json"))
+        if (config.appId != "com.whisper.chat" || config.server?.url || config.server?.androidScheme != "https" ||
+            expected.origin != "https://whisper-593j.onrender.com" || expected.protocol != "mls-v1" ||
+            expected.project != "whisper-8efa4" || firebase.project_info?.project_id != expected.project ||
+            !firebase.client.any { it.client_info.android_client_info.package_name == config.appId } ||
+            !expected.files?.get("index.html") || !expected.files?.get("offline-shell.js")) {
+            throw new GradleException(failure)
+        }
+        def files = [:]
+        web.eachFileRecurse(groovy.io.FileType.FILES) { file ->
+            def name = web.toPath().relativize(file.toPath()).toString().replace(File.separator, "/")
+            if (name == "index.html" || name == "offline-shell.js" || name.startsWith("assets/")) {
+                files[name] = java.security.MessageDigest.getInstance("SHA-256").digest(file.bytes).encodeHex().toString()
+            }
+        }
+        if (files != expected.files) throw new GradleException(failure)
+        logger.lifecycle("Verified Whisper MLS assets for ${expected.origin}")
+    }
+}
+tasks.matching { it.name == "mergeReleaseAssets" }.configureEach {
+    dependsOn(verifyMlsRelease)
+}

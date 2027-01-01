@@ -31,12 +31,56 @@ export async function checkMedia({a,b,c,marker,server,android,enter,ready}) {
     const caption = marker+" caption "+suffix;
     const document = suffix === "txt";
     const before = await server.media.countDocuments();
+    const picture = !document && suffix !== "wav";
+    const requests = [];
+    const track = req => {
+      if (req.method() === "GET" && req.url().includes("/probe/media/")) requests.push(req.url());
+    };
+    if (picture) b.on("request",track);
+    const sentReads = [];
+    const trackSender = req => {
+      if (req.method() === "GET" && req.url().includes("/probe/media/")) sentReads.push(req.url());
+    };
+    if (picture) a.on("request",trackSender);
     if (document) await a.context().setOffline(true);
-    await a.locator('input[type=file][accept^="'+accept+'"]').first().setInputFiles({name,mimeType,buffer});
+    const file = {name,mimeType,buffer};
+    if (suffix === "png" || suffix === "webm") {
+      await a.getByRole("button",{name:"Open attachments"}).click();
+      const chooser = a.waitForEvent("filechooser");
+      await a.getByRole("button",{name:suffix === "png" ? "Gallery" : "Video",exact:true}).click();
+      const picker = await chooser;
+      assert.ok(await picker.element().evaluate((el,mime) => el.multiple && el.accept.includes(mime),mimeType));
+      await a.evaluate(() => window.roomEvents.dispatchEvent(new Event("suspend")));
+      await a.getByLabel("Message",{exact:true}).waitFor({state:"detached"});
+      assert.equal(await picker.element().evaluate(el => el.isConnected),true);
+      if (suffix === "png") await picker.setFiles(file);
+      assert.equal(await a.getByLabel("Media preview").count(),0);
+      await a.evaluate(() => window.dispatchEvent(new Event("online")));
+      await ready(a);
+      if (suffix === "webm") await picker.setFiles(file);
+      await a.getByLabel(/^(File|Media) caption$/).waitFor();
+      assert.equal(await server.media.countDocuments(),before);
+      console.log("PASS picker result",suffix === "png" ? "before" : "after","MLS resume, no automatic upload");
+    } else {
+      await a.locator('input[type=file][accept^="'+accept+'"]').first().setInputFiles(file);
+    }
     if (suffix !== "wav") await a.getByLabel(/^(File|Media) caption$/).fill(caption);
+    if (suffix === "png" && !android) await a.context().setOffline(true);
     await a.getByRole("button",{name:/^Send( selected media)?$/}).click();
     const save = page => page.getByRole("button",{name:"Save "+name,exact:true});
-    await save(a).waitFor({timeout:30000});
+    const visual = page => page.locator(".message-visual").filter({has:page.getByAltText(name,{exact:true})});
+    const item = page => picture ? visual(page) : save(page);
+    await item(a).waitFor({timeout:30000});
+    if (picture) assert.equal(await visual(a).getByLabel("Download image").count(),0);
+    if (picture) {
+      await visual(a).locator("img").evaluate(img=>img.decode());
+      assert.equal(sentReads.length,0,"sender can display the local encrypted copy");
+      a.off("request",trackSender);
+    }
+    if (suffix === "png" && !android) {
+      assert.equal(await server.media.countDocuments(),before);
+      await a.context().setOffline(false);
+    }
     if (document) {
       await a.reload();
       await enter(a);
@@ -45,10 +89,9 @@ export async function checkMedia({a,b,c,marker,server,android,enter,ready}) {
       assert.equal(await server.media.countDocuments(),before);
       await a.context().setOffline(false);
     }
-    await save(b).waitFor({timeout:45000});
-    if (c) await save(c).waitFor();
+    await item(b).waitFor({timeout:45000});
+    if (c) await item(c).waitFor();
     if (suffix !== "wav") await b.getByText(caption,{exact:true}).first().waitFor();
-    const picture = !document && suffix !== "wav";
     assert.equal(await server.media.countDocuments(),before+(picture ? 2 : 1));
     if (document) {
       const record = await server.media.findOne({},{promoteBuffers:true});
@@ -80,23 +123,46 @@ export async function checkMedia({a,b,c,marker,server,android,enter,ready}) {
       await save(c).click();
       assert.ok((await readFile(await (await incoming).path())).equals(buffer));
     }
-    if (!android) {
+    if (!android && !picture) {
       const download = b.waitForEvent("download");
       await save(b).click();
       assert.ok((await readFile(await (await download).path())).equals(buffer));
     }
-    if (!document) {
-      const container = save(b).locator("..");
-      if (picture) {
-        await container.getByRole("button",{name:"Open preview",exact:true}).scrollIntoViewIfNeeded();
-        await container.locator("img[src]").waitFor({timeout:15000});
+    if (document) {
+      await b.locator(".message-bubble--file .message-file-card").filter({has:save(b)}).waitFor();
+    } else if (!picture) {
+      const container=save(b).locator("..");
+      await container.getByRole("button",{name:/play voice message/i}).click();
+      await container.getByRole("button",{name:"Play voice message",exact:true}).waitFor();
+    } else {
+      const container = visual(b);
+      if (suffix === "png") {
+        assert.equal(requests.length,1,"only thumbnail fetched before tap");
+        await container.getByRole("button",{name:"Download image"}).click();
+        await container.getByRole("button",{name:"Open preview"}).waitFor();
+        assert.equal(requests.length,2,"one full download");
       }
+      if (suffix === "gif") {
+        assert.equal(await container.getByLabel("Download image").count(),0);
+        assert.ok(await container.evaluate(node=>node.closest(".message-bubble--transparent") !== null));
+      }
+      b.off("request",track);
+      assert.ok(await container.evaluate(node=>node.matches(".message-bubble--media > .message-visual")));
+      await container.getByRole("button",{name:"Open preview",exact:true}).scrollIntoViewIfNeeded();
+      await container.locator("img[src]").waitFor({timeout:15000});
       if (suffix === "png" && !android) await b.context().setOffline(true);
       if (suffix === "png" && android) await b.waitForFunction(() => navigator.onLine);
-      await container.getByText("View",{exact:true}).click();
-      const dialog = b.getByRole("dialog",{name:"Verified media"});
+      await container.getByRole("button",{name:"Open preview",exact:true}).click();
+      const gif = suffix === "gif";
+      const dialog = b.getByRole("dialog",{name:gif ? "GIF preview" : "Verified media"});
       await dialog.locator("img[src],video[src],audio[src]").waitFor();
-      await dialog.getByText("Close preview").click();
+      if (!android) {
+        const download = b.waitForEvent("download");
+        await (gif ? dialog.getByRole("button",{name:"Save GIF"}) : save(b)).click();
+        assert.ok((await readFile(await (await download).path())).equals(buffer));
+      }
+      if (gif) await dialog.getByRole("button",{name:"Close GIF preview"}).click();
+      else await dialog.getByText("Close preview").click();
       if (suffix === "png" && !android) await b.context().setOffline(false);
     }
     if (!android) {

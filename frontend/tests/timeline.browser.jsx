@@ -30,10 +30,30 @@ function ComposerFixture() {
     return () => window.removeEventListener("composer-preview", preview);
   }, []);
   return <ConfirmationContext.Provider value={async () => true}>
-    <InputBox currentRoom="fixture" clipboard={{}} onSendMessage={() => true} onSendMedia={() => true}
+    <InputBox currentRoom="fixture" account="fixture" clipboard={{}} onSendMessage={() => true} onSendMedia={async (_, [{ file, command }]) => {
+      window.lastPickerFile = { mime: file.type, kind: command.kind, header: [...new Uint8Array(await file.slice(0, 6).arrayBuffer())] };
+      return !window.failPickerSend;
+    }}
       editing={editing} onSubmitEdit={() => true} onCancelEdit={() => setEditing(null)}
       replying={replying} onCancelReply={() => setReplying(null)} />
   </ConfirmationContext.Provider>;
+}
+
+function NoticeFixture() {
+  const [state,setState] = useState({});
+  useEffect(() => {
+    window.showTimeline = setState;
+    return () => { delete window.showTimeline; };
+  },[]);
+  const entry = {name:"fixture",displayName:"Alex",isDirect:true,protocol:"mls",roster:{device:"me",names:{me:"Me",peer:"Alex"}}};
+  const view = {state:"ready",members:["me","peer"],pins:{me:"first",peer:"second"},
+    verifiedSession:{room:"fixture",device:"me",epoch:1,encryptedOnly:true}};
+  const runtime = {subscribe:()=>()=>{},snapshot:()=>view,inspectIdentity:async()=>true};
+  return <main className="h-app flex flex-col">
+    <Messages user="me" userId="me" currentRoom="fixture" privateTextOnly={!!state.legacy}
+      encryptedChat={state.legacy ? null : {entry,runtime}} search={state.search}
+      messages={Array.from({length:state.count || 0},(_,i)=>message(i+1))}/>
+  </main>;
 }
 
 function Fixture() {
@@ -89,6 +109,7 @@ async function renderLayoutFixture() {
   };
   setAttachmentAccount("me");
   await Promise.all([
+    image("portrait", 240, 420),
     image("portrait:preview", 240, 420),
     image("landscape:preview", 400, 220),
     image("fixture-video:preview", 320, 180),
@@ -132,7 +153,8 @@ async function renderLayoutFixture() {
   );
 }
 
-if (location.search === "?gestures") void import("./gestures.browser").then(({ default: Gestures }) =>
+if (location.search === "?notice") createRoot(document.querySelector("#root")).render(<NoticeFixture/>);
+else if (location.search === "?gestures") void import("./gestures.browser").then(({ default: Gestures }) =>
   createRoot(document.querySelector("#root")).render(<Gestures />));
 else if (new URLSearchParams(location.search).has("layout")) void renderLayoutFixture();
 else {

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FiFileText, FiFilm, FiHeadphones, FiImage, FiMic } from "react-icons/fi";
 import { cachedAttachment, loadCachedAttachment } from "../lib/attachmentCache";
 import { formatMediaDuration } from "../lib/messageLayout";
+import { messageLabel } from "../lib/messageLabel";
 
 export default function ReplyPreview({ reply, original, accountId, mine, onJump }) {
   const [thumbnail, setThumbnail] = useState("");
@@ -40,7 +41,7 @@ export default function ReplyPreview({ reply, original, accountId, mine, onJump 
   const excerpt = image || video ? original.text || (gif ? "GIF" : image ? "Photo" : "Video")
     : attachment?.id ? attachment.name || "File"
       : voice ? `Voice message${duration > 0 ? ` · ${formatMediaDuration(duration)}` : ""}` : reply.text || "Message";
-  const text = deleted ? "Message deleted" : excerpt;
+  const text = deleted ? "Message deleted" : messageLabel(original) || messageLabel(reply) || excerpt;
   const showThumbnail = previewId && thumbnail?.previewId === previewId && thumbnail.accountId === accountId;
   return <div role="button" tabIndex={0} data-reply-swipe="true" onClick={(event) => { event.stopPropagation(); onJump?.(reply.id); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); onJump?.(reply.id); } }} aria-label={`Jump to quoted message: ${text}`} className="message-reply cursor-pointer transition hover:brightness-95">
     <div className="min-w-0 flex-1 px-2 py-1.5 text-[0.8125rem] leading-snug">

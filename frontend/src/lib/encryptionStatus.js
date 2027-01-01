@@ -5,7 +5,7 @@ export function accountEncryption(directory, unavailable) {
   return directory?.runtime && directory.rows?.some(row => row.protocol === "mls") ? "available" : "inactive";
 }
 
-export function conversationEncryption(room, view) {
+export function conversationEncryption(room, view, { profile = false } = {}) {
   if (!room) return "inactive";
   if (room.protocol !== "mls") {
     if ((room.protocol && room.protocol !== "legacy") || reserved.test((room.name || room.roomName || "").trim()))
@@ -13,7 +13,11 @@ export function conversationEncryption(room, view) {
     return "legacy";
   }
   if (!view || view.state === "error" || view.verificationFailed) return "unavailable";
-  if (view.state === "opening") return "initializing";
+  if (Object.keys(view.verifiedSession?.mismatch || {}).length) return "mismatch";
+  if (view.state === "setup") return "initializing";
+  if (view.state === "opening") {
+    return profile && hasVerifiedSession(room, view) && !view.verifiedSession.rotating ? "verified" : "initializing";
+  }
   if (view.state === "verify" || view.state === "offline") return "verify";
   if (view.state !== "ready" || !hasVerifiedSession(room,view)) return "unavailable";
   return view.verifiedSession.rotating ? "initializing" : "verified";
@@ -30,8 +34,9 @@ export function hasVerifiedSession(room,view) {
 }
 
 export const encryptionText = {
+  mismatch: "Device codes do not match. Sending is paused. Compare codes again on a trusted call or in person.",
   inactive: "End-to-end encryption is currently inactive.",
-  available: "Encrypted chats are available on this account in MLS staging. Check each chat to see which devices are verified.",
+  available: "Encrypted chats are available on this account. Check each chat to see which devices are verified.",
   initializing: "Setting up end-to-end encryption.",
   verified: "Messages and media are end-to-end encrypted.",
   verify: "Verify your encryption session or device to establish trust.",

@@ -35,6 +35,20 @@ test("verification is bound to the current device, epoch, roster, transport and 
   assert.equal(conversationEncryption(room,{...view,verifiedSession:{...verifiedSession,rotating:true}}),"initializing");
   assert.equal(conversationEncryption(room,{...view,online:false}), "verified");
   assert.equal(conversationEncryption(room,{...view,verificationFailed:true}), "unavailable");
+  assert.equal(conversationEncryption(room,{...view,verifiedSession:{...verifiedSession,mismatch:{b:true}}}),"mismatch");
+  assert.equal(conversationEncryption(room,{state:"setup"}),"initializing");
+});
+
+test("a profile may show a saved session after leaving the chat without enabling sends", () => {
+  const closed = {...view,state:"opening"};
+  const status = patch => conversationEncryption(room,{...closed,...patch},{profile:true});
+  assert.equal(conversationEncryption(room,closed),"initializing");
+  assert.equal(status({}),"verified");
+  assert.equal(status({verifiedSession:null}),"initializing");
+  assert.equal(status({verifiedSession:{...verifiedSession,room:"other"}}),"initializing");
+  assert.equal(status({verifiedSession:{...verifiedSession,rotating:true}}),"initializing");
+  assert.equal(status({verifiedSession:{...verifiedSession,mismatch:{b:true}}}),"mismatch");
+  assert.equal(status({verificationFailed:true}),"unavailable");
 });
 
 test("only a verified chat renders the encrypted badge and legacy warning is scoped to mixed history", () => {

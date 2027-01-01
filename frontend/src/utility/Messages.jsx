@@ -20,9 +20,14 @@ import {
 import { GoShareAndroid } from "react-icons/go";
 import { MdBlock } from "react-icons/md";
 import Avatar from "./Avatar";
+import { EncryptionNotice } from "./EncryptionRow";
 import VoiceMessage from "./VoiceMessage";
 import AttachmentMessage from "./AttachmentMessage";
 import MessageText from "./MessageText";
+import { isGiphyMedia } from "../lib/giphy";
+import { GifMessage } from "./Giphy";
+import { GifPreview } from "./PrivatePreview";
+import StickerArt from "./StickerArt";
 import ReplyPreview from "./ReplyPreview";
 import SwipeToReply from "./SwipeToReply";
 import { formatTime, dayLabel } from "../lib/config";
@@ -118,10 +123,10 @@ function TimelineBubbleRow({ message, mine, arrivals, children, className }) {
 
 function Messages({
   privateTextOnly = false,
+  encryptedChat,
   privateActions = false,
-  onPrivateDownload,
+  privateAttachment,
   pendingTransfers,
-  privateThumbnail,
   messages = [],
   lookupMessages = messages,
   arrivalHandler,
@@ -163,10 +168,12 @@ function Messages({
 }) {
   const boxRef = useRef(null);
   const contentRef = useRef(null);
+  const noticeRef = useRef(null);
   const listRef = useRef(null);
   const [listOffset, setListOffset] = useState(0);
   const atBottomRef = useRef(true);
   const scrollGeometry = useRef({ height: 0, top: 0, limit: 0 });
+  const followingComposer = useRef(false);
   const lastMessageIdRef = useRef(null);
   const stickyTimerRef = useRef(null);
   const onTargetReachedRef = useRef(onTargetReached);
@@ -183,6 +190,13 @@ function Messages({
   const [selected, setSelected] = useState(null);
   const [selectedMessageIds, setSelectedMessageIds] = useState([]);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [gifPreview,setGifPreview] = useState(null);
+  const closeGif = useCallback(() => setGifPreview(null),[]);
+  const gifMessage = gifPreview && gifPreview.room === currentRoom && messages.find(row =>
+    row._id === gifPreview.id && !row.deleted && !row.hidden &&
+    (row.privateFile?.id || row.text) === gifPreview.source);
+  const gifActions = gifMessage && !gifMessage.pendingState && !privateTextOnly &&
+    (!privateActions || gifMessage.authenticated);
   const [recentReactions, setRecentReactions] = useState([]);
   const [pickerTheme, setPickerTheme] = useState("light");
   const [reactionFilter, setReactionFilter] = useState("all");
@@ -196,7 +210,7 @@ function Messages({
     if (!selectedMessages.length) { onSelectionChange?.(null); return undefined; }
     const message = selectedMessages.length === 1 ? selectedMessages[0] : null;
     const mine = message && (message.userId ? String(message.userId) === String(userId) : message.user === user);
-    const hasFile = Boolean(message?.attachment?.id || message?.voice?.id);
+    const hasFile = Boolean(message?.attachment?.id || message?.voice?.id || message?.stickerId || message?.media?.kind === "m.sticker");
     onSelectionChange?.({ count: selectedMessages.length, canEdit: Boolean(mine && !hasFile), hasCaption: Boolean(hasFile && message.text), canReply: selectedMessages.length === 1, canStar: true, allMine: selectedMessages.every((item) => item.userId ? String(item.userId) === String(userId) : item.user === user) });
     return undefined;
   }, [selectedMessages, onSelectionChange, userId, user]);
@@ -218,7 +232,7 @@ function Messages({
       if (action === "forward") onForwardMessage?.(targets);
       if (action === "edit" && targets.length === 1) {
         const mine = target.userId ? String(target.userId) === String(userId) : target.user === user;
-        if (mine && !target.attachment?.id && !target.voice?.id) onStartEdit?.(target);
+        if (mine && !target.attachment?.id && !target.voice?.id && !target.stickerId && target.media?.kind !== "m.sticker") onStartEdit?.(target);
       }
       if (action === "delete") setDeleteTarget(targets.length === 1 ? target : { bulk: true, messages: targets });
       setSelectedMessageIds([]);
@@ -277,6 +291,8 @@ function Messages({
     ? messages.filter((message) => matchesMessage(message, needle))
     : messages, [messages, needle]);
   const searchResults = needle ? visibleMessages : [];
+  const showNotice = Boolean((encryptedChat || privateTextOnly) && !needle && !loading && !loadError && !hasNewer);
+  const noticeDay = showNotice ? dayLabel(visibleMessages[0]?.timestamp ?? Date.now()) : "";
   const rowIndices = useMemo(() => {
     const index = new Map();
     visibleMessages.forEach((row, i) => index.set(String(row._id), i));
@@ -301,7 +317,7 @@ function Messages({
     };
     return () => { arrivalHandler.current = null; };
   }, [arrivalHandler, currentRoom, needle, rowIndices, arrivals]);
-  const voiceIndex = playingVoice ? visibleMessages.findIndex((row) => row.voice?.id === playingVoice) : -1;
+  const voiceIndex = playingVoice ? visibleMessages.findIndex((row) => (row.voice?.id || row.privateFile?.id) === playingVoice) : -1;
   const focusIndex = useMemo(() => focusedKey == null ? -1 :
     visibleMessages.findIndex(row => timelineKey(row) === focusedKey), [visibleMessages, focusedKey]);
   const virtualizer = useVirtualizer({
@@ -338,7 +354,8 @@ function Messages({
     const limit = el.scrollHeight - el.clientHeight;
     const previous = scrollGeometry.current;
     const resized = previous.height !== el.clientHeight || previous.limit !== limit;
-    const followedLayout = atBottomRef.current && resized && el.scrollTop >= previous.top - 1;
+    const followedLayout = atBottomRef.current && (followingComposer.current ||
+      (resized && (previous.height !== el.clientHeight || el.scrollTop >= previous.top - 1)));
     if (followedLayout && limit - el.scrollTop > 1) el.scrollTop = limit;
     scrollGeometry.current = { height: el.clientHeight, top: el.scrollTop, limit };
     atBottomRef.current = limit - el.scrollTop <= 32;
@@ -502,16 +519,39 @@ function Messages({
   useLayoutEffect(() => {
     const el = boxRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    const screen = el.closest(".h-app");
+    let frame;
+    const release = () => {
+      cancelAnimationFrame(frame);
+      followingComposer.current = false;
+    };
+    const follow = () => {
+      if (!atBottomRef.current) return;
+      cancelAnimationFrame(frame);
+      followingComposer.current = true;
+      frame = requestAnimationFrame(() => {
+        if (atBottomRef.current) el.scrollTop = el.scrollHeight;
+        frame = requestAnimationFrame(release);
+      });
+    };
+    screen?.addEventListener("whisper:composer-resize", follow);
+    const intent = ["pointerdown", "touchmove", "wheel", "keydown"];
+    intent.forEach(type => el.addEventListener(type, release, { passive: true }));
     const observer = new ResizeObserver(() => {
       if (atBottomRef.current && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) > 1) scrollToEnd(false);
     });
 
     observer.observe(el);
     if (contentRef.current) observer.observe(contentRef.current);
-    return () => observer.disconnect();
+    return () => {
+      release();
+      observer.disconnect();
+      screen?.removeEventListener("whisper:composer-resize", follow);
+      intent.forEach(type => el.removeEventListener(type, release));
+    };
   }, []);
 
-  useLayoutEffect(() => {
+  const measureList = useCallback(() => {
     const box = boxRef.current;
     const list = listRef.current;
     if (!box || !list) return;
@@ -520,7 +560,14 @@ function Messages({
     if (next === listOffset) return;
     if (!atBottomRef.current && box.scrollTop > 0) box.scrollTop += next - listOffset;
     setListOffset(next);
-  }, [currentRoom, loading, hasOlder, hasNewer, pageError, loadError, visibleMessages.length, listOffset]);
+  }, [listOffset]);
+  useLayoutEffect(measureList, [currentRoom, loading, hasOlder, hasNewer, pageError, loadError, visibleMessages.length, measureList, noticeDay]);
+  useLayoutEffect(() => {
+    if (!noticeRef.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureList);
+    observer.observe(noticeRef.current);
+    return () => observer.disconnect();
+  }, [measureList, showNotice]);
 
   useLayoutEffect(() => {
     const last = visibleMessages.at(-1);
@@ -611,7 +658,10 @@ function Messages({
 
           {!loading && loadError && <div role="status" className="mx-auto mb-3 flex max-w-md flex-wrap items-center justify-center gap-2 rounded-xl bg-fog-100 px-3 py-2 text-center text-xs text-ink-600 dark:bg-white/5 dark:text-neutral-300"><span>{loadError}</span><button type="button" onClick={onRetryLoad} className="font-semibold text-iris-600 dark:text-iris-300">Retry</button></div>}
 
-          {!loading && !loadError && !hasOlder && !hasNewer && visibleMessages.length === 0 && (
+          {showNotice && <div ref={noticeRef}>
+            <EncryptionNotice key={currentRoom} chat={encryptedChat} day={noticeDay}/>
+          </div>}
+          {!showNotice && !loading && !loadError && !hasOlder && !hasNewer && visibleMessages.length === 0 && (
             <p role="status" className="absolute inset-0 grid place-items-center px-4 text-center text-sm text-ink-600 dark:text-neutral-400">
               {search ? "No matching messages" : "No messages yet"}
             </p>
@@ -638,7 +688,11 @@ function Messages({
               const mine = msg.userId
                 ? String(msg.userId) === String(userId)
                 : msg.user === user;
-              const quickForward = !msg.deleted && !msg.pendingState && onForwardMessage && (msg.attachment?.id || /https?:\/\//i.test(msg.text || ""));
+              const privateMedia = msg.privateFile && msg.media;
+              const privateVisual = Boolean(privateMedia?.info?.thumbnail_file);
+              const privateAudio = privateMedia?.kind === "m.audio" && !msg.pendingState;
+              const caption = privateMedia && msg.text !== privateMedia.name ? msg.text : "";
+              const quickForward = !msg.deleted && !msg.pendingState && onForwardMessage && (msg.attachment?.id || privateVisual || privateMedia?.kind === "m.file" || /https?:\/\//i.test(msg.text || ""));
               const attachment = msg.attachment?.id ? msg.attachment : null;
               const visualMedia = /^(image|video)\//.test(attachment?.mimeType || "");
               const voice = Boolean(msg.voice?.id);
@@ -654,8 +708,9 @@ function Messages({
 
               const date = new Date(msg.timestamp);
               const previousDate = prev && new Date(prev.timestamp);
-              const showDay = !previousDate || date.toDateString() !== previousDate.toDateString();
-              const currentDay = showDay ? dayLabel(msg.timestamp) : null;
+              const startsDay = !previousDate || date.toDateString() !== previousDate.toDateString();
+              const showDay = startsDay && !(i === 0 && showNotice);
+              const currentDay = startsDay ? dayLabel(msg.timestamp) : null;
 
               if (msg.system) return positioned(
                 <div key={virtualRow.key} data-message-id={msg._id} className="w-full">
@@ -684,9 +739,18 @@ function Messages({
                 date - previousDate < 5 * 60 * 1000);
               const hasGroupAvatar = !mine && !isDirect;
               const showSenderInsideBubble = hasGroupAvatar && !groupedWithPrev;
+              const giphy = !msg.privateFile && !attachment && !voice && isGiphyMedia(msg.text);
+              const openGif = (blob,thumbnail,save) => {
+                if (selectedMessageIds.length || document.hidden || !blob) return;
+                setGifPreview({blob,thumbnail,save,id:msg._id,room:currentRoom,
+                  source:msg.privateFile?.id || msg.text,
+                  sender:mine ? "You" : profile?.displayName || senderUsername || "GIF"});
+              };
+              const transparentMedia = !msg.deleted && (msg.stickerId || giphy || attachment?.mimeType === "image/gif" || privateMedia?.kind === "m.sticker" ||
+                (privateMedia?.kind === "m.image" && privateMedia.info?.mimetype === "image/gif"));
               const sender = showSenderInsideBubble && <MessageSender id={msg.userId} name={senderUsername} onOpen={canOpenProfile ? openProfile : undefined} />;
               const bubbleClass = `message-bubble ${mine ? "message-bubble--out" : "message-bubble--in"}`;
-              const sizeVariant = visualMedia ? "message-bubble--media" : attachment ? "message-bubble--file" : voice ? "message-bubble--voice" : "";
+              const sizeVariant = visualMedia || privateVisual ? "message-bubble--media" : voice || privateAudio ? "message-bubble--voice" : attachment || privateMedia ? "message-bubble--file" : "";
               const activeReactions = (msg.reactions || []).filter(
                 (reaction) => reaction.userIds?.length,
               );
@@ -727,7 +791,7 @@ function Messages({
                     }}
                     className={`motion-selection group flex w-full items-start gap-1.5 ${
                       mine ? "justify-end" : "justify-start"
-                    } ${selectedMessageIds.includes(String(msg._id)) ? "bg-iris-500/20 dark:bg-iris-500/20" : ""} ${showDay ? "" : groupedWithPrev ? "message-row--grouped" : "message-row--spaced"}`}
+                    } ${selectedMessageIds.includes(String(msg._id)) ? "bg-iris-500/20 dark:bg-iris-500/20" : ""} ${startsDay ? "" : groupedWithPrev ? "message-row--grouped" : "message-row--spaced"}`}
                   >
                     {hasGroupAvatar && (
                       <div className="w-[28px] shrink-0">
@@ -767,7 +831,7 @@ function Messages({
                           data-message-bubble="true"
                           tabIndex={privateTextOnly ? undefined : 0}
                           onClickCapture={(event) => {
-                            if (privateActions && event.target.closest("button")) { pressRef.current.fired = false; return; }
+                            if (privateActions && event.target.closest("button:not([data-reply-swipe])")) { pressRef.current.fired = false; return; }
                             if (pressRef.current.fired) { event.preventDefault(); event.stopPropagation(); pressRef.current.fired = false; }
                           }}
                           onKeyDown={(e) => {
@@ -836,7 +900,7 @@ function Messages({
                             }
                           }}
                           title={privateTextOnly ? undefined : "Hold to react and select messages"}
-                          className={`${bubbleClass} ${sizeVariant} ${hasReply ? "message-bubble--reply" : ""} ${bareEmoji ? "message-bubble--bare" : ""} ${selectedMessageIds.includes(String(msg._id)) ? "message-bubble--selected" : ""}`}
+                          className={`${bubbleClass} ${sizeVariant} ${hasReply ? "message-bubble--reply" : ""} ${transparentMedia ? "message-bubble--bare message-bubble--transparent" : bareEmoji ? "message-bubble--bare" : ""} ${selectedMessageIds.includes(String(msg._id)) ? "message-bubble--selected" : ""}`}
                         >
                           {sender}
                           {msg.forwarded && (
@@ -858,18 +922,24 @@ function Messages({
                             <ReplyPreview reply={msg.replyTo} original={replyOriginal} accountId={userId} mine={mine} onJump={() => jumpToMessage(msg.replyTo.id)} />
                           )}
 
-                          {(privateTextOnly || privateActions) && msg.privateFile ? (
-                            <MessageBody timestamp={timestamp}>
-                              {privateThumbnail && msg.media?.info?.thumbnail_file && !msg.pendingState && privateThumbnail(msg)}
-                              {msg.media?.playable && <button disabled={downloading || !onPrivateDownload || Boolean(msg.pendingState)}
-                                className="mr-2 min-h-9 leading-snug underline" onClick={() => onPrivateDownload?.(msg, true)}>View</button>}
-                              <button disabled={downloading || !onPrivateDownload || Boolean(msg.pendingState)} aria-busy={downloading}
-                                className="relative min-h-9 break-all leading-snug underline" onClick={() => onPrivateDownload?.(msg)}>
-                                <span className={downloading ? "opacity-40" : ""}>Save {msg.media?.name || msg.text}</span>
-                                {downloading && <FiClock className="absolute inset-0 m-auto" aria-label="Downloading" />}
-                              </button>
-                              {msg.media?.name && msg.media.name !== msg.text && <span className="block whitespace-pre-wrap leading-snug">{msg.text}</span>}
-                            </MessageBody>
+                          {msg.stickerId ? (
+                            <div className="message-single-emoji">
+                              <div className="grid aspect-square w-[min(38vw,148px)] place-items-center">
+                                <StickerArt key={msg.stickerId} id={msg.stickerId} />
+                              </div>
+                              <div className="message-emoji-pill">{timestamp}</div>
+                            </div>
+                          ) : giphy ? (
+                            <GifMessage key={msg.text} row={msg} account={userId} timestamp={timestamp} onPreview={openGif}/>
+                          ) : (privateTextOnly || privateActions) && msg.privateFile ? (
+                            <>
+                              {privateAttachment?.({row:msg,downloading,mine,avatar:profile?.avatar,onPlaybackChange:onVoicePlayback,onGifPreview:openGif,
+                                timestamp:privateAudio || (privateVisual && !caption) ? timestamp : null})}
+                              {caption && <MessageBody timestamp={privateVisual ? timestamp : null}>
+                                <MessageText text={caption} mine={mine} highlight={search} />
+                              </MessageBody>}
+                              {!privateVisual && !privateAudio && <div className="message-file-footer">{timestamp}</div>}
+                            </>
                           ) : attachment ? (
                             <>
                               <AttachmentMessage
@@ -1004,6 +1074,12 @@ function Messages({
           {unreadWhileAway ? `${unreadWhileAway} new` : "Latest messages"}
         </button>
 
+      {gifPreview && <GifPreview preview={gifPreview} message={gifMessage} onClose={closeGif}
+        onForward={gifActions && onForwardMessage && (() => onForwardMessage(gifMessage))}
+        onReply={gifActions && onReply && (() => onReply(gifMessage))}
+        onReact={gifActions && onReact && (emoji => chooseReaction(gifMessage._id,emoji))}
+        onMore={() => setSelected({msg:gifMessage,rect:gifPreview.thumbnail.getBoundingClientRect(),mode:"picker"})}
+      />}
       <AnimatePresence initial={false}>{selected &&
         (() => {
           const { msg: target, rect, mode } = selected;

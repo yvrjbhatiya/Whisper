@@ -66,10 +66,11 @@ public class ChatNotificationTest {
         Bundle latest = (Bundle) alert.extras.getParcelableArray(Notification.EXTRA_MESSAGES)[1];
         assertEquals("Second", String.valueOf(latest.getCharSequence("text")));
         assertEquals("New message", String.valueOf(alert.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT)));
-        assertEquals(ChatAlerts.INPUT, alert.actions[0].getRemoteInputs()[0].getResultKey());
+        assertEquals("Open chat", alert.actions[0].title.toString());
+        assertNull(alert.actions[0].getRemoteInputs());
+        assertEquals("Mark as read", alert.actions[1].title.toString());
         assertEquals("Mute", alert.actions[2].title.toString());
         if (Build.VERSION.SDK_INT >= 31) {
-            assertTrue(alert.actions[0].isAuthenticationRequired());
             assertTrue(alert.actions[1].isAuthenticationRequired());
             assertTrue(alert.actions[2].isAuthenticationRequired());
         }
@@ -164,7 +165,21 @@ public class ChatNotificationTest {
     }
 
     @Test
-    public void protectsQueuedReplyAndPreservesProgressDuringCredentialRenewal() throws Exception {
+    public void encryptedPushHasOnlyGenericOpenAction() throws Exception {
+        Map<String,String> push = payload(A, System.currentTimeMillis(), "Never display this");
+        push.put("protocol", "mls-v1");
+        ChatAlerts.receive(context, binding, push);
+        Notification alert = awaitMessages(1);
+        assertNotNull(alert);
+        assertEquals(1, alert.actions.length);
+        assertEquals("Open chat", alert.actions[0].title.toString());
+        assertNull(alert.actions[0].getRemoteInputs());
+        Bundle latest = (Bundle) alert.extras.getParcelableArray(Notification.EXTRA_MESSAGES)[0];
+        assertEquals("New message", String.valueOf(latest.getCharSequence("text")));
+    }
+
+    @Test
+    public void rejectsStaleInlineReplyIntent() throws Exception {
         Intent reply = new Intent(ChatAlerts.REPLY).setData(new Uri.Builder().scheme("whisper").authority("notification")
             .appendPath(ChatAlerts.REPLY).appendPath(binding.lease).appendPath(ROOM).appendPath(A).build())
             .putExtra("timestamp", System.currentTimeMillis());
@@ -172,6 +187,12 @@ public class ChatNotificationTest {
         input.putCharSequence(ChatAlerts.INPUT, "Secret reply");
         RemoteInput.addResultsToIntent(new RemoteInput[]{new RemoteInput.Builder(ChatAlerts.INPUT).build()}, reply, input);
         new NotificationActionReceiver().onReceive(context, reply);
+        assertTrue(context.getSharedPreferences(NotificationActionQueue.PREFS, Context.MODE_PRIVATE).getAll().isEmpty());
+    }
+
+    @Test
+    public void protectsQueuedReplyAndPreservesProgressDuringCredentialRenewal() throws Exception {
+        NotificationActionQueue.add(context, binding, "reply", ROOM, A, System.currentTimeMillis(), "Secret reply");
         Map<String, ?> values = context.getSharedPreferences(NotificationActionQueue.PREFS, Context.MODE_PRIVATE).getAll();
         assertEquals(1, values.size());
         String id = values.keySet().iterator().next();

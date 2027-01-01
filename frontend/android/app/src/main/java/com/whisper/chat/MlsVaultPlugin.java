@@ -9,6 +9,15 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "MlsVault")
 public final class MlsVaultPlugin extends Plugin {
+    static boolean allowedScope(String scope, boolean debug) {
+        if (scope == null || scope.length() > 512) return false;
+        boolean fixture = debug && (scope.startsWith("whisper-matrix-stage-1:mls-directory:") ||
+            scope.startsWith("whisper-matrix-stage-1:whisper-mls-probe:"));
+        boolean directory = scope.matches("whisper-mls-v1:mls-directory:[a-f0-9]{24}:pending:directory");
+        boolean room = scope.matches("whisper-mls-v1:[a-f0-9]{24}(?:[.][a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})?:(mls:[a-f0-9]{24}):[a-f0-9]{24}:pending:\\1");
+        return fixture || directory || room;
+    }
+
     private boolean accessible() {
         MainActivity activity = (MainActivity) getActivity();
         return activity != null && activity.appLock.canUseVault() &&
@@ -26,8 +35,8 @@ public final class MlsVaultPlugin extends Plugin {
             String operation = call.getString("operation", "");
             if (!accessible() || !"secret".equals(operation)) throw new IllegalStateException();
             String scope = call.getString("scope", "");
-            if (!scope.startsWith("whisper-matrix-stage-1:mls-directory:") &&
-                !scope.startsWith("whisper-matrix-stage-1:whisper-mls-probe:")) throw new IllegalArgumentException();
+            boolean debug = (getContext().getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+            if (!allowedScope(scope, debug)) throw new IllegalArgumentException();
             synchronized (MlsVault.class) {
                 String value = new MlsVault(getContext(), scope).secret();
                 if (!accessible()) throw new IllegalStateException();

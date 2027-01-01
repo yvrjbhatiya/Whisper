@@ -16,10 +16,10 @@ final class MlsVault {
     private final String alias;
 
     MlsVault(Context context, String scope) throws Exception {
-        if (scope == null || !scope.startsWith("whisper-matrix-stage-1:") || scope.length() > 512)
+        if (scope == null || scope.length() > 512 || (!scope.startsWith("whisper-matrix-stage-1:") && !scope.startsWith("whisper-mls-v1:")))
             throw new IllegalArgumentException("Invalid private storage scope");
         byte[] id = MessageDigest.getInstance("SHA-256").digest(scope.getBytes(StandardCharsets.UTF_8));
-        alias = "matrix_store_" +
+        alias = (scope.startsWith("whisper-mls-v1:") ? "whisper_mls_" : "matrix_store_") +
             Base64.encodeToString(id, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
         record = new AtomicFile(new File(context.getNoBackupFilesDir(), alias));
     }

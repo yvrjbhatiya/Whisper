@@ -2,18 +2,161 @@ const assert = require("node:assert/strict");
 const { createServer } = require("vite");
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright-core");
 
-function mockAndroid() {
+function mockAndroid(navigation) {
+  const photoData = navigation?.photoData;
+  if (photoData) navigation = 0;
   window.CapacitorCustomPlatform = { name: "android" };
   window.keyboardEvents = {};
   window.Capacitor = {
     PluginHeaders: [{ name: "Keyboard", methods: ["show", "hide", "addListener", "removeListener"]
       .map(name => ({ name, rtype: name === "addListener" ? "callback" : "promise" })) }],
-    nativePromise: async () => {},
+    nativePromise: async (plugin, method, options) => {
+      if (plugin === "ComposerInsets") return { enabled: options.enabled, navigation, keyboard: 0 };
+    },
     nativeCallback(plugin, method, options, callback) {
       window.keyboardEvents[options.eventName] = callback;
       return options.eventName;
     },
   };
+  if (navigation) window.Capacitor.PluginHeaders.push({
+    name: "ComposerInsets", methods: [{ name: "configure", rtype: "promise" }],
+  });
+  if (photoData) {
+    window.access = "none";
+    window.Capacitor.PluginHeaders.push({name:"RecentPhotos",methods:["allow","list","thumbnail"].map(name=>({name,rtype:"promise"}))});
+    window.Capacitor.convertFileSrc=uri=>uri.replace("content:/",location.origin+"/_capacitor_content_");
+    const original = window.Capacitor.nativePromise;
+    window.Capacitor.nativePromise=async (plugin,method,options)=>{
+      if(plugin!=="RecentPhotos") return original(plugin,method,options);
+      if(method==="allow") return {access:window.access};
+      if(method==="list") return {access:window.access,photos:window.access==="none" ? [] :
+        Array.from({length:8},(_,i)=>({id:String(42+i),type:"image/png",size:atob(photoData).length,name:i+".png"}))};
+      if(method==="thumbnail") return {data:photoData};
+    };
+  }
+}
+
+async function exerciseOverlay(browser, url, navigation) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 810 }, isMobile: true, hasTouch: true });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(mockAndroid, navigation);
+  await page.goto(url, { waitUntil: "commit" });
+  const slot = page.locator('.composer-slot[data-overlay="true"]');
+  const field = page.getByLabel("Message", { exact: true });
+  const click = name => page.getByRole("button", { name, exact: true }).click();
+  const event = type => page.evaluate(([name, h]) => {
+    window.keyboardEvents["keyboard" + name]({ keyboardHeight: name.endsWith("Show") ? h : 0 });
+  }, [type, 345]);
+  const space = () => slot.evaluate(el => el.clientHeight);
+  const top = () => field.evaluate(el => el.getBoundingClientRect().top);
+  const ready = async () => {
+    await slot.waitFor({ state: "attached", timeout: 90000 }).catch(error => {
+      throw errors.length ? new Error(errors.join("\n"), { cause: error }) : error;
+    });
+    await page.evaluate(n => document.documentElement.style.setProperty("--safe-bottom", n + "px"), navigation);
+  };
+  await ready();
+  await page.locator(".epr-category-nav").waitFor({ state: "attached" });
+  const resting = await top();
+  await field.click();
+  await event("WillShow");
+  const anchor = resting - (345 - navigation);
+  assert.equal(await slot.evaluate(el => getComputedStyle(el).transitionProperty), "height");
+  await click("Insert emoji");
+  await event("WillHide");
+  await event("DidHide");
+  assert.equal(await top(), anchor, "First switch before the keyboard finishes opening");
+  const timeline = page.locator(".message-timeline");
+  assert.ok(await timeline.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 3));
+  assert.equal(await page.locator(".motion-latest").getAttribute("data-visible"), "false");
+  if (navigation === 24) {
+    const touch = await page.context().newCDPSession(page);
+    const swipe = async (selector, direction, next) => {
+      const box = await page.locator(selector).boundingBox();
+      const point = fraction => ({ x: box.x + box.width * (.5 + direction * (.36 - .72 * fraction)), y: box.y + box.height / 2 });
+      const input = (type, touchPoints) => touch.send("Input.dispatchTouchEvent", { type, touchPoints });
+      await input("touchStart", [point(0)]);
+      for (let i = 1; i <= 6; i++) await input("touchMove", [point(i / 6)]);
+      await input("touchEnd", []);
+      await page.waitForFunction(name => {
+        const pager = document.querySelector(".picker-pages");
+        const tab = [...document.querySelectorAll(".composer-segments button")].findIndex(el => el.getAttribute("aria-label") === name);
+        return document.querySelector('.composer-segments [aria-pressed="true"]').getAttribute("aria-label") === name &&
+          Math.abs(pager.scrollLeft - pager.clientWidth * tab) <= 1;
+      }, next, { timeout: 5000 }).catch(async error => {
+        const metrics = await page.locator(".picker-pages").evaluate(el => ({
+          left: el.scrollLeft, width: el.clientWidth, total: el.scrollWidth, active: document.querySelector('.composer-segments [aria-pressed="true"]')?.ariaLabel,
+        }));
+        throw new Error("Swipe to " + next + " failed " + JSON.stringify(metrics), { cause: error });
+      });
+      assert.equal(await top(), anchor);
+    };
+    await swipe(".picker-pages", 1, "GIF");
+    await swipe(".composer-segments", 1, "Stickers");
+    await swipe(".picker-pages", -1, "GIF");
+    await swipe(".composer-segments", -1, "Emoji");
+    await touch.detach();
+  }
+  await click("Show keyboard");
+  await event("WillShow");
+  await event("DidShow");
+  for (const toggle of ["Insert emoji", "Open attachments"]) {
+    await click(toggle);
+    for (const type of ["WillHide", "DidHide"]) {
+      await event(type);
+      assert.equal(await top(), anchor);
+    }
+    await click(toggle === "Insert emoji" ? "Show keyboard" : toggle);
+    for (const type of ["WillShow", "DidHide", "DidShow"]) {
+      await event(type);
+      assert.equal(await top(), anchor);
+    }
+  }
+  await click("Insert emoji");
+  await event("WillHide");
+  await click("Show keyboard");
+  await event("DidHide");
+  assert.equal(await top(), anchor);
+  await event("WillShow");
+  await event("DidShow");
+  await click("Insert emoji");
+  await event("WillHide");
+  await event("DidHide");
+  await click("Search emoji");
+  await event("WillShow");
+  await event("DidShow");
+  assert.equal(await space(), 345 - navigation + 120);
+  await click("Back to picker");
+  await event("WillHide");
+  await event("DidHide");
+  assert.equal(await top(), anchor);
+  await click("Show keyboard");
+  await event("WillShow");
+  await event("DidShow");
+  await event("WillHide");
+  assert.equal(await slot.evaluate(el => getComputedStyle(el).transitionProperty), "height");
+  await event("DidHide");
+  await slot.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+  assert.equal(await top(), resting);
+  await field.fill("test ❤️");
+  await click("Send message");
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("whisper:picker:fixture"))?.emoji.includes("2764-fe0f"));
+  await page.reload({ waitUntil: "commit" });
+  await ready();
+  await click("Insert emoji");
+  await slot.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+  assert.equal(await top(), anchor);
+  assert.equal(await page.evaluate(() => innerHeight), 810);
+  await page.locator(".emoji-grid").getByText("Recents", { exact: true }).waitFor();
+  await click("GIF");
+  await page.evaluate(() => { window.failPickerSend = true; });
+  await click("Send hello GIF");
+  await page.waitForFunction(() => window.lastPickerFile?.mime === "image/gif");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("whisper:picker:fixture")).gif), []);
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log("Stable composer with simulated Android navigation inset", navigation);
 }
 
 async function exercise(browser, url, width, height, ime, dark, reduce) {
@@ -79,7 +222,7 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
   assert.ok(Math.abs(handoffGap) < 3, `Bottom gap after handoff at ${width}px was ${handoffGap}px`);
   assert.equal(await search.count(), 0);
   await snapshot("grid");
-  await click("Search emoji and stickers");
+  await click("Search emoji");
   await search.waitFor();
   assert.equal(await search.evaluate(el => el === document.activeElement), true);
   await search.fill("smile");
@@ -98,7 +241,8 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
   await results.getByRole("button", {name: /Insert red apple/i}).waitFor();
   assert.equal(await results.evaluate(el => el.scrollLeft), 0);
   await search.fill("smile");
-  await results.getByRole("button", { name: "Send 😀 sticker" }).waitFor();
+  await results.locator("button").first().waitFor();
+  assert.equal(await results.getByRole("button", { name: /sticker/ }).count(), 0);
   await settle();
   await snapshot("find");
   await results.locator("button").first().click();
@@ -109,15 +253,24 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
   await click("Backspace");
   assert.equal(await field.inputValue(), "abcghi");
   await click("GIF");
-  await page.getByText("Choose GIFs").waitFor();
+  assert.equal(await page.getByText("Choose GIFs").count(),0);
+  await click("Search GIFs");
+  await search.fill("party");
+  await click("Send yay GIF");
+  await page.waitForFunction(() => window.lastPickerFile?.mime === "image/gif");
+  assert.deepEqual(await page.evaluate(() => window.lastPickerFile.header), [71,73,70,56,57,97]);
+  await click("Back to picker");
+  await page.locator('section[aria-label="Recents"]').getByRole("button", { name: "Send yay GIF" }).waitFor();
   await click("Stickers");
   await click("Send 😀 sticker");
+  await page.waitForFunction(() => window.lastPickerFile?.mime === "image/png");
+  assert.deepEqual(await page.evaluate(() => window.lastPickerFile.header), [137,80,78,71,13,10]);
   assert.equal(await field.inputValue(), "abcghi");
-  await click("Search emoji and stickers");
+  await click("Search stickers");
   await search.fill("heart");
   await click("Send ❤️ sticker");
   assert.equal(await page.evaluate(() => window.__whisperCloseComposerPicker()), true);
-  await page.getByRole("button", { name: "Send 😀 sticker" }).waitFor();
+  await page.getByRole("button", { name: "Send 😀 sticker" }).first().waitFor();
   await click("Open attachments");
   await click("Insert emoji");
   await settle();
@@ -237,9 +390,10 @@ async function exercise(browser, url, width, height, ime, dark, reduce) {
 async function exerciseViewer(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 390, height: 950 }, hasTouch: true });
   await page.route("**/api/messages/attachment/**", route => route.fulfill({ status: 503, body: "" }));
-  await page.goto(origin + "fixture.html?layout", { waitUntil: "domcontentloaded" });
+  await page.goto(origin + "fixture.html?layout", { waitUntil: "domcontentloaded", timeout: 120000 });
   const row = page.locator('[data-message-id="portrait"]');
   await row.scrollIntoViewIfNeeded();
+  await page.locator('[data-message-id="landscape"]').getByLabel("Download image",{exact:true}).waitFor();
   const thumbnail = row.getByLabel("Open image preview");
   const node = await thumbnail.elementHandle();
   await thumbnail.click();
@@ -267,7 +421,7 @@ async function exerciseViewer(browser, origin) {
   await dialog.waitFor({ state: "detached" });
   assert.ok(await node.evaluate(el => el.isConnected));
   await page.close();
-  console.log("Cached thumbnail, zoom controls, drag dismissal and thumbnail identity passed.");
+  console.log("Cached photo, uncached download control, zoom, drag dismissal and thumbnail identity passed.");
 }
 
 async function profileTimeline(browser, origin) {
@@ -441,11 +595,130 @@ async function exerciseHistory(browser, origin) {
   console.log("No replay on history, pagination, receipts, virtual remount or simulated background. Live arrivals resumed.");
 }
 
+async function bundledFixture(browser) {
+  const fs = require("node:fs");
+  const {outputFiles} = await require("esbuild").build({
+    entryPoints:["tests/timeline.browser.jsx"], bundle:true, write:false, jsx:"automatic",
+    format:"esm", loader:{".css":"empty",".svg":"dataurl",".png":"dataurl",".webp":"dataurl"},
+    define:{"process.env.NODE_ENV":'"production"',"import.meta.env":"{}","import.meta.glob":"emptyPickerAssets"},
+    banner:{js:"const emptyPickerAssets = () => ({});"},
+  });
+  const css = fs.readdirSync("dist/assets").filter(name=>name.endsWith(".css")).sort().reverse()
+    .map(name=>fs.readFileSync("dist/assets/"+name,"utf8")).join("\n");
+  const page = await browser.newPage({viewport:{width:360,height:720},isMobile:true,hasTouch:true});
+  const errors = [];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.route("**/*", route=>{
+    const url = new URL(route.request().url());
+    if (url.hostname !== "whisper.invalid") return route.abort();
+    if (url.pathname === "/fixture.js") return route.fulfill({contentType:"text/javascript",body:outputFiles[0].text});
+    if (url.pathname === "/") return route.fulfill({contentType:"text/html",
+      body:'<meta name="viewport" content="width=device-width, initial-scale=1"><style>'+css+'</style><div id="root"></div><script type="module" src="/fixture.js"></script>'});
+    return route.abort();
+  });
+  return {page,errors};
+}
+
+async function exercisePhotos(browser) {
+  const {page,errors} = await bundledFixture(browser);
+  page.setDefaultTimeout(10000);
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNe0AAAAASUVORK5CYII=";
+  let originals = 0;
+  await page.route("**/_capacitor_content_/media/external/images/media/42",route=>{
+    originals++;
+    return route.fulfill({contentType:"image/png",body:Buffer.from(png,"base64")});
+  });
+  await page.addInitScript(mockAndroid,{photoData:png});
+  await page.goto("https://whisper.invalid/?composer");
+  const button = name=>page.getByRole("button",{name,exact:true});
+  await button("Open attachments").click();
+  await button("Show recent photos").click();
+  await page.getByText(/Photo access is off/).waitFor();
+  assert.ok(await button("Gallery").isEnabled());
+  assert.equal(await page.getByText("Browse photos").count(),0);
+  await page.evaluate(()=>{ window.access="selected"; });
+  await button("Show recent photos").click();
+  await button("Choose more photos").waitFor();
+  const photo = button("Select recent photo 0.png");
+  await photo.locator("img").waitFor();
+  assert.equal(originals,0);
+  const first = await photo.boundingBox();
+  const fifth = await button("Select recent photo 4.png").boundingBox();
+  assert.equal(first.x,fifth.x);
+  assert.ok(fifth.y>first.y);
+  await photo.click();
+  await button("Send selected media").waitFor();
+  assert.equal(originals,1);
+  assert.equal(await page.evaluate(()=>window.lastPickerFile),undefined);
+  await button("Close media preview").click();
+  await button("Open attachments").click();
+  await photo.locator("img").waitFor();
+  await page.evaluate(()=>{
+    window.access="none";
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await button("Show recent photos").waitFor();
+  assert.equal(await photo.count(),0);
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log("PASS simulated Android photo access denial, limited gallery, four columns, one original, preview, cancel and revoked permission");
+}
+
+async function exerciseNotice(browser) {
+  const {page,errors} = await bundledFixture(browser);
+  await page.goto("https://whisper.invalid/?notice");
+  const notice = page.getByRole("button",{name:/Messages and media are end-to-end encrypted/});
+  const update = state => page.evaluate(value=>window.showTimeline(value),state);
+  await notice.waitFor({timeout:12000}).catch(async error=>{
+    throw new Error(errors.join("\n") || await page.locator("body").innerText(),{cause:error});
+  });
+  assert.equal(await page.getByText("Today",{exact:true}).count(),1);
+  assert.equal(await page.getByText("No messages yet").count(),0);
+  await notice.click();
+  await page.getByText("End-to-end encryption is active").waitFor();
+  await page.getByRole("button",{name:"Back",exact:true}).click();
+  await page.evaluate(()=>document.documentElement.classList.add("dark"));
+  await update({count:3});
+  const first = page.locator('[data-message-id="m1"]');
+  await first.waitFor();
+  const card = await notice.boundingBox();
+  assert.ok(card.y+card.height <= (await first.boundingBox()).y);
+  await update({count:3,search:"nonexistent"});
+  await page.getByText("No matching messages").waitFor();
+  assert.equal(await notice.count(),0);
+  await update({count:6000});
+  await page.locator('[data-message-id="m6000"]').waitFor();
+  await page.locator(".message-timeline").evaluate(node=>{node.scrollTop=0;});
+  await first.waitFor();
+  assert.equal(await notice.count(),1);
+  await update({count:0});
+  await first.waitFor({state:"detached"});
+  await notice.waitFor();
+  await update({count:1});
+  await first.waitFor();
+  assert.equal(await notice.count(),1);
+  await update({count:1,legacy:true});
+  await page.getByText(/These older messages/).waitFor();
+  assert.equal(await notice.count(),0);
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log("PASS empty, existing, virtualized, cleared and restarted chat notice, search, verification link and legacy warning");
+}
+
 async function run() {
+  if (process.argv.includes("--notice") || process.argv.includes("--photos")) {
+    const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+    try {
+      if (process.argv.includes("--notice")) await exerciseNotice(browser);
+      if (process.argv.includes("--photos")) await exercisePhotos(browser);
+    }
+    finally { await browser.close(); }
+    return;
+  }
   const server = await createServer({
-    optimizeDeps: { entries: ["tests/timeline.browser.jsx"] },
+    optimizeDeps: { entries: ["tests/timeline.browser.jsx"], holdUntilCrawlEnd: false },
     cacheDir: "node_modules/.cache/whisper-composer-vite",
-    server: { host: "127.0.0.1", port: 0, hmr: false },
+    server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
     plugins: [{
       name: "composer-test",
       configureServer(vite) {
@@ -475,6 +748,8 @@ async function run() {
       await exerciseViewer(browser, server.resolvedUrls.local[0]);
       return;
     }
+    for (const navigation of [24, 48]) await exerciseOverlay(browser, url, navigation);
+    if (process.argv.includes("--overlay")) return;
     for (const config of [[390, 810, 345, true, false], [320, 620, 230, false, true],
       [800, 360, 0, true, false], [1280, 780, 0, false, false]]) {
       await exercise(browser, url, ...config);

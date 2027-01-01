@@ -207,6 +207,20 @@
 .message-voice { padding: 7px; }
 
 .message-bubble--bare { background: none; }
+.message-bubble--transparent { color: theme('colors.ink.900'); }
+.dark .message-bubble--transparent { color: theme('colors.neutral.100'); }
+.message-bubble--transparent .message-visual { background: none; }
+.message-bubble--transparent :is(.message-body, .message-reply, .message-upload) {
+  background: var(--message-bg);
+  color: var(--message-fg);
+  border-radius: 10px;
+}
+.message-bubble--transparent .message-visual .message-emoji-pill {
+  position: absolute;
+  bottom: 3px;
+  right: 3px;
+  pointer-events: none;
+}
 .message-single-emoji {
   display: flex;
   flex-direction: column;

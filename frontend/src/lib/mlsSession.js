@@ -1,4 +1,4 @@
-import { mlsOriginAllowed, nativeStage } from "./mlsPlatform.js";
+import { mlsOriginAllowed, nativeMls } from "./mlsPlatform.js";
 import { openMlsQueue } from "./mlsQueue.js";
 import { vault } from "./deviceVault.js";
 
@@ -10,10 +10,19 @@ async function tokenId(token) {
 }
 
 export function startSession({ owner, locked, currentToken, parse, apiRead, setDirectory, setCounts,
-  createRuntime, path, storage }) {
-  if (!mlsOriginAllowed()) return;
+  createRuntime, path, storage, setLabels }) {
+  if (!mlsOriginAllowed()) { setDirectory({unavailable:true}); return; }
   let directory, key, stopped = false, suspended = false, revision = 0, timer, verifiedAt = 0;
-  let expiry;
+  let expiry, inFlight, failures = 0, vaultRetries = 0;
+  function scheduleRecovery(retryAfter = 0) {
+    if (stopped || suspended || (nativeMls && document.hidden)) return;
+    clearTimeout(timer);
+    const delay = Math.max(retryAfter, Math.min(30000, 1000 * 2 ** Math.min(failures++,5)));
+    timer = setTimeout(() => {
+      if (nativeMls && !navigator.onLine) scheduleRecovery();
+      else void check();
+    },delay);
+  }
   function boundAccess() {
     clearTimeout(expiry);
     const age = Date.now() - verifiedAt;
@@ -21,7 +30,7 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
     expiry = setTimeout(() => end(false), maxOffline - age);
     return true;
   }
-  const prefix = "whisper-matrix-stage-1:" + storage + ":" + owner;
+  const prefix = (import.meta.env.MODE === "mls-stage" ? "whisper-matrix-stage-1:" : "whisper-mls-v1:") + storage + ":" + owner;
   const access = task => navigator.locks.request(prefix, async () => {
     const db = await openMlsQueue(prefix, "directory");
     try { return await task(db); }
@@ -39,52 +48,83 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
       .catch(() => console.warn("Local directory cleanup could not be confirmed."));
     setDirectory(null);
     setCounts({});
+    setLabels?.({});
   };
   const logout = () => { stopped = true; end(); };
   const invalidate = () => { end(); setDirectory({unavailable:true}); };
   function activate(raw, authorized) {
     const next = parse(raw, owner);
-    next.rows = next.rows.filter(row => !locked.has(row.name));
+    next.rows = next.rows.filter(row => !locked.has(row.name) && !locked.has(row.source));
     const signature = JSON.stringify(next);
     if (signature !== key) {
       directory?.runtime.end(false);
       setCounts({});
+      setLabels?.({});
       key = signature;
       next.events = new EventTarget();
-      next.runtime = createRuntime(next, (room, count) => {
-        if (directory === next) setCounts(previous => previous[room] === count ? previous : {...previous, [room]:count});
+      next.runtime = createRuntime(next, (room, count, label) => {
+        if (directory !== next) return;
+        if (label !== undefined) setLabels?.(previous => previous[room]?.text === label?.text &&
+          previous[room]?.timestamp === label?.timestamp ? previous : {...previous,[room]:label});
+        else setCounts(previous => previous[room] === count ? previous : {...previous, [room]:count});
       }, () => { if (directory === next) invalidate(); });
       directory = next;
       setDirectory(next);
     }
+    directory.refresh = check;
+    const recovering = directory.authorized === false && authorized;
     directory.authorized = authorized;
     if (authorized) directory.runtime.resume().catch(() => {});
+    if (authorized && Array.isArray(raw.pendingSetup)) {
+      for (const name of raw.pendingSetup) directory.runtime.room(name)?.setup?.();
+    }
+    if (recovering) directory.events.dispatchEvent(new Event("authorized"));
   }
-  function offline() {
+  function offline(retryAfter = 0) {
     if (suspended || stopped) return;
     revision++;
     clearTimeout(timer);
-    if (directory && !boundAccess()) return;
+    if (directory) boundAccess();
     if (directory?.authorized) {
       directory.authorized = false;
       directory.runtime.pause();
       directory.events.dispatchEvent(new Event("pause"));
     }
-
+    if (nativeMls || navigator.onLine) scheduleRecovery(retryAfter);
   }
-  async function check() {
-    if (stopped || suspended || (nativeStage && document.hidden)) return;
-    if (directory) boundAccess();
-    const attempt = ++revision;
+  const lostNetwork = () => offline();
+  function check() {
+    if (stopped || suspended || (nativeMls && document.hidden)) return;
+    if (inFlight?.attempt === revision) return inFlight.promise;
+    const task = {attempt:++revision};
+    const promise = refresh(task.attempt).catch(() => {
+      if (task.attempt === revision && !stopped) offline();
+    });
+    task.promise = promise;
+    inFlight = task;
+    const release = () => { if (inFlight === task) inFlight = null; };
+    promise.then(release,release);
+    return promise;
+  }
+  async function refresh(attempt) {
+    if (stopped || suspended || (nativeMls && document.hidden)) return;
+    if (directory && !boundAccess()) { scheduleRecovery(); return; }
     clearTimeout(timer);
-    if (nativeStage) {
+    if (nativeMls) {
       const status = await vault.ready().catch(() => null);
       if (stopped || attempt !== revision) return;
-      if (!status?.available) { suspend(); return; }
+      if (!status?.available) {
+        suspend();
+        if (!document.hidden && vaultRetries < 4)
+          timer = setTimeout(resume, 250 * 2 ** vaultRetries++);
+        return;
+      }
+      vaultRetries = 0;
+      if (directory && !directory.authorized) directory.runtime.resumeOffline?.();
     }
     const token = currentToken.current;
     const valid = () => !stopped && revision === attempt;
-    const remote = navigator.onLine ? apiRead(path, token).then(data => ({data}), error => ({error})) : null;
+    const remote = navigator.onLine ? apiRead(path, token, attempt).then(data => ({data}), error => ({error})) : null;
     const digest = await tokenId(token);
     if (!directory) {
       const [cached] = await access(store => store.load()).catch(() => []);
@@ -99,6 +139,7 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
     const result = await remote;
     if (!valid()) return;
     if (result?.data) {
+      failures = 0;
       try { activate(result.data, true); }
       catch { invalidate(); return; }
       verifiedAt = Date.now();
@@ -108,22 +149,20 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
       if (!valid()) return;
       void access(store => store.save({ id:"directory", digest:latest, time:verifiedAt, data:result.data }))
         .catch(() => console.warn("Offline directory unavailable."));
+      return directory;
     } else if (result?.error?.status === 401 || result?.error?.status === 403 || result?.error?.status === 404) {
       invalidate();
     } else {
-      offline();
+      offline(result?.error?.retryAfterMs || 0);
       if (directory && Date.now() - verifiedAt >= maxOffline) end(false);
       if (!directory) setDirectory({unavailable:true});
-      if (navigator.onLine) {
-        clearTimeout(timer);
-        timer = setTimeout(check, 30000);
-      }
     }
   }
   const suspend = () => {
+    clearTimeout(timer);
     if (suspended || stopped) return;
     suspended = true;
-    clearTimeout(timer);
+    setLabels?.({});
     revision++;
     if (directory) {
       directory.authorized = false;
@@ -131,28 +170,28 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
       directory.events.dispatchEvent(new Event("suspend"));
     }
   };
-  const resume = async () => {
-    if (stopped || !suspended || document.hidden) return;
+  const resume = () => {
+    if (stopped || document.hidden || (!suspended && directory?.authorized)) return;
     suspended = false;
-    await check();
-    if (!suspended && !stopped) {
-      if (directory && !directory.authorized) directory.runtime.resumeOffline?.();
-      directory?.events.dispatchEvent(new Event("pause"));
-    }
+    void check();
   };
   const visibility = () => {
-    if (nativeStage) {
+    if (nativeMls) {
       if (document.hidden) suspend();
-      else void resume();
-    } else if (!document.hidden && (!directory?.authorized || Date.now() - verifiedAt > validity)) void check();
+      else resume();
+    } else if (!document.hidden) void check();
+  };
+  const focus = () => {
+    if (!document.hidden && navigator.onLine && (suspended || !directory?.authorized)) visibility();
   };
   setDirectory(null);
-  if (nativeStage) {
+  if (nativeMls) {
     window.addEventListener("whisper:mls-pause", suspend);
     window.addEventListener("whisper:mls-resume", resume);
   }
   window.addEventListener("online", check);
-  window.addEventListener("offline", offline);
+  window.addEventListener("offline", lostNetwork);
+  window.addEventListener("focus", focus);
   window.addEventListener("whisper:session-ended", logout);
   document.addEventListener("visibilitychange", visibility);
   void check();
@@ -165,7 +204,8 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
     window.removeEventListener("whisper:mls-pause", suspend);
     window.removeEventListener("whisper:mls-resume", resume);
     window.removeEventListener("online", check);
-    window.removeEventListener("offline", offline);
+    window.removeEventListener("offline", lostNetwork);
+    window.removeEventListener("focus", focus);
     window.removeEventListener("whisper:session-ended", logout);
     document.removeEventListener("visibilitychange", visibility);
   };

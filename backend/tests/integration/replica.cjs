@@ -58,11 +58,12 @@ async function stop({ child }) {
   await exited;
 }
 
-async function server(directory, mongo, allowedOrigin = "") {
+async function server(directory, mongo, allowedOrigin = "", mode = "off") {
   const port = await freePort();
   const url = "http://127.0.0.1:" + port;
   const info = launch(process.execPath, [path.join(directory, "index.js")], {
     MONGO: mongo, NODE_PATH: path.join(backend, "node_modules"), PORT: String(port),
+    MONGO_AUTO_INDEX: "true", WHISPER_MLS_MODE: mode,
     REDIS_URL: "", SOCKET_IO_REDIS_ADAPTER: "false", FIREBASE_SERVICE_ACCOUNT_JSON: "",
     ACCOUNT_DELETION_SINGLE_INSTANCE: "true", WHISPER_ALLOWED_ORIGINS: allowedOrigin,
   });
@@ -421,9 +422,14 @@ async function verifyHomePager(origin, db, account, signIn) {
   console.log("Mobile filter touch, snap, independent vertical offsets, long-list virtualization, rapid taps, empty filters, selection, back event and reduced motion passed.");
 }
 
-async function browserJourney(api, { origin, out }, db, [alice, bob, carol]) {
-  const build = launch(process.execPath, [path.join(frontend, "node_modules/vite/bin/vite.js"),
-    "build", "--outDir", out], { VITE_API_URL: api }, frontend);
+async function browserJourney(api, { origin, out }, db, [alice, bob, carol], readOnly = false) {
+  assert.match(api, /^http:\/\/127\.0\.0\.1:\d+$/);
+  assert.equal(out,path.join(temp,"web"));
+  const args = readOnly ? [path.join(frontend, "node_modules/vite/bin/vite.js"), "build", "--outDir", out] :
+    ["--input-type=module","-e",`import {build} from "vite";
+      await build({envDir:false,define:{"import.meta.env.VITE_MLS_REQUIRED":JSON.stringify("false")},
+        build:{outDir:process.argv[1]}})`,out];
+  const build = launch(process.execPath, args, { VITE_API_URL: api }, frontend);
   const code = await new Promise((resolve, reject) => { build.child.once("exit", resolve); build.child.once("error", reject); });
   assert.equal(code, 0, build.log);
   const { chromium } = require(process.env.PLAYWRIGHT_MODULE);
@@ -441,18 +447,29 @@ async function browserJourney(api, { origin, out }, db, [alice, bob, carol]) {
     await signIn(page, account);
     await page.getByText(peer, { exact: true }).first().click({ timeout: 20000 });
     const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    if (readOnly) {
+      await page.getByRole("button", {name:/Older messages · Read only · Check for private chat/}).waitFor();
+      assert.equal(await composer.count(),0);
+      assert.equal(await page.locator("[data-mls-verified]").count(),0);
+      await context.close();
+      return;
+    }
     await composer.waitFor();
     assert.equal(await composer.evaluate(el => el === document.activeElement), false);
     return { context, page };
   }
   const first = await open(alice, bob.displayName);
+  if (readOnly) {
+    console.log("PASS MLS build keeps legacy chat read-only without verified encryption");
+    return;
+  }
   const second = await open(bob, alice.displayName);
   const draftField = first.page.getByRole("textbox", { name: "Message", exact: true });
   await draftField.fill("Draft survives profile navigation");
   const draftNode = await draftField.elementHandle();
   await first.page.getByTitle("View profile", { exact: true }).click();
   await draftField.waitFor({ state: "hidden" });
-  await first.page.getByText("Whisper currently stores and syncs chat content on its servers. End-to-end encryption is inactive.").waitFor();
+  await first.page.getByText("Legacy chat. Messages and media in this conversation are readable by the server.").waitFor();
   await first.page.getByRole("button", { name: "Back", exact: true }).first().click();
   await draftField.waitFor();
   assert.ok(await draftNode.evaluate(el => el.isConnected && el.value === "Draft survives profile navigation"));
@@ -473,7 +490,7 @@ async function browserJourney(api, { origin, out }, db, [alice, bob, carol]) {
   const end = await metrics();
   assert.ok(await receivingComposer.evaluate(el => el.isConnected));
   assert.ok(await receivingHeader.evaluate(el => el.isConnected));
-  console.log("Production receiver during one send", {
+  console.log("Legacy fixture receiver during one send", {
     layouts: end.LayoutCount - start.LayoutCount, styleRecalculations: end.RecalcStyleCount - start.RecalcStyleCount,
     taskMs: Math.round((end.TaskDuration - start.TaskDuration) * 1000),
   });
@@ -514,7 +531,7 @@ async function browserJourney(api, { origin, out }, db, [alice, bob, carol]) {
   assert.equal(await first.page.getByText(pending, { exact: true }).count(), 0);
   assert.equal(await first.page.getByText(alice.displayName, { exact: true }).count(), 0);
   await verifyHomePager(origin, db, alice, signIn);
-  console.log("Production browser sign-in, live messaging, document upload/download, offline reload and outbox drain passed.");
+  console.log("Legacy browser sign-in, live messaging, document upload/download, offline reload and outbox drain passed.");
   console.log("Browser logout revoked the bearer and a different account reopened without the previous timeline.");
 }
 
@@ -543,6 +560,34 @@ async function run() {
   const db = client.db("whisper_fixture");
   const accounts = await seed(db);
   const uri = "mongodb://" + endpoint + "/whisper_fixture?replicaSet=whisper-fixture";
+  if (process.argv.includes("--mls-required")) {
+    const ui = process.env.PLAYWRIGHT_MODULE ? await startWeb() : null;
+    const token = accounts[0].token;
+    const body = {room:dm,text:"synthetic legacy operation"};
+    await db.collection("rooms").insertOne({roomName:group,isDirect:false,isPrivate:true,
+      owner:accounts[0]._id,members:accounts.slice(0,2).map(user=>user._id)});
+    for (const mode of ["required","frozen","off"]) {
+      const instance = await server(backend,uri,ui?.origin,mode);
+      const {url} = instance;
+      const health = await fetch(url+"/health/ready");
+      assert.equal(health.headers.get("X-Whisper-Private-Messaging"),mode==="required" ? "mls-v1" : "frozen");
+      assert.equal((await fetch(url+"/api/mls/v1/directory")).status,mode==="required" ? 401 : 404);
+      await request(url,token,"/api/mls/v1/directory",{status:mode==="required" ? 403 : 404});
+      const first = await request(url,token,history(dm,"?limit=40"));
+      assert.equal(first.data.messages.length,40);
+      await send(url,token,{...body,id:"legacy-plain"},403);
+      await send(url,token,{...body,room:group,id:"legacy-group"},403);
+      const socket = await connect(url,token,1,["websocket"]);
+      for (const message of [body,{...body,room:group},{...body,clientMessageId:"legacy-outbox"}])
+        assert.equal((await ack(socket,"sendMessage",{message})).ok,false);
+      assert.equal(await db.collection("messages").countDocuments({text:body.text}),0);
+      socket.disconnect();
+      if (ui && mode === "required") await browserJourney(url,ui,db,accounts,true);
+      await stop(instance.info);
+    }
+    console.log("PASS mounted MLS router, legacy REST and socket rejection, read access and restart freeze");
+    return;
+  }
   const ui = process.env.PLAYWRIGHT_MODULE ? await startWeb() : null;
   const current = await server(backend, uri, ui?.origin);
   await until(async () => (await db.collection("messages").indexes()).some((index) => index.name === "room_1_timestamp_-1__id_-1"), "Timeline index did not build");

@@ -1,27 +1,43 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Keyboard } from "@capacitor/keyboard";
 import { motionAllowed } from "./motion";
 import { viewportHeight } from "./useViewportHeight";
 import { panelLayout } from "./composerLayout";
 
 const android = Capacitor.getPlatform() === "android";
+const insets = android && Capacitor.isPluginAvailable("ComposerInsets") ? registerPlugin("ComposerInsets") : null;
 const custom = (mode) => mode === "emoji" || mode === "attachments";
 const remembered = new Map();
+const heightKey = "whisper:keyboard-size";
 
-export default function useComposerSurface(composer, input, mobile) {
+function savedHeight(width) {
+  try {
+    const size = JSON.parse(localStorage.getItem(heightKey));
+    if (size?.width === width && Number.isInteger(size.height) && size.height > 80 && size.height < window.innerHeight) {
+      return size.height;
+    }
+  } catch { /* Storage can be unavailable. */ }
+  return 0;
+}
+
+export default function useComposerSurface(composer, input, mobile, enabled = true) {
   const slot = useRef(null);
   const [surface, setSurface] = useState({ mode: "none", panel: null, motion: "follow" });
   const current = useRef(surface);
   const restoreKeyboard = useRef(false);
   const metrics = useRef({ width: 0, resting: 0, covered: 0, ime: 0, visible: false });
+  const holdTimeline = useCallback(() => {
+    slot.current?.closest(".h-app")?.dispatchEvent(new Event("whisper:composer-resize"));
+  }, []);
   const update = useCallback((mode, panel, motion, tab = 0, search = false) => {
     const previous = current.current;
     if (mode === previous.mode && panel === previous.panel && motion === previous.motion &&
         tab === previous.tab && search === previous.search) return;
+    if (mode !== previous.mode || search !== previous.search) holdTimeline();
     current.current = { mode, panel, motion, tab, search, direction: Math.sign(tab - (previous.tab ?? 0)) };
     setSurface(current.current);
-  }, []);
+  }, [holdTimeline]);
 
   const measure = useCallback(() => {
     const node = slot.current;
@@ -38,22 +54,36 @@ export default function useComposerSurface(composer, input, mobile) {
     if (width !== m.width) {
       m.width = width;
       m.resting = available;
-      m.ime = 0;
+      if (!m.overlay) m.ime = 0;
       m.covered = 0;
     }
-    if (!mobile || available >= m.resting || (!typing && !m.visible && !m.covered && !m.ime)) {
-      m.resting = available;
-    }
-    const reduction = m.resting - available;
-    if (reduction > 80 && typing && !m.hiding && !panel && (!android || m.visible)) {
-      if (remembered.size > 4) remembered.clear();
-      remembered.set(width, reduction);
-    }
     const wasCovered = m.covered;
-    m.covered = reduction > 0 && (m.covered || typing || m.visible || m.ime) ? reduction : 0;
+    if (m.overlay) {
+      m.resting = available;
+      m.covered = Math.max(0, m.ime - m.navigation);
+      const switching = custom(mode) && !searching && node.dataset.expanded !== "true";
+      if (!switching && node.style.getPropertyValue("--ime-space") !== m.covered + "px") {
+        node.style.setProperty("--ime-space", m.covered + "px");
+      }
+      if ((m.visible || m.showing) && !m.hiding && m.covered > 80 && remembered.get(width) !== m.covered) {
+        if (remembered.size > 4) remembered.clear();
+        remembered.set(width, m.covered);
+        try { localStorage.setItem(heightKey, JSON.stringify({ width, height: m.covered })); } catch { /* Memory only. */ }
+      }
+    } else {
+      if (!mobile || available >= m.resting || (!typing && !m.visible && !m.covered && !m.ime)) {
+        m.resting = available;
+      }
+      const reduction = m.resting - available;
+      if (reduction > 80 && typing && !m.hiding && !panel && (!android || m.visible)) {
+        if (remembered.size > 4) remembered.clear();
+        remembered.set(width, reduction);
+      }
+      m.covered = reduction > 0 && (m.covered || typing || m.visible || m.ime) ? reduction : 0;
+    }
 
     if (!panel) return;
-    const reserved = remembered.get(width) || m.ime;
+    const reserved = m.overlay ? m.covered || remembered.get(width) || savedHeight(width) : remembered.get(width) || m.ime;
     if (mode === "keyboard" && m.covered > 0 &&
         (android ? m.visible && !m.hiding : reserved > 0 && m.covered >= reserved - 2)) {
       remembered.set(width, m.covered);
@@ -62,10 +92,10 @@ export default function useComposerSurface(composer, input, mobile) {
     }
     if (wasCovered !== m.covered) node.dataset.motion = "follow";
     const layout = panelLayout({
-      resting: m.resting, available, measured: reserved, searching,
+      resting: m.resting, available: m.overlay ? available - m.covered : available, measured: reserved, searching,
     });
     const offset = layout.offset + "px";
-    const size = layout.content + "px";
+    const size = (m.overlay && !searching && reserved ? Math.min(available - 64, reserved) : layout.content) + "px";
     const compact = String(layout.compact || layout.content < 225);
     if (node.style.getPropertyValue("--panel-offset") !== offset) node.style.setProperty("--panel-offset", offset);
     if (node.style.getPropertyValue("--panel-size") !== size) node.style.setProperty("--panel-size", size);
@@ -81,12 +111,16 @@ export default function useComposerSurface(composer, input, mobile) {
 
   const close = useCallback(() => {
     const { panel, mode } = current.current;
-    update("none", custom(mode) ? panel : null, "close");
+    update("none", custom(mode) ? panel : null, custom(mode) ? "close" : "follow");
     dismissKeyboard();
   }, [dismissKeyboard, update]);
 
   const openPanel = (mode, tab = 0) => {
     const m = metrics.current;
+    if (m.overlay) {
+      m.visible = false;
+      delete slot.current.dataset.imeMotion;
+    }
     const motion = custom(current.current.mode) ? slot.current.dataset.motion
       : m.covered || m.visible || m.ime ? "follow" : "open";
     update(mode, mode, motion, tab);
@@ -108,12 +142,12 @@ export default function useComposerSurface(composer, input, mobile) {
     const { mode, panel } = current.current;
     if (mode === "keyboard") return;
     const follow = mobile && custom(mode) && (android || remembered.has(window.innerWidth));
-    update("keyboard", panel, follow ? "follow" : "close", current.current.tab);
+    update("keyboard", panel, !panel || follow ? "follow" : "close", current.current.tab);
   };
 
   const showKeyboard = () => {
     input.current?.focus({ preventScroll: true });
-    if (android) Keyboard.show().catch(() => {});
+    if (android && !metrics.current.overlay) Keyboard.show().catch(() => {});
   };
 
   const toggleAttachments = () => {
@@ -146,6 +180,60 @@ export default function useComposerSurface(composer, input, mobile) {
   }, [surface, measure, update]);
 
   useLayoutEffect(() => {
+    if (!insets || !enabled) return;
+    const m = metrics.current;
+    const node = slot.current;
+    let revision = 0;
+    let requested;
+    const configure = (enable, refresh = false) => {
+      if (!refresh && requested === enable) return;
+      requested = enable;
+      const version = ++revision;
+      const events = m.events;
+      insets.configure({ enabled: enable }).then(result => {
+        if (version !== revision) return;
+        m.overlay = result.enabled;
+        m.navigation = result.navigation || 0;
+        if (m.events === events) {
+          m.ime = result.keyboard || 0;
+          m.visible = m.ime > 0;
+          m.hiding = false;
+        }
+        if (m.overlay) node.dataset.overlay = "true";
+        else {
+          delete node.dataset.overlay;
+          node.style.removeProperty("--ime-space");
+        }
+        measure();
+      }).catch(() => { if (version === revision) requested = undefined; });
+    };
+    const syncFocus = () => {
+      const target = document.activeElement;
+      configure(!target?.matches("input, textarea, [contenteditable=true]") ||
+        target === input.current || node.contains(target));
+    };
+    const refresh = () => { if (requested && m.overlay && !document.hidden) configure(true, true); };
+    syncFocus();
+    document.addEventListener("focusin", syncFocus);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("resize", refresh);
+    return () => {
+      revision++;
+      document.removeEventListener("focusin", syncFocus);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("resize", refresh);
+      if (requested) insets.configure({ enabled: false }).catch(() => {});
+      m.overlay = false;
+      m.ime = m.covered = 0;
+      m.visible = m.hiding = m.showing = false;
+      delete node.dataset.overlay;
+      delete node.dataset.imeMotion;
+      node.style.removeProperty("--ime-space");
+    };
+  }, [enabled, input, measure]);
+
+  useLayoutEffect(() => {
+    if (insets && !enabled) return;
     const m = metrics.current;
     let active = true;
     const onResize = () => measure();
@@ -155,11 +243,24 @@ export default function useComposerSurface(composer, input, mobile) {
     };
     const onKeyboard = (event, height) => {
       if (!active) return;
+      m.events = (m.events || 0) + 1;
+      if (m.overlay && event === "keyboardDidHide" && m.showing) return;
+      m.showing = event === "keyboardWillShow";
       if (event === "keyboardWillShow" || event === "keyboardWillHide") {
         m.hiding = event === "keyboardWillHide";
         m.visible = false;
+        if (m.overlay) {
+          holdTimeline();
+          const node = slot.current;
+          if (node && !current.current.panel && motionAllowed()) {
+            node.dataset.imeMotion = m.hiding ? "hide" : "show";
+          }
+          if (m.hiding) m.ime = 0;
+        }
+      } else if (m.overlay && slot.current) {
+        delete slot.current.dataset.imeMotion;
       }
-      if (height > 0) m.ime = height;
+      if (height > 0 && (m.showing || event === "keyboardDidShow")) m.ime = height;
       if (event === "keyboardDidShow") {
         m.visible = true;
         m.hiding = false;
@@ -183,7 +284,7 @@ export default function useComposerSurface(composer, input, mobile) {
       window.removeEventListener("keydown", onHardwareKey);
       subscriptions.forEach((handle) => handle.then((listener) => listener.remove()).catch(() => {}));
     };
-  }, [measure, dismissKeyboard, input, update]);
+  }, [enabled, measure, dismissKeyboard, input, update, holdTimeline]);
 
   useLayoutEffect(() => {
     if (surface.mode === "none") return;

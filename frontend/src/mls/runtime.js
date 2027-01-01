@@ -1,0 +1,443 @@
+import { startSession as directorySession } from "../lib/mlsSession.js";
+import { currentSessionToken } from "../lib/sessionToken.js";
+import { conversationEncryption, hasVerifiedSession } from "../lib/encryptionStatus.js";
+import { historyPage, privateTimeline } from "../lib/mlsTimeline.js";
+import { messageLabel } from "../lib/messageLabel.js";
+import { API_URL } from "../lib/config.js";
+import { nativeStage } from "../lib/mlsPlatform.js";
+import { device } from "./device.js";
+import { validDevice, accountOf } from "./roster.js";
+
+const fixture = import.meta.env.MODE === "mls-stage";
+function parse(data, owner) {
+  if (data.version !== 3 || data.owner !== String(owner) || !/^[a-f0-9]{24}$/.test(data.session) ||
+      !/^[a-f0-9]{24}$/.test(data.peer) || data.peer === data.owner || typeof data.creator !== "boolean" ||
+      !(fixture ? /^mls-fixture-[a-f0-9-]{36}$/ : /^mls:[a-f0-9]{24}$/).test(data.room) || typeof data.title !== "string") throw new Error("Invalid directory");
+  const {participants:initial,known,device,admin} = data;
+  if (!Array.isArray(known) || new Set(known).size !== known.length || known.length > (fixture ? 8 : 100) ||
+      !known.includes(owner) || known.some(id => !validDevice(id) || id.length !== 24) ||
+      !Array.isArray(initial) || initial.some((id,i) => id !== known[i]) ||
+      (data.group ? initial.length < 2 : initial.length !== 2) || !initial.includes(data.peer) ||
+      !validDevice(device) || accountOf(device) !== owner || admin !== initial[0] ||
+      data.creator !== (device === admin)) throw new Error("Invalid roster");
+  const names = !fixture ? data.names : Object.fromEntries(known.map((id,i) => [id,["Alice","Bob","Charlie","Diana","Evan","Finn","Gia","Hana"][i]]));
+  const roster = {initial,known,device,admin,names,joining:!initial.includes(device)};
+  const group = data.group ? {admin,names,others:initial.filter(id => id !== device)} : null;
+  return {owner:data.owner, session:data.session, rows:[{
+    name:data.room, source:data.source, session:data.session, fixture, autoSetup:!fixture || data.autoSetup === true,
+    canSend:fixture || data.canSend === true,
+    displayName:data.title, peer:data.peer, creator:data.creator, protocol:"mls", isPrivate:true, isDirect:!group,group,roster,
+  }]};
+}
+
+export function startSession(options) {
+  if (fixture && import.meta.env.VITE_STAGE_AUTH_EMULATOR !== "true") return;
+  return directorySession({...options, parse:fixture ? parse : parseRooms,
+    path:fixture ? "/probe/directory" : "/api/mls/v1/directory",storage:"mls-directory",
+    createRuntime:(directory,report,deny) => {
+      const clients = new Map(directory.rows.map(entry => [entry.name,runtime(directory,report,deny,options.currentToken,entry)]));
+      const all = method => Promise.allSettled(Array.from(clients.values(),client=>client[method]()));
+      return {
+        room:name=>clients.get(name),
+        resume:()=>all("resume"), pause:()=>all("pause"), resumeOffline:()=>all("resumeOffline"), end:()=>all("end"),
+      };
+    }});
+}
+
+function parseRooms(data,owner) {
+  if (data?.version !== 1 || data.owner !== String(owner) || !Array.isArray(data.rows) ||
+      !/^[a-f0-9]{24}$/.test(data.session) || new Set(data.rows.map(row=>row.room)).size !== data.rows.length ||
+      new Set(data.rows.map(row=>row.source)).size !== data.rows.length)
+    throw new Error("Invalid MLS directory");
+  const rows = data.rows.map(row => {
+    if (!row.source || typeof row.source !== "string" || !row.names || typeof row.group !== "boolean" ||
+        !row.known.every(id=>typeof row.names[id] === "string")) throw new Error("Invalid MLS room");
+    return parse({...row,version:3,owner:data.owner,session:data.session},owner).rows[0];
+  });
+  return {rows,owner:data.owner,session:data.session};
+}
+
+function runtime(directory,report,deny,token,entry) {
+  const me = directory.owner;
+  let session, controller, opening, current = false, ended = false, status = "";
+  let watchdog, displaying, setupTimer, viewRevision = 0;
+  const automatic = entry.autoSetup && !entry.roster.joining;
+  let setupDelay = 1200;
+  function stopWatch() {
+    clearTimeout(setupTimer);
+    clearTimeout(watchdog);
+    watchdog = null;
+  }
+  function watch() {
+    if (fixture || ended || !current || document.hidden || !directory.authorized || watchdog) return;
+    watchdog = setTimeout(() => {
+      watchdog = null;
+      if (!current || ended || document.hidden || !directory.authorized) return;
+      if (snapshot.state === "ready" && navigator.onLine) session?.catchUpIfIdle(12000);
+      watch();
+    },15000);
+  }
+  const arrivalHandler = {current:null};
+  let latestHint;
+  const arrival = id => {
+    if (!current && !document.hidden && !ended && directory.authorized) latestHint = id;
+    if (current && snapshot.state === "ready" && !document.hidden) arrivalHandler.current?.(entry.name,id);
+  };
+  const listeners = new Set();
+  let snapshot = {state:"opening",rows:[],older:-1};
+  const canSend = () => current && !ended && entry.canSend && session && conversationEncryption(entry,snapshot) === "verified";
+  const patch = changes => {
+    if (ended) return;
+    snapshot = {...snapshot,...changes};
+    listeners.forEach(listener => listener());
+  };
+  function pause() {
+    stopWatch();
+    session?.offline();
+    patch({online:false});
+  }
+  function suspend() {
+    latestHint = undefined;
+    viewRevision++;
+    stopWatch();
+    controller?.abort();
+    session = opening = displaying = null;
+    patch({state:"opening",rows:[],draft:"",code:null,online:false,pins:null,verifiedSession:null,verificationFailed:false,candidates:[],required:null,warning:""});
+  }
+  directory.events.addEventListener("suspend",suspend);
+
+  function connect() {
+    if (opening) return opening;
+    if (ended || !entry) return Promise.reject(new Error("Room unavailable"));
+    controller = new AbortController();
+    const {signal} = controller;
+    status = "";
+    const timeline = privateTimeline({me,names:entry.roster.names,peerName:entry.displayName,current:() => current && snapshot.state === "ready" && !document.hidden,
+      report:count => { if (!signal.aborted) report(entry.name,count); },
+      preview:label => { if (!signal.aborted) report(entry.name,undefined,label); },
+      update(row,append) {
+        if (append && !signal.aborted && latestHint === row._id) {
+          latestHint = undefined;
+          const label = messageLabel(row);
+          if (!current && !document.hidden && directory.authorized && row.authenticated && row.userId !== me && label)
+            directory.events.dispatchEvent(new CustomEvent("received-media", { detail: {entry,label} }));
+        }
+        if (signal.aborted || !current || snapshot.state !== "ready") return;
+        const i = snapshot.rows.findIndex(item => item._id === row._id);
+        if (i < 0 && !append) return;
+        const rows = snapshot.rows.slice();
+        if (i >= 0 && (row.hidden || rows[i].seq !== row.seq)) rows.splice(i,1);
+        if (!row.hidden) {
+          if (i >= 0 && snapshot.rows[i].seq === row.seq) rows[i] = row;
+          else {
+            let at = rows.length;
+            while (at > 0 && row.seq && (rows[at-1].seq ?? Infinity) > row.seq) at--;
+            rows.splice(at,0,row);
+          }
+        }
+        patch({rows});
+      },
+    });
+    opening = device({me:entry.roster.device,directory:entry.roster,group:entry.group,peer:entry.peer,room:entry.name,session:directory.session,signal,
+      origin:fixture ? (nativeStage ? "http://127.0.0.1:5000" : location.origin) : API_URL,
+      getToken:() => currentSessionToken(token.current),
+      adapter:{...timeline,arrival,
+        progress(id,percent) {
+          if (signal.aborted || !current) return;
+          const i = snapshot.rows.findIndex(row => row._id === id && row.pendingState);
+          if (i < 0 || snapshot.rows[i].uploadProgress === percent) return;
+          const rows = snapshot.rows.slice();
+          rows[i] = {...rows[i],uploadProgress:percent};
+          patch({rows});
+        },
+        verificationFailed(value) {
+          if (!signal.aborted && Boolean(snapshot.verificationFailed) !== value) patch({verificationFailed:value});
+        },
+        invalidState() {
+          if (signal.aborted) return;
+          suspend();
+          patch({state:"error",error:"Unable to verify this device’s saved encryption state."});
+        },
+        members:(pins,verifiedSession) => {
+          if (!signal.aborted) patch({members:Object.keys(pins),pins,verifiedSession,
+            ...(snapshot.verifiedSession?.epoch !== verifiedSession.epoch && {candidates:[],warning:""})});
+        },
+        unsupported:() => patch({warning:"An unsupported encrypted message was retained on this device."}),
+        conflict:() => patch({warning:"A new message arrived. Check the member list and retry this change."}),
+        denied:() => { if (!signal.aborted) deny(); },status:message => {
+        if (signal.aborted) return;
+        status = message;
+        if (message !== snapshot.error) patch({error:message});
+      }},
+    }).then(async client => {
+      signal.throwIfAborted();
+      session = client;
+      if (directory.authorized) client.online();
+      const saved = await client.restore();
+      signal.throwIfAborted();
+      if (saved) {
+        await client.local(timeline.unread);
+        client.wake();
+      }
+      return {client,timeline,saved};
+    }).catch(error => {
+      if (!signal.aborted) {
+        controller.abort();
+        session = opening = null;
+      }
+      throw error;
+    });
+    return opening;
+  }
+
+  function display() {
+    if (displaying) return displaying;
+    const task = showHistory(viewRevision).finally(() => { if (displaying === task) displaying = null; });
+    displaying = task;
+    return task;
+  }
+
+  async function setup(link) {
+    if (link.saved || !automatic || ended || !directory.authorized || document.hidden) return;
+    if (link.settingUp) return link.settingUp;
+    link.settingUp = link.client.setup().then(async ready => {
+      if (!ready || link.client !== session) return;
+      link.saved = true;
+      await link.client.local(link.timeline.unread);
+    }).finally(() => { link.settingUp = null; });
+    return link.settingUp;
+  }
+
+  function setupHint() {
+    if (!automatic || ended || !directory.authorized || document.hidden) return;
+    if (current) {
+      if (snapshot.state === "setup") void display();
+    } else {
+      void connect().then(setup).catch(() => {});
+    }
+  }
+
+  async function showHistory(revision) {
+    if (ended || !current) return;
+    const attempt = connect();
+    const valid = () => revision === viewRevision && opening === attempt && current && !ended;
+    try {
+      const link = await attempt;
+      const {client,timeline} = link;
+      if (!valid()) return;
+      if (!link.saved && automatic && directory.authorized) {
+        clearTimeout(setupTimer);
+        await setup(link);
+        if (!valid()) return;
+        if (!link.saved) {
+          patch({state:"setup",error:""});
+          if (directory.authorized && !document.hidden) {
+            setupTimer = setTimeout(() => { if (valid() && !document.hidden) void display(); },setupDelay);
+            setupDelay = Math.min(30000,setupDelay*2);
+          }
+          return;
+        }
+      }
+      if (!link.saved) {
+        if (!directory.authorized) { patch({state:"offline"}); return; }
+        const code = await client.register();
+        if (valid()) patch({state:"verify",code,error:""});
+        return;
+      }
+      await client.local(async db => {
+        const [page,draft] = await Promise.all([historyPage(db),db.read(":draft")]);
+        if (!valid()) return;
+        if (!hasVerifiedSession(entry,snapshot)) throw new Error("Missing verified MLS session");
+        patch({...page,state:"ready",draft:draft?.text || "",error:status,online:directory.authorized});
+        await timeline.opened(db);
+      });
+    } catch (error) {
+      if (revision === viewRevision && current && !ended && (opening === attempt || !opening))
+        patch({state:"error",error:error.status === 409
+          ? "Device identity or membership changed. Setup stopped. Check the devices and use a trusted device to link a replacement."
+          : "Cannot open this device. Check connection and device registration."});
+    }
+  }
+
+  return {
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    arrivalHandler,
+    setup:setupHint,
+    hint(id) {
+      if (id && session?.sentHere(id)) return;
+      if (id) arrival(id);
+      session?.wake();
+    },
+    snapshot:() => snapshot,
+    open() {
+      latestHint = undefined;
+      current = true;
+      setupDelay = 1200;
+      watch();
+      void display();
+      if (!fixture && directory.authorized) session?.catchUpIfIdle(1000);
+      return () => {
+        viewRevision++;
+        displaying = null;
+        current = false;
+        stopWatch();
+        patch({rows:[],state:"opening",draft:"",code:null});
+      };
+    },
+    pause,
+    resumeOffline() {
+      if (current && !ended && ["opening","offline"].includes(snapshot.state)) void display();
+    },
+    async resume() {
+      if (ended || !entry) return;
+      const catchUp = !fixture && session && snapshot.online;
+      if (!session) await connect();
+      if (ended || !directory.authorized) return;
+      session?.online();
+      if (catchUp) session?.wake();
+      watch();
+      if (!snapshot.online) patch({online:true});
+      if (current && ["opening","offline","error","setup"].includes(snapshot.state)) void display();
+    },
+    end() {
+      ended = true;
+      suspend();
+      listeners.clear();
+      directory.events.removeEventListener("suspend",suspend);
+    },
+    async inspectIdentity() {
+      const link = await connect();
+      if (!link.saved || ended || link.client !== session) return false;
+      await link.client.inspectIdentity();
+      return !ended && session === link.client && !snapshot.verificationFailed && hasVerifiedSession(entry,snapshot);
+    },
+    async compare(member,code,proof) {
+      if (!session || ended || snapshot.verificationFailed || !hasVerifiedSession(entry,snapshot) ||
+          snapshot.verifiedSession.rotating || (proof ? proof !== snapshot.verifiedSession : !current || snapshot.state !== "ready"))
+        throw new Error("Room unavailable");
+      return session.compare(member,code,{epoch:snapshot.verifiedSession.epoch,pin:snapshot.pins[member]});
+    },
+    async verify(pin) {
+      if (automatic) return;
+      const attempt = opening;
+      try {
+        const link = await attempt;
+        await link.client.verify(pin,entry.creator);
+        if (attempt !== opening) return;
+        link.saved = true;
+        await display();
+      } catch {
+        if (attempt !== opening) return;
+        suspend();
+        patch({state:"error",error:"Verification failed. Check the code and confirm the other device has finished setup."});
+      }
+    },
+    async admission() {
+      const client = session;
+      try {
+        const required = await client.admission();
+        if (client === session) patch({required,warning:required ? "" : "Waiting for approval. Check again after linking."});
+      } catch { if (client === session) patch({warning:"Reconnect and check approval again."}); }
+    },
+    async candidates() {
+      const client = session;
+      try {
+        const candidates = await client.candidates();
+        if (client === session) patch({candidates,warning:candidates.length ? "" : "No requests waiting."});
+      } catch { if (client === session) patch({warning:"Could not check requests."}); }
+    },
+    async change(operation,target,code) {
+      const client = session;
+      if (!current || !client || !directory.authorized) return;
+      try {
+        patch({warning:""});
+        await client.change(operation,target,code);
+      } catch {
+        if (client === session) patch({warning:"Could not change devices. Check the code and finish pending sends first."});
+      }
+    },
+    async archivedFile(row,archive) {
+      const client = session;
+      if (!client || !archive || !current || !directory.authorized || snapshot.state !== "ready") throw new Error("Offline");
+      const blob = await client.download(row,false,archive);
+      if (session !== client || !current || document.hidden) throw new Error("Closed");
+      return blob;
+    },
+    async recovery(code,remove = false) {
+      const client = session;
+      if (!current || !client || !directory.authorized || snapshot.state !== "ready") throw new Error("Offline");
+      const result = await client.recovery(code,remove);
+      if (client !== session || !current) throw new Error("Closed");
+      return result;
+    },
+    async older() {
+      if (snapshot.older < 0 || snapshot.loading) return;
+      patch({loading:true});
+      try {
+        const client = session;
+        const cursor = snapshot.older;
+        await client.local(async db => {
+          const page = await historyPage(db,cursor);
+          if (session !== client || !current || snapshot.state !== "ready" || snapshot.older !== cursor) return;
+          const ids = new Set(snapshot.rows.map(row => row._id));
+          patch({rows:page.rows.filter(row => !ids.has(row._id)).concat(snapshot.rows),older:page.older});
+        });
+      } catch { patch({error:"Could not open earlier messages."}); }
+      finally { patch({loading:false}); }
+    },
+    async download(row,small,localOnly = false) {
+      if (!session || !current || snapshot.state !== "ready") throw new Error("Unavailable");
+      const client = session;
+      const blob = await client.download(row,small,undefined,localOnly);
+      if (session !== client || !current || !snapshot.rows.some(item => item._id === row._id &&
+          item.privateFile?.id === row.privateFile?.id)) throw new Error("Media closed");
+      return blob;
+    },
+    async sendMedia({file,command,document,id},reply,forwarded = false) {
+      const client = session;
+      if (!canSend()) return false;
+      try {
+        patch({warning:""});
+        const mode = document ? "document" : command.kind === "voice" ? "voice" : command.kind === "sticker" ? "sticker" : "media";
+        const sealed = await client.seal(file,mode);
+        if (session !== client || !canSend()) return false;
+        const action = {type:"media",version:1,text:command.text?.trim() || file.name,
+          media:sealed.media,file:sealed.file,reply,forwarded};
+        arrival(id);
+        await client.send(JSON.stringify(action),id,sealed.upload);
+        return true;
+      } catch {
+        if (session === client) patch({warning:"Could not encrypt or save the file. Choose a supported file up to 3 MiB."});
+        return false;
+      }
+    },
+    async send(action) {
+      if (!canSend()) return false;
+      const id = crypto.randomUUID();
+      const initial = action.type === "text" || action.type === "sticker";
+      if (initial) arrival(id);
+      if (initial) patch({rows:snapshot.rows.concat({_id:id,clientMessageId:id,userId:me,user:"You",
+        text:action.type === "sticker" ? "Sticker" : action.text,stickerId:action.stickerId,
+        giphyCredit:action.giphyCredit,timestamp:Date.now(),pendingState:"pending",forwarded:action.forwarded,
+        replyTo:action.reply && {id:action.reply}})});
+      try {
+        await session.send(JSON.stringify({...action,version:1}),id);
+        return true;
+      } catch {
+        patch({rows:snapshot.rows.filter(row => row._id !== id),error:"Could not save this change. Check your device storage."});
+        return false;
+      }
+    },
+    draft(text) {
+      session?.local(db => db.saveDraft(text,entry.peer)).catch(() => patch({error:"Unable to save draft."}));
+    },
+    async hide(id) {
+      const link = await opening;
+      await link.client.local(db => link.timeline.hide(db,id));
+    },
+    retry() {
+      if (snapshot.state === "ready") session?.wake();
+      else void display();
+    },
+  };
+}

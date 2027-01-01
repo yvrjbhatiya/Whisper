@@ -7,7 +7,8 @@ import MotionPanel from "../utility/MotionPanel";
 import { AnimatePresence } from "framer-motion";
 import { animateInteraction, motionAllowed } from "../lib/motion";
 import { lazy, Suspense, startTransition, useState, useLayoutEffect, useEffect, useRef, useCallback, useMemo, memo } from "react";
-import useMlsDirectory from "../lib/useMlsDirectory";
+import useMlsDirectory, { requireMls } from "../lib/useMlsDirectory";
+import { listenForMlsUpdates } from "../lib/mlsDelivery";
 import PropTypes from "prop-types";
 import { Capacitor } from "@capacitor/core";
 import { tapHaptic } from "../lib/feedback";
@@ -15,7 +16,6 @@ import { Keyboard } from "@capacitor/keyboard";
 import logo from "../images/logo.svg";
 import {
   FiMessageCircle,
-  FiShield,
   FiBell,
   FiX,
   FiUsers,
@@ -74,7 +74,9 @@ import ForwardMessageModal from "../utility/ForwardMessageModal";
 import PrivateRoomPage from "../utility/PrivateRoomPage";
 import { startPushNotifications, clearChatNotification, setForegroundNotificationAccount, setChatNotificationPolicy } from "../lib/pushNotifications";
 import { chatTitle } from "../lib/chatTitle";
-import useChatLocks from "../lib/chatLocks";
+import { conversationRows, matchesSource } from "../lib/conversationRows";
+import useDevicePrivacyReady from "../lib/chatLocks";
+import { messageLabel } from "../lib/messageLabel";
 import { chatAuthorized, ordinaryChat, ordinaryItems } from "../lib/chatLockPolicy";
 import { useMessageClipboard } from "../lib/useMessageClipboard";
 
@@ -92,7 +94,7 @@ const deletedPlaceholder = (message, deletedByUserId = message.deletedByUserId, 
   deletedByAdmin: Boolean(message.deletedByAdmin),
 });
 
-const MlsRoom = import.meta.env.MODE === "mls-stage"
+const MlsRoom = requireMls || import.meta.env.MODE === "mls-stage"
   ? lazy(() => import("../utility/MlsRoom")) : null;
 const protectedRoom = room => room.protocol === "matrix" || room.protocol === "mls";
 const isDirectRoom = (room) =>
@@ -132,11 +134,12 @@ function CountBadge({ count, className }) {
 }
 
 const ConversationRow = memo(function ConversationRow({ room, preview, selected, actions, virtualIndex, start, measure, last }) {
+  if (room.protocol === "mls") preview = room.securePreview;
   const direct = isDirectRoom(room);
   const subtitle = room.kicked
     ? "You were removed from this group"
     : preview
-      ? preview.text ||
+      ? messageLabel(preview) || preview.text ||
         (preview.voice
           ? "🎤 Voice message"
           : preview.attachment
@@ -192,9 +195,9 @@ const ConversationRow = memo(function ConversationRow({ room, preview, selected,
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-[0.8125rem] leading-5 text-ink-600/80 dark:text-neutral-400">
-              {import.meta.env.MODE === "mls-stage"
+              {room.protocol === "mls" && preview ? subtitle : import.meta.env.MODE === "mls-stage"
                 ? protectedRoom(room) ? (room.protocol === "mls" ? "Private · MLS staging" : "Private · Unavailable") : "Legacy · " + (subtitle || "Server-readable")
-                : subtitle}
+                : requireMls && (room.isPrivate || room.isDirect) ? room.protocol === "mls" ? "Private chat" : "Older messages · Read only" : subtitle}
             </span>
             {(room.pinned || room.muted) && (
               <span className="inline-flex shrink-0 items-center gap-1 text-ink-500 dark:text-neutral-400">
@@ -397,9 +400,24 @@ function Chat({
   previewsRef.current = roomPreviews;
   const [currentRoom, setCurrentRoom] = useState("");
   const [mlsEntry, setMlsEntry] = useState(null);
-  const locks = useChatLocks(user.id, rooms, currentRoom);
-  const mls = useMlsDirectory(user?.id, token, locks.locked);
-  const { access: chatAccess, action: lockAction, visible: ordinaryRooms, listOpen, setListOpen } = locks;
+  const locks = useDevicePrivacyReady();
+  const mlsHidden = locks.locked;
+  const mls = useMlsDirectory(user?.id, token, mlsHidden);
+  const [pushTarget,setPushTarget] = useState("");
+  useEffect(() => {
+    if (!pushTarget || !mls.directory) return;
+    const entry = mls.directory.rows.find(row=>row.source === pushTarget);
+    if (entry && ordinaryChat(locks.locked,entry.source)) setMlsEntry(entry);
+    setPushTarget("");
+  }, [pushTarget,mls.directory,locks.locked]);
+  useEffect(() => {
+    const directory = mls.directory;
+    if (!requireMls || !directory) return;
+    return listenForMlsUpdates(directory, socket);
+  }, [mls.directory]);
+  const chatAccess = useRef(locks);
+  chatAccess.current = locks;
+  const ordinaryRooms = rooms;
   const [showCreate, setShowCreate] = useState(false);
   const [showJoinPrivate, setShowJoinPrivate] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -456,6 +474,20 @@ function Chat({
   const showProfileRef = useRef(false);
   const roomsRef = useRef([]);
   const mutedRoomsRef = useRef(new Set(user?.mutedRooms || []));
+  useEffect(() => {
+    const directory = mls.directory;
+    if (!directory) return;
+    const received = ({ detail: { entry, label } }) => {
+      const prefs = preferencesRef.current;
+      if (!directory.rows.includes(entry) || document.hidden || prefs?.enabled === false || prefs?.previews === false ||
+          (entry.isDirect ? prefs?.direct : prefs?.rooms) === false ||
+          mutedRoomsRef.current.has(entry.name) || mutedRoomsRef.current.has(entry.source)) return;
+      const title = prefs?.sender === false ? "Whisper" : entry.displayName;
+      notify.message(`${title}: ${label}`, { toastId: `message-${entry.name}` });
+    };
+    directory.events.addEventListener("received-media", received);
+    return () => directory.events.removeEventListener("received-media", received);
+  }, [mls.directory]);
   const profilesRef = useRef({});
   const loadRoomsRef = useRef(() => {});
   const loadRequestsRef = useRef(() => {});
@@ -560,6 +592,7 @@ function Chat({
     const outbox = createOutbox({
       account,
       storage: () => localDbRef.current,
+      ...(requireMls && {online:()=>false}),
       send: (body, signal) => apiFetch("/api/messages/command", { method: "POST", token: tokenRef.current, body, signal, timeout: 60000 }),
       sendMedia: (body, signal, uploadProgress) => apiFetch("/api/messages/command/media", { method: "POST", token: tokenRef.current, body, signal, uploadProgress, timeout: 60000 }),
       onChange: setOutboxJobs,
@@ -863,7 +896,7 @@ function Chat({
         peerUsername: room?.peerUsername,
         isPrivate: !directNotice,
       });
-      const body = notice.text || "Sent you a message";
+      const body = messageLabel(notice) || notice.text || "Sent you a message";
       const hidePreview = preferencesRef.current?.previews === false;
       const hideSender = preferencesRef.current?.sender === false;
       const text = hidePreview
@@ -1537,8 +1570,12 @@ function Chat({
       }
       reconnect();
     };
+    const onOffline = () => {
+      if (requireMls && Capacitor.getPlatform() === "android") socket.disconnect();
+    };
     document.addEventListener("visibilitychange", reconnect);
     window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     window.addEventListener("focus", reconnect);
 
     socket.on("connect", onConnect);
@@ -1551,6 +1588,7 @@ function Chat({
       socket.off("appError", onAppError);
       document.removeEventListener("visibilitychange", reconnect);
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
       window.removeEventListener("focus", reconnect);
     };
   }, [refreshOpenHistory, subscribeToRoom]);
@@ -2343,12 +2381,19 @@ function Chat({
   ]);
 
   const enterRoom = useCallback(
-    async (roomName) => {
-      if (!roomName || !chatAccess.current.locked || mlsEntry || /^(?:mls-fixture-|mls:)/i.test(roomName) || /^(![\w-]{43}$|!.*:|matrix:)/i.test(roomName)) return;
-      if (!chatAuthorized(chatAccess.current, roomName) &&
-          !await lockAction("open", roomName)) return;
-      setListOpen(false);
+    async (roomName, historyOnly = false) => {
+      if (!roomName || !chatAccess.current.locked || /^(?:mls-fixture-|mls:)/i.test(roomName) || /^(![\w-]{43}$|!.*:|matrix:)/i.test(roomName)) return;
+      if (!chatAuthorized(chatAccess.current, roomName)) return;
       setSelectedHomeChatNames([]);
+      const encrypted = requireMls && mls.directory?.rows.find(entry => entry.source === roomName);
+      if (!historyOnly && encrypted && ordinaryChat(chatAccess.current.locked,encrypted.name)) {
+        setHomeSearchOpen(false);
+        setViewProfileId(null);
+        setPrivateRoomPage("");
+        setMlsEntry(encrypted);
+        return;
+      }
+      setMlsEntry(null);
       if (roomRef.current === roomName) {
         setHomeSearchOpen(false);
         setShowProfile(false);
@@ -2377,7 +2422,7 @@ function Chat({
       setPrivateRoomPage("");
 
     },
-    [subscribeToRoom, lockAction, chatAccess, setListOpen, mlsEntry],
+    [subscribeToRoom, chatAccess, mls.directory],
   );
 
   enterRoomRef.current = enterRoom;
@@ -2395,7 +2440,8 @@ function Chat({
         setHomeSearchOpen(false);
         setChatSearchOpen(false);
         setChatSearch("");
-        enterRoomRef.current(room);
+        if (requireMls) setPushTarget(room);
+        else enterRoomRef.current(room);
       },
       user?.id,
       (notice) => {
@@ -2416,7 +2462,7 @@ function Chat({
   });
   useEffect(() => setChatNotificationPolicy(user?.id, JSON.parse(nativePolicy)), [nativePolicy, user?.id]);
 
-  const joinRoom = (room) => {
+  const joinRoom = (room, historyOnly = false) => {
     if (!room?.name) return;
     if (room.kicked) {
       notify.info("You were removed. Rejoin with the group ID and password.", {
@@ -2442,7 +2488,7 @@ function Chat({
       return;
     }
 
-    enterRoom(room.name);
+    enterRoom(room.name,historyOnly === true);
   };
 
   const openPrivateRoom = (room) => {
@@ -2460,8 +2506,8 @@ function Chat({
   };
 
   const handleAndroidBack = useCallback(() => {
-    if (listOpen) {
-      setListOpen(false);
+    if (window.__whisperCloseEncryption) {
+      window.__whisperCloseEncryption();
     } else if (window.__whisperCloseConfirmation) {
       window.__whisperCloseConfirmation();
     } else if (window.__whisperCloseMediaPreview) {
@@ -2476,7 +2522,9 @@ function Chat({
       window.__whisperCloseAvatarPicker();
     } else if (window.__whisperCloseMessageSelection) {
       window.__whisperCloseMessageSelection();
-    } else if (mlsEntry) {
+    } else if (window.__whisperClosePrivateMenu) {
+      window.__whisperClosePrivateMenu();
+    } else if (mlsEntry && !viewProfileId && !privateRoomPage && !groupMember) {
       navigateScreen("back", () => setMlsEntry(null));
     } else if (window.__whisperCloseRoomEditor) {
       window.__whisperCloseRoomEditor();
@@ -2532,9 +2580,7 @@ function Chat({
       });
     }
   }, [
-    listOpen,
     mlsEntry,
-    setListOpen,
     clearHistoryTarget,
     roomConfirmation,
     confirmingRoomAction,
@@ -2630,6 +2676,20 @@ function Chat({
       );
   };
 
+  const openNewChat = async name => {
+    if (requireMls && mls.directory && !mls.directory.rows.some(entry => entry.source === name)) {
+      const refreshed = await mls.directory.refresh();
+      if (!mountedRef.current) return;
+      const entry = refreshed?.rows.find(row => row.source === name);
+      if (entry && chatAccess.current.locked && ordinaryChat(chatAccess.current.locked,name) &&
+          ordinaryChat(chatAccess.current.locked,entry.name)) {
+        setMlsEntry(entry);
+        return;
+      }
+    }
+    enterRoom(name);
+  };
+
   const joinPrivateRoomRequest = async (inviteId, password) => {
     const data = await apiFetch("/api/rooms/join-private", {
       method: "POST",
@@ -2638,7 +2698,7 @@ function Chat({
     });
     setShowJoinPrivate(false);
     loadRooms();
-    enterRoom(data.room.name);
+    void openNewChat(data.room.name);
   };
 
   const startDirectMessage = (targetUsername, targetId) => {
@@ -2653,7 +2713,7 @@ function Chat({
         if (data.status === "accepted") {
           setViewProfileId(null);
           setGroupMember(null);
-          enterRoom(data.room.name);
+          void openNewChat(data.room.name);
         } else {
           loadRequests();
           setNotificationTab("requests");
@@ -2692,7 +2752,7 @@ function Chat({
         setNotificationsOpen(false);
         setViewProfileId(null);
         setGroupMember(null);
-        enterRoom(data.room);
+        void openNewChat(data.room);
       }
     } catch (error) {
       notify.fail(error, "Couldn't update the message request.");
@@ -2929,7 +2989,7 @@ function Chat({
         return;
       }
       if (protectedRoom(room)) {
-        const entry = mls.directory?.rows.find(item => item.name === room.name);
+        const entry = mls.directory?.rows.find(item => item.name === (room.encryptedRoom || room.name));
         if (MlsRoom && !selectedHomeChatSet.size && entry)
           navigateScreen("forward", () => startTransition(() => setMlsEntry(entry)));
         return;
@@ -2986,6 +3046,7 @@ function Chat({
   };
 
   const queueOperations = async (entries) => {
+    if (requireMls) { notify.warning("Legacy history is read only. Open the private chat to send."); return false; }
     try {
       if (!outboxRef.current) throw new Error("Local message storage is still opening.");
       for (const { job } of entries) {
@@ -3056,6 +3117,7 @@ function Chat({
   };
 
   const reactToMessage = (messageId, emoji, action) => {
+    if (requireMls) return;
     if (!requireConnection()) return;
     const target = timelineRows.find(row => row._id === messageId);
     if (!target || target.deleted) return;
@@ -3187,21 +3249,18 @@ function Chat({
     window.clearTimeout(filterLongPressTimerRef.current);
   };
 
-  const mlsRows = useMemo(() => mls.directory?.rows.filter(room => ordinaryChat(locks.locked, room.name)),
+  const canShowMls = entry => Boolean(entry && mls.directory?.rows.includes(entry) && ordinaryChat(mlsHidden,entry.name) && (!entry.source || ordinaryChat(mlsHidden,entry.source)));
+  const mlsRows = useMemo(() => mls.directory?.rows.filter(room => ordinaryChat(locks.locked, room.name) && (!room.source || ordinaryChat(locks.locked,room.source))),
     [mls.directory, locks.locked]);
+  const activeMlsEntry = mlsEntry && mls.directory?.rows.find(row =>
+    row.name === mlsEntry.name && row.source === mlsEntry.source &&
+    row.roster.device === mlsEntry.roster.device && row.session === mlsEntry.session);
   useEffect(() => {
-    if (mlsEntry && !mlsRows?.includes(mlsEntry)) setMlsEntry(null);
-  }, [mlsEntry, mlsRows]);
+    if (mlsEntry && !activeMlsEntry) setMlsEntry(null);
+  }, [mlsEntry,activeMlsEntry]);
   const sortedHomeRooms = useMemo(() => {
-    const sorted = ordinaryRooms.filter((room) => !room.historyCleared).sort((a, b) => {
-      if (Boolean(a.pinned) !== Boolean(b.pinned))
-        return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
-      const aAt = new Date(roomPreviews[a.name]?.timestamp || 0).getTime();
-      const bAt = new Date(roomPreviews[b.name]?.timestamp || 0).getTime();
-      return bAt - aAt || (b.unreadCount || 0) - (a.unreadCount || 0);
-    });
-    return mlsRows?.length ? mlsRows.map(row => ({ ...row, unreadCount: mls.counts[row.name] || 0 })).concat(sorted) : sorted;
-  }, [ordinaryRooms, roomPreviews, mlsRows, mls.counts]);
+    return conversationRows(ordinaryRooms,roomPreviews,mlsRows,mls.counts,mls.labels);
+  }, [ordinaryRooms, roomPreviews, mlsRows, mls.counts, mls.labels]);
 
   const getFilterRooms = useCallback((id) => {
     if (id === "unread") return sortedHomeRooms.filter((room) => room.unreadCount > 0);
@@ -3328,27 +3387,33 @@ function Chat({
   const chatVisible = Boolean(currentRoom && !homeSearchOpen && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage);
 
   if (!locks.locked) return <div className="h-app grid place-items-center bg-fog-50 dark:bg-coal dark:text-white">
-    {locks.unavailable && <button onClick={() => lockAction("list")}>Chat lock unavailable. Retry</button>}
+    {locks.unavailable && <button onClick={locks.check}>Device privacy unavailable. Retry</button>}
   </div>;
-  if (MlsRoom && mlsEntry && mlsRows?.includes(mlsEntry)) return (
+  const linkedRoom = activeMlsEntry?.source && ordinaryRooms.find(room => matchesSource(room,activeMlsEntry));
+  const verificationFor = source => {
+    const entry = source && mls.directory?.rows.find(item => matchesSource(source,item) && canShowMls(item));
+    return entry && {entry, runtime:mls.directory.runtime.room(entry.name)};
+  };
+  const viewingPeer = activeMlsEntry?.isDirect && activeMlsEntry.peer === String(viewProfileId) && canShowMls(activeMlsEntry);
+  const contactRoom = viewProfileId && (viewingPeer ? linkedRoom : ordinaryRooms.find(
+    room => isDirectRoom(room) && String(room.peerId) === String(viewProfileId),
+  ));
+  if (MlsRoom && canShowMls(activeMlsEntry) && !viewProfileId && !privateRoomPage) return (
     <Suspense fallback={<div className="h-app grid place-items-center dark:bg-coal dark:text-white">Opening private room…</div>}>
-      <MlsRoom key={mlsEntry.name} directory={mls.directory} entry={mlsEntry}
+      <MlsRoom key={activeMlsEntry.name} directory={mls.directory} entry={activeMlsEntry} profiles={allProfiles}
+        source={linkedRoom}
+        onOpenProfile={id => navigateScreen("forward", () => setViewProfileId(id))}
+        onPreference={key => updateChatPreference(linkedRoom,key,!linkedRoom[key])}
+        onDetails={activeMlsEntry.isDirect || linkedRoom ? () => navigateScreen("forward", () => activeMlsEntry.isDirect
+          ? setViewProfileId(activeMlsEntry.peer) : setPrivateRoomPage(linkedRoom.name)) : undefined}
+        onHistory={linkedRoom && !linkedRoom.historyCleared ? () => navigateScreen("forward", () => {
+          setViewProfileId(null);
+          setPrivateRoomPage("");
+          enterRoom(linkedRoom.name,true);
+        }) : undefined}
         onBack={() => navigateScreen("back", () => setMlsEntry(null))} />
     </Suspense>
   );
-  if (listOpen) return <main className="motion-surface h-app safe-t page-gutter overflow-y-auto bg-fog-50 dark:bg-coal dark:text-white">
-    <button className="my-3 flex items-center gap-3 font-semibold" onClick={() => setListOpen(false)}><FiArrowLeft /> Locked Chats</button>
-    {Array.from(locks.locked, name => {
-      const room = locks.hidden.find(item => item.name === name);
-      return <div key={name} className="flex items-center gap-3 py-3">
-        <button className="min-w-0 flex-1 truncate text-left" disabled={!room || room.kicked}
-          onClick={() => { locks.setGranted(name); chatAccess.current.granted = name; joinRoom(room); }}>
-          {room ? chatTitle(room) : "Unavailable conversation"} {room?.unreadCount > 0 && <span>({room.unreadCount})</span>}
-        </button>
-        <button className="text-xs text-iris-600 dark:text-iris-300" onClick={() => lockAction("remove", name)}>Remove lock</button>
-      </div>;
-    })}
-  </main>;
   if (currentRoom && !chatAuthorized(locks, currentRoom))
     return <button className="h-app w-full" onClick={leaveRoom}>Return to chats</button>;
 
@@ -3773,7 +3838,7 @@ function Chat({
                   joinRoom(room);
                   return;
                 }
-                joinRoom(room || { name: message.room });
+                joinRoom(room || { name: message.room },true);
                 setSearchMessageTarget({
                   room: message.room,
                   id: String(message._id),
@@ -3783,6 +3848,9 @@ function Chat({
           ) : viewProfileId ? (
             <ContactPage
               key={viewProfileId}
+              verification={viewingPeer
+                ? {entry:activeMlsEntry, runtime:mls.directory.runtime.room(activeMlsEntry.name)}
+                : verificationFor(contactRoom)}
               userId={viewProfileId}
               token={token}
               viewer={user}
@@ -3800,11 +3868,7 @@ function Chat({
                   ? messages
                   : null
               }
-              room={ordinaryRooms.find(
-                (room) =>
-                  isDirectRoom(room) &&
-                  String(room.peerId) === String(viewProfileId),
-              )}
+              room={contactRoom}
               rooms={ordinaryRooms}
               onViewerChange={onProfileChange}
               onMute={(room) =>
@@ -3827,19 +3891,11 @@ function Chat({
           ) : accountOpen ? (
             <SettingsPage
               encryptionAccount={mls}
+              encryptedChats={mls.directory?.rows.filter(canShowMls)}
               user={user}
               token={token}
               rooms={ordinaryRooms}
               chatLocks={locks}
-              onLockChat={async name => {
-                if (!await lockAction("lock", name)) return;
-                clipboard.clearCopy();
-                setNotifications(items => items.filter(item => item.room !== name));
-                historyCacheRef.current.delete(name);
-                storageCacheRef.current.files = null;
-                storageCacheRef.current.revision++;
-                if (currentRoom === name) leaveRoom();
-              }}
               storageCacheRef={storageCacheRef}
               onSave={onProfileChange}
               onProfile={() => navigateScreen("forward", () => setShowProfile(true))}
@@ -3856,6 +3912,7 @@ function Chat({
           ) : privateRoomPage ? (
             <PrivateRoomPage
               key={privateRoomPage}
+              verificationFor={verificationFor}
               roomName={privateRoomPage}
               initialRoom={roomDetailsCacheRef.current.get(privateRoomPage)}
               detailsRevision={roomDetailsVersionsRef.current.get(privateRoomPage) || 0}
@@ -3922,7 +3979,7 @@ function Chat({
                       }
                       const unread =
                         id === "unread"
-                          ? ordinaryRooms.reduce(
+                          ? sortedHomeRooms.reduce(
                               (sum, room) => sum + (room.unreadCount || 0),
                               0,
                             )
@@ -4035,9 +4092,6 @@ function Chat({
                         </button>
                       </p>
                     )}
-                    {id === "all" && locks.locked.size > 0 && <button type="button"
-                      className="flex min-h-12 w-full items-center gap-3 px-3 text-sm font-medium"
-                      onClick={() => lockAction("open")}><FiShield /> Locked Chats</button>}
                     {pageRooms.length ? (
                       <HomeConversationList rooms={pageRooms} previews={roomPreviews} selected={selectedHomeChatSet}
                         actions={homeRowActionsRef} scrollRef={scrollRef} initialScroll={initialScroll}
@@ -4129,6 +4183,7 @@ function Chat({
           {currentRoom && <div aria-hidden={chatVisible ? undefined : true} inert={chatVisible ? undefined : ""}
             className={`flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f2f2f2] dark:bg-coal ${chatVisible ? "" : "invisible absolute inset-0 pointer-events-none"}`}>
               <Messages
+                privateTextOnly={requireMls}
                 arrivalHandler={arrivalHandler}
                 onSelectionChange={setMessageSelection}
                 selectionActionsRef={messageActionsRef}
@@ -4173,7 +4228,7 @@ function Chat({
                 onReact={reactToMessage}
                 onRetryMessage={(message) => outboxRef.current?.retry(message.outboxId).catch((error) => notify.fail(error, "Couldn't retry this operation."))}
                 onDiscardPending={(message) => outboxRef.current?.discard(message.outboxId).catch((error) => notify.fail(error, "Couldn't remove this operation."))}
-                onForwardMessage={(message) => {
+                onForwardMessage={requireMls ? undefined : (message) => {
                   setForwardingMessage(message);
                 }}
                 onHideMessage={hideMessage}
@@ -4245,7 +4300,14 @@ function Chat({
                 token={token}
               />
 
-              {activeRoom?.blockedByYou ||
+              {requireMls ? (
+                <button type="button" className="w-full border-t border-fog-200 p-3 text-sm dark:border-white/10" onClick={() => {
+                  const entry = mls.directory?.rows.find(row => row.source === currentRoom && canShowMls(row));
+                  if (entry) { leaveRoom(); setMlsEntry(entry); }
+                  else if (mls.directory) void mls.directory.refresh();
+                  else mls.retry();
+                }}>{mls.directory?.rows.some(row=>row.source === currentRoom && canShowMls(row)) ? "Older messages · Read only · Return to private chat" : "Older messages · Read only · Check for private chat"}</button>
+              ) : activeRoom?.blockedByYou ||
               activeRoom?.blockedByPeer ||
               activeRoom?.canSend === false ? (
                 <div
@@ -4260,6 +4322,7 @@ function Chat({
                 </div>
               ) : (
                 <InputBox
+                  account={user.id}
                   active={chatVisible}
                   key={currentRoom}
                   currentRoom={currentRoom}

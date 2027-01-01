@@ -1,7 +1,7 @@
 import { AnimatePresence } from "framer-motion";
 import MotionPanel from "./MotionPanel";
 import { motionAllowed } from "../lib/motion";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FiSend, FiCheck, FiEdit2, FiX, FiTrash2, FiCornerUpLeft, FiPaperclip, FiClipboard, FiLink, FiCamera, FiFileText, FiCrop, FiType, FiPlus } from "react-icons/fi";
 import { MdMic } from "react-icons/md";
 import { RiEmojiStickerLine } from "react-icons/ri";
@@ -16,6 +16,10 @@ import { useConfirm } from "../lib/confirmation";
 import Avatar from "./Avatar";
 import { apiFetch } from "../lib/api";
 import { newOperationId } from "../lib/outbox";
+import { pickerFile } from "../lib/pickerMedia";
+import { messageLabel } from "../lib/messageLabel";
+import { isGiphyMedia } from "../lib/giphy";
+import { readPickerHistory, recordPickerHistory, sentEmojiIds } from "../lib/pickerHistory";
 
 const MicrophonePermission = registerPlugin("MicrophonePermission");
 
@@ -161,14 +165,20 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia = false, privateDraft = "", onPrivateDraft, onPrivateDocument, active = true, currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onSendMedia, mentionMembers = [], inputRef }) {
+function InputBox({ account, privateTextOnly = false, privateEmoji = false, privateMedia = false, picker, privateDraft = "", onPrivateDraft, onPrivateDocument, active = true, currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onSendMedia, onSendSticker, mentionMembers = [], inputRef }) {
+  const [recent, setRecent] = useState(null);
+  const history = useMemo(() => recent && recent.account === account ? recent.items : readPickerHistory(account), [account, recent]);
+  const remember = (group, ids) => {
+    const items = recordPickerHistory(account, group, ids);
+    if (items) setRecent({ account, items });
+  };
   const confirm = useConfirm();
   const mobileMultiline = Capacitor.isNativePlatform() || (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches);
   const [message, setMessage] = useState(privateDraft);
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [slide, setSlide] = useState(0);
-  const [fileTransfer, setFileTransfer] = useState(null);
+  const [fileTransfer, setFileTransfer] = useState(() => picker?.previous() || null);
   const [preparingFiles, setPreparingFiles] = useState(false);
   const [cameraEdit, setCameraEdit] = useState(null);
   const [cameraPreviewUrl, setCameraPreviewUrl] = useState("");
@@ -202,7 +212,7 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
     let url;
     try { url = new URL(previewCandidate); } catch { setLinkPreview(null); return undefined; }
     url.hash = "";
-    if (!["http:", "https:"].includes(url.protocol) || url.href === previewHiddenUrl) { setLinkPreview(null); return undefined; }
+    if (!["http:", "https:"].includes(url.protocol) || url.href === previewHiddenUrl || /(^|\.)giphy\.com$/i.test(url.hostname)) { setLinkPreview(null); return undefined; }
     const controller = new AbortController();
     setLinkPreview({ url: url.href, loading: true });
     const timer = setTimeout(() => {
@@ -219,7 +229,7 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
     textareaRef.current = node;
     if (inputRef) inputRef.current = node;
   }, [inputRef]);
-  const surface = useComposerSurface(composerRef, textareaRef, mobileMultiline);
+  const surface = useComposerSurface(composerRef, textareaRef, mobileMultiline, active && !fileTransfer && !cameraEdit);
   const closeSurface = surface.close;
   useLayoutEffect(() => {
     if (!active && surface.mode !== "none") closeSurface();
@@ -530,6 +540,12 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
 
   const toggleEmoji = () => showEmoji ? surface.showKeyboard() : surface.openPanel("emoji");
 
+  const selectionKind = target => {
+    if (target === cameraRef.current) return "camera";
+    if (target === audioRef.current) return "audio";
+    return target === documentRef.current ? "document" : "media";
+  };
+
   const chooseFile = async (targetRef, isCamera = false, keepPanel = false) => {
     if (!keepPanel) surface.close();
     if (choosingFileRef.current) return;
@@ -539,17 +555,18 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
       let explained = false;
       try { explained = localStorage.getItem("whisperFileAccessExplained") === "1"; } catch { /* empty */ }
       if (Capacitor.getPlatform() === "android" && !explained) {
-        const accepted = await confirm({ title: isCamera ? "Open camera" : "Choose photos or files", description: isCamera ? "Whisper uses the camera only to capture a photo you choose to send." : "Whisper can access only the files you choose to share.", confirmLabel: isCamera ? "Open camera" : "Choose file", icon: isCamera ? "camera" : "file" });
+        const accepted = await confirm({ title: isCamera ? "Open camera" : "Choose photos or files", description: isCamera ? "Whisper uses the camera only to capture a photo you choose to send." : "Choose files to preview before sending. You can use the system picker without enabling recent photos.", confirmLabel: isCamera ? "Open camera" : "Choose file", icon: isCamera ? "camera" : "file" });
         if (!accepted || roomRef.current !== room) return;
         try { localStorage.setItem("whisperFileAccessExplained", "1"); } catch { /* empty */ }
       }
-      targetRef.current?.click();
+      const source = targetRef.current;
+      if (!source) return;
+      if (picker) picker.open(source, selectionKind(source), fileTransfer);
+      else source.click();
     } finally { choosingFileRef.current = false; }
   };
 
-  const sendCameraFile = async (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
+  const sendCameraFile = async (file) => {
     if (!file) return;
     try {
       const compressed = await compressCameraImage(file);
@@ -600,7 +617,7 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
     onCancelEdit?.();
   };
 
-  const sendText = async (text, edit, preserveDraft = false) => {
+  const sendText = async (text, edit) => {
     if (!text || sendInProgressRef.current) return;
     const room = roomRef.current;
     const draft = message;
@@ -611,10 +628,9 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
         : await onSendMessage(text, replying);
       if (!saved || roomRef.current !== room) return;
       if (edit && text === edit.text) return resetEditing();
-      if (!preserveDraft) {
-        setMessage((current) => current === draft ? "" : current);
-        setMention(null);
-      }
+      if (!edit) remember("emoji", sentEmojiIds(text));
+      setMessage((current) => current === draft ? "" : current);
+      setMention(null);
       if (edit) onCancelEdit?.();
       else onCancelReply?.();
     } finally { sendInProgressRef.current = false; }
@@ -630,9 +646,43 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
     return sendText(text, editing);
   };
 
-  const sendSticker = (emoji) => sendText(emoji, null, true);
-
   const textOnly = privateTextOnly && !privateMedia;
+  const sendGiphy = privateTextOnly && privateMedia && import.meta.env.VITE_GIPHY_KEY?.trim() ? async item => {
+    if (editing || fileTransfer || sendInProgressRef.current || !isGiphyMedia(item.url)) return;
+    sendInProgressRef.current = true;
+    try {
+      const saved = await onSendMessage(item.url, replying, item.credit);
+      if (saved) onCancelReply?.();
+      else notify.error("Couldn’t send GIF. Tap to try again.");
+      return saved;
+    } catch { notify.error("Couldn’t send GIF. Tap to try again."); }
+    finally { sendInProgressRef.current = false; }
+  } : null;
+  const pendingReactions = useRef(new Set());
+  const sendReaction = async item => {
+    if (textOnly || editing || fileTransfer || pendingReactions.current.has(item)) return;
+    const room = roomRef.current;
+    pendingReactions.current.add(item);
+    try {
+      if (item.type === "sticker" && onSendSticker) {
+        const saved = await onSendSticker(item.id, replying);
+        if (saved && roomRef.current === room) {
+          remember("sticker", [item.id]);
+          if (replying) onCancelReply?.();
+        } else if (!saved) notify.error("Couldn’t send sticker. Tap to try again.");
+        return saved;
+      }
+      const file = await pickerFile(item);
+      if (roomRef.current !== room || !composerRef.current) return;
+      const kind = privateMedia && item.type === "sticker" ? "sticker" : "attachment";
+      const saved = await onSendMedia(room, [{ id: newOperationId(), file,
+        command: { kind, mimeType: file.type, name: file.name, text: "" } }]);
+      if (saved && roomRef.current === room) remember(item.type, [item.id]);
+      else if (!saved) notify.error("Couldn’t send this item. Tap to try again.");
+    } catch {
+      notify.error("Couldn’t send this item. Tap to try again.");
+    } finally { pendingReactions.current.delete(item); }
+  };
   const uploadFile = async (transfer) => {
     if (uploadInProgressRef.current) return;
     uploadInProgressRef.current = true;
@@ -648,7 +698,7 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
           : { kind: "attachment", encoding: item.encoding, mimeType: item.file.type, name: item.file.name,
             text: index === 0 ? transfer.caption || "" : "", mediaGroupId },
       })));
-      if (saved && transfer.room === roomRef.current) {
+      if (saved && transfer.room === roomRef.current && !Capacitor.isPluginAvailable("RecentPhotos")) {
         const photos = items.map(({ file }) => file).filter(file => ["image/jpeg", "image/png", "image/webp"].includes(file.type));
         if (photos.length) {
           let budget = 8 * 1024 * 1024;
@@ -689,9 +739,7 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
 
   const prepareFile = (file, caption = "", voice = null) => prepareFiles(file ? [file] : [], caption, voice);
 
-  const selectAudio = async (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
+  const selectAudio = async (file) => {
     if (!file) return;
     if (!file.type.startsWith("audio/") || !file.size || file.size >= MAX_UPLOAD_BYTES) {
       return notify.error("Select an audio file under 3 MB.");
@@ -718,10 +766,12 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
     }
   };
 
-  const sendFile = async (event) => {
-    const preserveOriginal = event.target === documentRef.current;
-    const selected = Array.from(event.target.files || []);
-    if (fileTransfer && selected.length && fileTransfer.status !== "sending") {
+  const prepareSelection = async (selected, kind) => {
+    if (!selected.length) return;
+    if (kind === "camera") return sendCameraFile(selected[0]);
+    if (kind === "audio") return selectAudio(selected[0]);
+    const preserveOriginal = kind === "document";
+    if (fileTransfer && fileTransfer.status !== "sending") {
       const current = fileTransfer.items || [{ file: fileTransfer.file, id: fileTransfer.id }];
       const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "application/pdf", "text/plain"];
       const combined = [...current, ...selected];
@@ -741,8 +791,19 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
         }
       }
     } else prepareFiles(selected, "", null, preserveOriginal);
-    event.target.value = "";
   };
+
+  const sendFile = (event) => {
+    const target = event.currentTarget;
+    const selected = Array.from(target.files || []);
+    target.value = "";
+    void prepareSelection(selected, selectionKind(target));
+  };
+
+  useLayoutEffect(() => {
+    const selection = picker?.take();
+    if (selection) void prepareSelection(selection.files, selection.kind);
+  });
 
   const paste = (event) => {
     const file = event.clipboardData.files?.[0];
@@ -856,7 +917,7 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
               </button>
             </> : <>
               <FiCornerUpLeft size={14} className="shrink-0" />
-              <span className="flex-1 truncate text-sm font-medium">Replying to: {replying.text || (replying.attachment?.id ? (replying.attachment.mimeType?.startsWith("image/") ? "Photo" : replying.attachment.name || "File") : replying.voice?.id ? "Voice message" : "Message")}</span>
+              <span className="flex-1 truncate text-sm font-medium">Replying to: {messageLabel(replying) || replying.text || (replying.attachment?.id ? (replying.attachment.mimeType?.startsWith("image/") ? "Photo" : replying.attachment.name || "File") : replying.voice?.id ? "Voice message" : "Message")}</span>
               <button type="button" onMouseDown={keepFocus} onClick={onCancelReply} aria-label="Cancel reply" className="grid h-7 w-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10"><FiX size={16} /></button>
             </>}
           </MotionPanel>
@@ -925,12 +986,12 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
                   aria-label="Message"
                   className="scrollbar-hidden block max-h-[140px] min-h-[40px] min-w-0 flex-1 resize-none select-text overflow-y-auto bg-transparent px-1.5 py-2.5 text-[1rem] leading-5 text-ink-900 outline-none placeholder:text-ink-500 dark:text-neutral-100 dark:placeholder:text-neutral-400"
                 />
-                <input ref={audioRef} type="file" accept="audio/*" onChange={selectAudio} className="hidden" />
+                <input ref={audioRef} type="file" accept="audio/*" onChange={sendFile} className="hidden" />
                 <input ref={videoRef} type="file" accept="video/mp4,video/webm" multiple onChange={sendFile} className="hidden" />
                 <input ref={galleryRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" multiple onChange={sendFile} className="hidden" />
                 <input ref={gifRef} type="file" accept="image/gif" multiple onChange={sendFile} className="hidden" />
                 <input ref={documentRef} type="file" accept="application/pdf,text/plain,image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" multiple onChange={sendFile} className="hidden" />
-                <input ref={cameraRef} type="file" accept="image/*" capture="environment" onChange={sendCameraFile} className="hidden" />
+                <input ref={cameraRef} type="file" accept="image/*" capture="environment" onChange={sendFile} className="hidden" />
                 <button type="button" disabled={Boolean((textOnly && !onPrivateDocument) || fileTransfer || editing)} onMouseDown={keepFocus} onClick={textOnly ? onPrivateDocument : surface.toggleAttachments} aria-label="Open attachments" aria-expanded={showAttachments} title="Attach photo or file" className={`composer-clip grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10 ${showAttachments ? "bg-fog-100 dark:bg-white/10" : ""}`}><FiPaperclip size={20} /></button>
                 <button type="button" disabled={Boolean(textOnly || fileTransfer || editing)} onMouseDown={keepFocus} onClick={() => chooseFile(cameraRef, true)} aria-label="Take a photo" title="Take a photo" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink-600 transition active:scale-90 hover:bg-fog-100 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/10"><FiCamera size={21} /></button>
               </>
@@ -964,9 +1025,10 @@ function InputBox({ privateTextOnly = false, privateEmoji = false, privateMedia 
         {!recording && !hasText && !editing && (
           <p className="sr-only">Hold the microphone button to record a voice message, release to send.</p>
         )}
-        <ComposerPanel surface={surface} textOnly={textOnly} edit={editAtCursor} sendSticker={sendSticker}
-          photos={recentPhotos.current}
-          selectPhoto={(file) => { surface.close(); prepareFiles([file], "", null, true); }}
+        <ComposerPanel surface={surface} textOnly={textOnly || Boolean(editing || fileTransfer)} edit={editAtCursor}
+          history={history} stickerPacks={Boolean(onSendSticker)} sendReaction={sendReaction} account={account} sendGiphy={sendGiphy}
+          photos={recentPhotos.current} room={currentRoom}
+          selectPhoto={(file) => { surface.close(); void prepareSelection([file], "media"); }}
           choose={(name, keepPanel) => !textOnly && chooseFile({
             Gallery: galleryRef, Camera: cameraRef, Video: videoRef, GIF: gifRef, Document: documentRef, Audio: audioRef,
           }[name], name === "Camera", keepPanel)} />

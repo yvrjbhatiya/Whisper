@@ -16,7 +16,7 @@ export default function useViewportHeight() {
       const nextHeight = viewportHeight();
       const nextTop = Math.round(view?.offsetTop || 0);
       const resized = height !== nextHeight || width !== window.innerWidth;
-      if (height !== nextHeight) root.style.setProperty("--app-h", nextHeight + "px");
+      if (!nativeResize && height !== nextHeight) root.style.setProperty("--app-h", nextHeight + "px");
       if (top !== nextTop) root.style.setProperty("--app-top", nextTop + "px");
       height = nextHeight;
       width = window.innerWidth;

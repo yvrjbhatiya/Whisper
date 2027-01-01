@@ -1,6 +1,7 @@
 import { useActions } from "../lib/useActions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import EncryptionStatus from "./EncryptionStatus";
+import EncryptionRow from "./EncryptionRow";
 import {
   FiPlus,
   FiTrash2,
@@ -22,7 +23,7 @@ import GroupIdPill from "./GroupIdPill";
 import AvatarPicker from "./AvatarPicker";
 import Modal, { fieldClass, primaryBtn, ghostBtn } from "./Modal";
 
-function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, historyRevision, onChanged, onDeleteRoom, onLeaveRoom, onOpenProfile, onMute, onClearChat, onForward, onHideMessage, initialRoom, detailsRevision, loadDetails }) {
+function PrivateRoomPage({ verificationFor, roomName, token, viewerId, chatRoom, messages, historyRevision, onChanged, onDeleteRoom, onLeaveRoom, onOpenProfile, onMute, onClearChat, onForward, onHideMessage, initialRoom, detailsRevision, loadDetails }) {
   const [tab, setTab] = useState("members");
   const [query, setQuery] = useState("");
   useEffect(() => {
@@ -140,7 +141,9 @@ function PrivateRoomPage({ roomName, token, viewerId, chatRoom, messages, histor
           </div>
           {room.inviteId && <GroupIdPill key={room.inviteId} inviteId={room.inviteId} />}
           <div className="mt-4 border-t border-fog-200 pt-4 dark:border-white/10"><p className="mb-1.5 text-xs font-medium text-ink-500 dark:text-neutral-400">Description</p><p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200">{room.description || "No group description yet."}</p></div>
-          <div className="mt-4 border-t border-fog-200 pt-3 dark:border-white/10"><EncryptionStatus room={chatRoom || room || {name:roomName}} /></div>
+          <div className="mt-4 border-t border-fog-200 pt-3 dark:border-white/10">
+            <EncryptionRow chat={verificationFor?.(chatRoom)} fallback={<EncryptionStatus room={chatRoom || room || {name:roomName}} />} />
+          </div>
           {error && <p role="alert" className="mt-3 text-xs text-red-500">{error} <button type="button" onClick={load} className="underline">Try again</button></p>}
         </section>
 

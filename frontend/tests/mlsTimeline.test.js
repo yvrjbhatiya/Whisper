@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { privateTimeline, historyPage } from "../src/lib/mlsTimeline.js";
+import { collectHistory, createSnapshot, openSnapshot } from "../src/mls/recovery.js";
 
 function fixture() {
   const storage = new Map();
@@ -27,6 +28,44 @@ function fixture() {
   };
   return {db,timeline,prepare,apply,updates,counts};
 }
+
+test("MLS sticker ID survives pending, confirmation, reaction, reply and deletion without a file or draft mutation",async () => {
+  const {db,apply,updates,timeline} = fixture();
+  db.save({id:":draft",text:"Sticker"});
+  const id = await apply("me",{type:"sticker",stickerId:"mochi.love"});
+  assert.equal(updates.at(-1).stickerId,"mochi.love");
+  assert.equal(updates.at(-1).pendingState,"pending");
+  assert.equal(updates.at(-1).privateFile,undefined);
+  assert.equal(db.read(":draft").text,"Sticker");
+  await timeline.confirm(db,id,1);
+  const entries = await collectHistory(db);
+  const {archive,code,ids} = await createSnapshot("me","room",entries);
+  assert.deepEqual(ids,[]);
+  assert.equal(archive.includes("mochi.love"),false);
+  assert.equal((await openSnapshot("me","room",code,archive))[0].stickerId,"mochi.love");
+  await apply("peer",{type:"reaction",target:id,emoji:"😎"});
+  assert.equal(updates.at(-1).stickerId,"mochi.love");
+  await apply("peer",{type:"text",reply:id,text:"Thanks!"});
+  assert.equal(updates.at(-1).replyTo.text,"Sticker");
+  await assert.rejects(apply("me",{type:"edit",target:id,text:"Oops"}));
+  const count = updates.length;
+  await apply("peer",{type:"delete",target:id});
+  assert.equal(updates.length,count);
+  assert.equal((await historyPage(db)).rows.find(row=>row._id === id).stickerId,"mochi.love");
+  await apply("me",{type:"delete",target:id});
+  assert.equal(updates.at(-1).stickerId,undefined);
+  assert.equal(updates.at(-1).text,"");
+});
+
+test("MLS handles unavailable packs and rejects additional sticker fields and paths",async () => {
+  const {apply,updates} = fixture();
+  await apply("peer",{type:"sticker",stickerId:"another.hi"});
+  assert.equal(updates.at(-1).text,"Sticker");
+  for (const values of [{stickerId:"../hi"}, {url:"https://example.org"}, {text:"unexpected"}, {file:{}}]) {
+    await assert.rejects(apply("peer",{type:"sticker",stickerId:"another.hi",...values}));
+  }
+  assert.equal(updates.length,1);
+});
 
 test("MLS plaintext is published after commit and a matching draft is cleared with the pending row", async () => {
   const {db,prepare,updates,timeline} = fixture();

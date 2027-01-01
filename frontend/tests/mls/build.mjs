@@ -8,6 +8,8 @@ const native = process.argv.includes("--android");
 if (process.env.VITE_STAGE_FIREBASE_PROJECT_ID || process.env.VITE_STAGE_FIREBASE_WEB_KEY)
   throw new Error("Only the local Firebase emulator is permitted.");
 process.env.VITE_STAGE_AUTH_EMULATOR = "true";
+process.env.VITE_MLS_REQUIRED = process.argv.includes("--automatic") ? "true" : "false";
+process.env.VITE_GIPHY_KEY = process.argv.includes("--giphy") ? "fixture-only" : "";
 const assets = resolve(root,"android/app/build/mlsStage");
 const outDir = native ? resolve(assets,"public") : resolve(root,"node_modules/.cache/whisper-mls-stage");
 await build({root, mode:"mls-stage",

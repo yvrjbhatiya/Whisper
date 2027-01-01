@@ -65,6 +65,7 @@ public class NotificationActionWorker extends Worker {
             }
             String target = job.getString("messageId");
             if ("reply".equals(action) && !job.optBoolean("replySent")) {
+                if (BuildConfig.MLS_REQUIRED) return fail(id, job, "Old reply held. Open Whisper to send securely.");
                 JSONObject reply = new JSONObject().put("room", room).put("text", job.getString("text"))
                     .put("clientMessageId", id).put("replyToId", target);
                 int status = post(binding, "/messages/notification-reply", reply);

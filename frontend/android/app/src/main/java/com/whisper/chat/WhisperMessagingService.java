@@ -33,7 +33,14 @@ public class WhisperMessagingService extends MessagingService {
         NotificationSession binding = NotificationSession.load(context);
         String room = data.get("room");
         if (binding == null || !binding.owner.equals(data.get("recipientId")) || room == null || room.isEmpty() || room.length() > 128) return;
-        if (NotificationActionReceiver.protectedDestination(room) || !"legacy".equals(data.getOrDefault("protocol", "legacy"))) return;
+        if (NotificationActionReceiver.protectedDestination(room)) return;
+        if ("mls-v1".equals(data.get("protocol"))) {
+            if (AppLock.protectedChat(context, binding.owner, room)) return;
+            if (foreground(context, binding.owner)) foregroundDelivery.run();
+            else if (ChatAlerts.accepts(context, binding, data)) ChatAlerts.receive(context, binding, data);
+            return;
+        }
+        if (!"legacy".equals(data.getOrDefault("protocol", "legacy"))) return;
         if (AppLock.protectedChat(context, binding.owner, room)) return;
         if ("read".equals(data.get("operation"))) {
             String id = data.get("throughId");

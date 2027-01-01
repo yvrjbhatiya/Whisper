@@ -2,7 +2,8 @@ import { initializeApp } from "firebase/app";
 import { Capacitor } from "@capacitor/core";
 import { getAuth, connectAuthEmulator, browserLocalPersistence, indexedDBLocalPersistence, setPersistence } from "firebase/auth";
 
-const app = initializeApp(import.meta.env.MODE === "mls-stage" ? {
+const app = initializeApp(import.meta.env.MODE === "render-test" ? import.meta.env.VITE_RENDER_TEST_FIREBASE :
+  import.meta.env.MODE === "mls-stage" ? {
   apiKey: "unconfigured-stage",
   projectId: "demo-whisper-stage",
   authDomain: "demo-whisper-stage.firebaseapp.com",

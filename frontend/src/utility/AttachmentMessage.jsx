@@ -24,7 +24,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
   const [previewError, setPreviewError] = useState(false);
   const image = attachment.mimeType?.startsWith("image/");
   const video = attachment.mimeType?.startsWith("video/");
-  const smallPreview = ["image/jpeg", "image/png", "image/webp"].includes(attachment.mimeType);
+  const smallPreview = !timeline && ["image/jpeg", "image/png", "image/webp"].includes(attachment.mimeType);
   const [requestedId, setRequestedId] = useState(null);
   const [visible, setVisible] = useState(false);
   const [videoUrl, setVideoUrl] = useState("");
@@ -40,10 +40,11 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
   const rememberSize = (width, height) => {
     if (timeline && !(attachment.width > 0 && attachment.height > 0) && width > 0 && height > 0 && (dimensions.width !== width || dimensions.height !== height)) setAspect({ id: attachment.id, width, height });
   };
-  const overlay = imageOverlay && <span className="message-visual-overlay">{imageOverlay}</span>;
+  const automatic = mine || attachment.mimeType === "image/gif";
+  const overlay = imageOverlay && <span className={attachment.mimeType === "image/gif" ? "message-emoji-pill" : "message-visual-overlay"}>{imageOverlay}</span>;
   const readingPoster = video || (timeline && !image);
   const placeholder = useRef(null);
-  const requested = image && (requestedId === String(attachment.id) || (visible && (smallPreview || mine)));
+  const requested = image && (requestedId === String(attachment.id) || (visible && (automatic || smallPreview)));
   const [loading, setLoading] = useState(false);
   const [percent, setPercent] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -218,6 +219,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
     return () => { current = false; if (original) URL.revokeObjectURL(original); setPreviewUrl(""); };
   }, [preview, smallPreview, getFile]);
 
+  if (timeline && image && automatic && !url && !failed) return <div ref={placeholder} className="message-visual" style={frameStyle}>{overlay}</div>;
   if (image && !url) return <button ref={placeholder} type="button" data-reply-swipe="true" onClick={(event) => { event.stopPropagation(); if (loading) return; if (!requested) setRequestedId(String(attachment.id)); else setAttempt((value) => value + 1); }} disabled={loading} aria-label={loading ? "Downloading image" : failed ? "Retry image download" : "Download image"} style={frameStyle || undefined} className={`relative grid max-w-full place-items-center overflow-hidden bg-gradient-to-br from-iris-300/60 via-fog-300 to-iris-600/50 text-white disabled:cursor-wait ${timeline ? "message-visual" : compact ? "h-24 w-full rounded-md sm:h-28" : `h-[min(340px,60vh)] w-[min(300px,85vw)] ${specialRound ? "rounded-lg" : "rounded-md"}`}`}>
     <span className={`grid ${compact ? "h-8 w-8" : "h-12 w-12"} place-items-center rounded-full bg-black/45 ${loading && percent == null ? "animate-spin border-2 border-white/30 border-t-white" : ""}`}>{loading ? percent != null && <span className="motion-tab text-xs tabular-nums">{percent}%</span> : <FiDownload size={compact ? 16 : 21} />}</span>
     {overlay}

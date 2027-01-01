@@ -1,40 +1,112 @@
 import { useActions } from "../lib/useActions";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { FiArrowLeft, FiCopy, FiCornerUpLeft, FiEdit2, FiSearch, FiTrash2, FiX } from "react-icons/fi";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { FiArrowLeft, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiFileText, FiPlay, FiSearch, FiTrash2, FiX } from "react-icons/fi";
+import { formatMediaDuration } from "../lib/messageLayout";
+import VoiceMessage from "./VoiceMessage";
 import { GoShareAndroid } from "react-icons/go";
+import { clearChatNotification } from "../lib/pushNotifications";
 import EncryptionStatus from "./EncryptionStatus";
+import EncryptionRow from "./EncryptionRow";
+import { conversationEncryption } from "../lib/encryptionStatus";
 import InputBox from "./InputBox";
 import Messages from "./Messages";
+import { messageLabel } from "../lib/messageLabel";
+import StickerArt from "./StickerArt";
 import PrivatePreview from "./PrivatePreview";
+import Avatar from "./Avatar";
+import RoomIcon from "./RoomIcon";
+import { FiMoreVertical } from "react-icons/fi";
 
-function Thumbnail({row,runtime,open}) {
-  const [url,setUrl] = useState("");
+function PrivateAttachment({row,runtime,open,downloading,mine,avatar,timestamp,onPlaybackChange,online,onGifPreview}) {
+  const {info,kind,name} = row.media;
+  const disabled = downloading || Boolean(row.pendingState);
+  const save = <button type="button" disabled={disabled} aria-busy={downloading}
+    aria-label={`Save ${name}`} onClick={() => open(row)}
+    className="grid h-9 w-9 shrink-0 place-items-center rounded-full">
+    {downloading ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <FiDownload size={17}/>}
+  </button>;
+  if (info.thumbnail_file) return <Thumbnail key={row.privateFile.id} row={row} runtime={runtime} online={online} open={open} mine={mine} disabled={disabled} timestamp={timestamp} onGifPreview={onGifPreview}/>;
+  if (kind === "m.audio" && !row.pendingState) return <div className="flex items-center">
+    <div className="min-w-0 flex-1">
+      <VoiceMessage key={row.privateFile.id} id={row.privateFile.id} privateSource={() => runtime.download(row)}
+        duration={Number.isFinite(info.duration) ? info.duration / 1000 : 0} onPlaybackChange={onPlaybackChange}
+        mine={mine} avatar={avatar} metadata={timestamp}/>
+    </div>
+    {save}
+  </div>;
+  const type = name.match(/\.([a-z0-9]{1,8})$/i)?.[1].toUpperCase() || "File";
+  const size = info.size < 1048576 ? Math.max(1,Math.round(info.size/1024))+" KB" : (info.size/1048576).toFixed(1)+" MB";
+  return <div className="message-file-card flex items-center">
+    <button type="button" disabled={disabled} onClick={() => open(row,row.media.playable)}
+      className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-black/10 dark:bg-white/10"><FiFileText size={18}/></span>
+      <span className="min-w-0"><span className="block truncate text-sm font-medium">{name}</span>
+        <span className="block truncate text-xs opacity-75">{size} · {type}</span></span>
+    </button>
+    {save}
+  </div>;
+}
+
+function Thumbnail({row,runtime,open,disabled,timestamp,mine,online,onGifPreview}) {
+  const [visible,setVisible] = useState(false);
+  const [image,setImage] = useState(null);
+  const [attempt,setAttempt] = useState(0);
+  const [failed,setFailed] = useState(false);
   const element = useRef();
   const current = useRef(row);
   current.current = row;
+  const {w,h,duration,mimetype} = row.media.info;
+  const video = row.media.kind === "m.video";
+  const inline = row.media.kind === "m.sticker" || mimetype === "image/gif";
+  const manual = !video && !inline && !mine;
   useEffect(() => {
-    let disposed = false, src;
-    const observer = new IntersectionObserver(([item]) => {
-      if (!item.isIntersecting) return;
-      observer.disconnect();
-      runtime.download(current.current,true).then(blob => {
-        if (disposed) return;
-        src = URL.createObjectURL(blob);
-        setUrl(src);
-      }).catch(() => {});
-    });
+    const observer = new IntersectionObserver(([item]) => setVisible(item.isIntersecting));
     observer.observe(element.current);
-    return () => {
-      disposed = true;
-      observer.disconnect();
-      if (src) URL.revokeObjectURL(src);
+    return () => observer.disconnect();
+  },[]);
+  useEffect(() => {
+    if (!visible || image?.full || (image && (video || !attempt))) return;
+    let disposed = false;
+    const load = async () => {
+      const cachedOnly = manual && !attempt;
+      const original = !video && await runtime.download(current.current,false,cachedOnly);
+      if (disposed) return;
+      if (!original && !video && !cachedOnly) throw new Error("Missing image");
+      const blob = original || await runtime.download(current.current,true);
+      if (!disposed) {
+        setImage({url:URL.createObjectURL(blob),full:original});
+        setFailed(false);
+      }
     };
-  },[runtime,row.privateFile.id]);
-  const {w,h} = row.media.info.thumbnail_info;
-  return <button ref={element} type="button" aria-label="Open preview" onClick={() => open(row,true)}
-    className="block w-44 max-w-full overflow-hidden rounded-xl bg-black/10" style={{aspectRatio:Math.max(.7,Math.min(2,w/h || 1))}}>
-    {url && <img src={url} alt={row.media.name} className="h-full w-full object-cover"/>}
-  </button>;
+    load().catch(() => { if (!disposed) setFailed(true); });
+    return () => { disposed = true; };
+  },[visible,runtime,online,manual,video,image,attempt]);
+  useEffect(() => () => { if (image) URL.revokeObjectURL(image.url); },[image]);
+  const ratio = Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? Math.max(.33,Math.min(4,w/h)) : 4/3;
+  const waiting = manual && !image?.full;
+  const busy = waiting && attempt > 0 && !failed;
+  const action = () => {
+    if (waiting || (failed && !video)) {
+      setFailed(false);
+      setAttempt(value => value+1);
+    } else if (mimetype === "image/gif" && image?.full && onGifPreview) {
+      onGifPreview(image.full,element.current,() => open(row,false,image.full));
+    } else open(row,true,image?.full);
+  };
+  return <div className="message-visual" style={{width:Math.max(112,Math.min(Number.isFinite(w) ? w : 300,320,340*ratio)),aspectRatio:ratio}}>
+    <button ref={element} type="button" data-reply-swipe="true" aria-busy={busy}
+      aria-label={waiting ? "Download image" : failed && !video ? "Retry image" : "Open preview"}
+      onClick={action} disabled={disabled || busy || (!video && !image && !failed && !waiting)}
+      className="relative grid h-full w-full place-items-center overflow-hidden">
+      {image && <img src={image.url} alt={row.media.name}
+        className={"absolute inset-0 h-full w-full " + (waiting ? "scale-110 object-cover blur-md" : "object-contain")}/>}
+      {(video || waiting || failed) && <span className="absolute grid h-11 w-11 place-items-center rounded-full bg-black/50 text-white">
+        {video ? <FiPlay/> : busy ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent"/> : <FiDownload size={21}/>}
+      </span>}
+    </button>
+    {video && Number.isFinite(duration) && <span className="message-video-duration">{formatMediaDuration(duration/1000)}</span>}
+    {timestamp && <span className={inline ? "message-emoji-pill" : "message-visual-overlay"}>{timestamp}</span>}
+  </div>;
 }
 
 function deviceLabel(entry,id) {
@@ -138,7 +210,8 @@ function Recovery({runtime,entry,online}) {
       </label> : <div aria-label="Recovered history" className="space-y-2 break-words">
         {offset > 0 && <button onClick={() => setPage(page-1)}>Earlier messages</button>}
         {result.entries.slice(offset,offset+40).map((row,index) => <div key={offset+index}>
-          <strong>{entry.roster.names[row.userId]} · {new Date(row.timestamp).toLocaleString()}</strong><p>{row.text}</p>
+          <strong>{entry.roster.names[row.userId]} · {new Date(row.timestamp).toLocaleString()}</strong><p>{messageLabel(row) || row.text}</p>
+          {row.stickerId && <div className="grid h-28 w-28 place-items-center"><StickerArt key={row.stickerId} id={row.stickerId} /></div>}
           {row.privateFile && <button className="py-2 font-semibold" disabled={busy || !online || downloads.pending.has(offset + index)} aria-busy={downloads.pending.has(offset + index)}
             onClick={() => download(row, offset + index)}>Save recovered {row.media.name}</button>}
         </div>)}
@@ -166,14 +239,47 @@ function Recovery({runtime,entry,online}) {
   </details>;
 }
 
-function DevicePanel({runtime,entry,owner,view}) {
+function CompareCode({runtime,id,proof,pin,name}) {
+  const [busy,setBusy] = useState(false);
+  const [failed,setFailed] = useState(false);
+  const mismatch = proof.mismatch?.[id];
+  if (proof.checked?.[id] === pin) return <p className="py-1 text-xs">Identity verified on this device</p>;
+  return <details open={mismatch || undefined}>
+    <summary className="cursor-pointer py-2 font-semibold text-iris-600 dark:text-iris-300">Verify identity</summary>
+    <form className="space-y-2" onSubmit={async event => {
+      event.preventDefault();
+      const code = event.currentTarget.elements.code.value.trim();
+      if (!code || busy) return;
+      setBusy(true);
+      try { await runtime.compare(id,code); setFailed(false); }
+      catch { setFailed(true); }
+      finally { setBusy(false); }
+    }}>
+      <label>Ask {name} for their device code in person or on a trusted call.
+        <input required name="code" autoComplete="off" spellCheck={false} placeholder="Enter their code"
+          className="my-1 w-full rounded-xl border bg-transparent p-3 font-mono text-xs"/>
+      </label>
+      {mismatch && <p role="alert">Codes differ. Check the device before continuing.</p>}
+      {failed && <p role="alert">Couldn’t check this device. Try again.</p>}
+      <button disabled={busy} className="px-2 py-2 font-semibold">Compare codes</button>
+    </form>
+  </details>;
+}
+
+function DevicePanel({runtime,entry,owner,view,source,onHistory,onPreference}) {
   const {names,admin,device} = entry.roster;
   const accounts = [...new Set(view.members.map(id => id.split(".")[0]))];
   const confirm = (action,id,label) => {
     if (window.confirm(label+" and rotate encryption keys?")) runtime.change(action,id);
   };
   return <div className="max-h-[48%] shrink-0 overflow-auto px-4 py-2 text-sm">
-    <EncryptionStatus room={entry} view={view} />
+    <EncryptionRow chat={{entry,runtime}} />
+    {source && <div className="flex flex-wrap gap-4 border-b border-current/10 py-2 font-medium">
+      {onHistory && <button onClick={onHistory}>Older messages · Read only</button>}
+      <button onClick={() => onPreference("pinned")}>{source.pinned ? "Unpin" : "Pin"}</button>
+      <button onClick={() => onPreference("muted")}>{source.muted ? "Unmute" : "Mute"}</button>
+    </div>}
+    {entry.autoSetup && <p className="py-2 text-xs">First connections use device keys from Whisper. Compare codes to check who owns them.</p>}
     {view.members.map(id => {
       const account = id.split(".")[0];
       return <div key={id} className="py-1">
@@ -185,7 +291,9 @@ function DevicePanel({runtime,entry,owner,view}) {
             id === view.members.find(item => item.split(".")[0] === account) &&
             <button disabled={!view.online} className="p-2 text-red-500" onClick={() => confirm("remove",id,"Remove all devices for "+names[account])}>Remove {names[account]}</button>}
         </div>
-        <input readOnly aria-label={deviceLabel(entry,id)+" verified code"} value={view.pins[id]} className="w-full bg-transparent font-mono text-xs" onFocus={event => event.target.select()}/>
+        <input readOnly aria-label={deviceLabel(entry,id)+(entry.autoSetup ? " device code" : " verified code")} value={view.pins[id]} className="w-full bg-transparent font-mono text-xs" onFocus={event => event.target.select()}/>
+        {id !== device && entry.autoSetup && <CompareCode key={view.pins[id]} runtime={runtime} id={id} name={deviceLabel(entry,id)}
+          proof={view.verifiedSession} pin={view.pins[id]}/>}
       </div>;
     })}
     <button disabled={!view.online} onClick={runtime.candidates} className="py-2 font-semibold">Check requests</button>
@@ -202,7 +310,7 @@ function DevicePanel({runtime,entry,owner,view}) {
   </div>;
 }
 
-function Conversation({runtime,entry,owner,view,onBack}) {
+function Conversation({runtime,entry,owner,view,onBack,picker,profiles,source,onHistory,onDetails,onPreference,onOpenProfile}) {
   const [reply,setReply] = useState(null);
   const [edit,setEdit] = useState(null);
   const [members,setMembers] = useState(false);
@@ -224,14 +332,14 @@ function Conversation({runtime,entry,owner,view,onBack}) {
   useEffect(() => {
     if (preview && !view.rows.some(row => row.privateFile?.id === preview.id)) setPreview(null);
   },[preview,view.rows]);
-  function download(row,show) {
+  function download(row,show,available) {
     const id = row.privateFile.id;
     const allowed = () => alive.current && !document.hidden && currentRows.current.some(item => item.privateFile?.id === id);
     return transfers.run(id, async () => {
       if (!allowed()) return;
       if (show) latestPreview.current = id;
       try {
-        const blob = await runtime.download(row);
+        const blob = available || await runtime.download(row);
         if (!allowed()) return;
         if (show && row.media.playable) {
           if (latestPreview.current === id) setPreview({name:row.media.name,blob,id});
@@ -248,13 +356,14 @@ function Conversation({runtime,entry,owner,view,onBack}) {
     return true;
   }
   async function forwardRow(row) {
-    if (!row.privateFile) return runtime.send({type:"text",text:row.text,forwarded:true});
+    if (row.stickerId) return runtime.send({type:"sticker",stickerId:row.stickerId,forwarded:true});
+    if (!row.privateFile) return runtime.send({type:"text",text:row.text,forwarded:true,giphyCredit:row.giphyCredit});
     try {
       const blob = await runtime.download(row);
       if (!alive.current) return false;
       const file = new File([blob],row.media.name,{type:blob.type});
       return await runtime.sendMedia({id:crypto.randomUUID(),file,document:row.media.kind === "m.file",
-        command:{kind:row.media.voice ? "voice" : "attachment",text:row.text}},undefined,true);
+        command:{kind:row.media.voice ? "voice" : row.media.kind === "m.sticker" ? "sticker" : "attachment",text:row.text}},undefined,true);
     } catch { setNotice("Could not verify this attachment for forwarding."); return false; }
   }
   const actions = useRef();
@@ -276,10 +385,10 @@ function Conversation({runtime,entry,owner,view,onBack}) {
     document.addEventListener("visibilitychange",flush);
     return () => { document.removeEventListener("visibilitychange",flush); flush(); };
   },[runtime]);
-  const send = async (text,quoted) => {
+  const send = async (text,quoted,giphyCredit) => {
     const original = draft.current;
-    const ok = await runtime.send({type:"text",text,reply:quoted?._id});
-    if (ok && draft.current === original && original.trim() === text) changed("");
+    const ok = await runtime.send({type:"text",text,reply:quoted?._id,giphyCredit});
+    if (ok && giphyCredit === undefined && draft.current === original && original.trim() === text) changed("");
     return ok;
   };
   const button = (label,icon,action) => <button type="button" className="grid h-10 w-10 shrink-0 place-items-center rounded-full active:scale-90"
@@ -290,8 +399,21 @@ function Conversation({runtime,entry,owner,view,onBack}) {
     else if (members) setMembers(false);
     else onBack();
   };
+  const mismatch = Object.keys(view.verifiedSession?.mismatch || {}).length > 0;
+  const title = entry.isDirect && profiles?.[entry.peer]?.displayName || entry.displayName;
+  const toggleMembers = () => setMembers(value => !value);
+  useEffect(() => {
+    if (!members && search === null && !forward) return;
+    const close = () => {
+      if (forward) setForward(null);
+      else if (search !== null) setSearch(null);
+      else setMembers(false);
+    };
+    window.__whisperClosePrivateMenu = close;
+    return () => { if (window.__whisperClosePrivateMenu === close) delete window.__whisperClosePrivateMenu; };
+  },[members,search,forward]);
   return <>
-    <header className="safe-t page-gutter flex min-h-14 items-center gap-1 border-b border-fog-200 bg-white dark:border-white/10 dark:bg-coal-header">
+    <header className="safe-t page-gutter flex min-h-[calc(60px+var(--safe-top))] shrink-0 items-center gap-2 border-b border-fog-200 bg-white/95 dark:border-white/10 dark:bg-coal-header">
       {button(selection ? "Close selection" : search !== null ? "Close search" : "Back to chats",<FiArrowLeft size={21}/>,back)}
       {selection ? <>
         <span className="min-w-0 flex-1">{selection.count}</span>
@@ -303,18 +425,31 @@ function Conversation({runtime,entry,owner,view,onBack}) {
       </> : search !== null ? <input type="search" autoFocus autoComplete="off" spellCheck={false}
         aria-label="Search loaded messages" placeholder="Search loaded messages" className="min-w-0 flex-1 bg-transparent p-2"
         value={search} onChange={event => setSearch(event.target.value)} /> : <>
-        <div className="min-w-0 flex-1"><h2 className="truncate font-semibold"><button type="button" aria-label={entry.group ? "Group members" : "Encryption devices"} onClick={() => setMembers(!members)}>{entry.displayName}</button></h2>
-          <EncryptionStatus room={entry} view={view} compact />
-        </div>
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left"
+          onClick={onDetails || toggleMembers} aria-label={entry.group ? "View group details" : "View profile"}>
+          {entry.isDirect ? <Avatar name={title} avatar={profiles?.[entry.peer]?.avatar ?? source?.peerAvatar} size={36}/> :
+            <RoomIcon icon={source?.icon} size={36}/>}
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate text-base font-bold leading-tight tracking-tight">{title}</span>
+            <EncryptionStatus room={entry} view={view} compact />
+          </span>
+        </button>
         {button("Search messages",<FiSearch size={20}/>,() => setSearch(""))}
+        {button(entry.group ? "Group members" : "Encryption devices",<FiMoreVertical size={20}/>,toggleMembers)}
       </>}
     </header>
-    {members && <DevicePanel runtime={runtime} entry={entry} owner={owner} view={view}/>}
+    {members && <DevicePanel runtime={runtime} entry={entry} owner={owner} view={view} source={source} onHistory={onHistory} onPreference={onPreference}/>}
+    {!members && (mismatch || view.verifiedSession?.changed) &&
+      <button onClick={toggleMembers} className="bg-amber-500/10 p-2 text-center text-xs">
+        {mismatch ? "Device codes differ. Sending paused. Check codes" : "Devices or members changed. Review identities"}
+      </button>}
     {view.warning && <p role="alert" className="p-2 text-sm">{view.warning}</p>}
     {notice && <button className="p-2 text-xs" onClick={() => setNotice("")}>{notice}</button>}
     <Messages arrivalHandler={runtime.arrivalHandler} messages={view.rows} userId={owner} user="You" isDirect={entry.isDirect} privateActions currentRoom={entry.name}
-      onPrivateDownload={download} pendingTransfers={transfers.pending}
-      privateThumbnail={row => <Thumbnail row={row} runtime={runtime} open={download}/>}
+      encryptedChat={conversationEncryption(entry,view) === "verified" ? {entry,runtime} : null}
+      profiles={profiles} pendingTransfers={transfers.pending}
+      onOpenProfile={onOpenProfile}
+      privateAttachment={props => <PrivateAttachment {...props} runtime={runtime} online={view.online} open={download}/>}
       search={search || ""} onSelectionChange={setSelection} selectionActionsRef={actions}
       onReply={row => { setReply(row); field.current?.focus(); }} onStartEdit={setEdit}
       onReact={(target,emoji,op) => runtime.send({type:"reaction",target,emoji:op === "remove" ? "" : emoji})}
@@ -326,29 +461,75 @@ function Conversation({runtime,entry,owner,view,onBack}) {
       onDeleteMessage={target => runtime.send({type:"delete",target})}
       onHideMessage={row => runtime.hide(row._id).catch(() => setNotice("Could not hide this message."))}
       hasOlder={view.older >= 0} loadingPage={view.loading} onLoadOlder={runtime.older}/>
-    {preview && <PrivatePreview preview={preview} onClose={closePreview} />}
+    {preview && <PrivatePreview preview={preview} onClose={closePreview} onSave={() => saveFile({media:preview},preview.blob)} />}
     {forward && <div role="dialog" aria-label="Forward securely" className="motion-dialog flex items-center gap-2 p-3 text-sm">
       {button("Cancel forwarding",<FiX/>,() => setForward(null))}
-      <span className="flex-1">Forward to this verified chat?</span>
+      <span className="flex-1">Forward {forward.length === 1 && messageLabel(forward[0]) ? messageLabel(forward[0])+" " : ""}to this {entry.autoSetup ? "encrypted" : "verified"} chat?</span>
       <button className="p-2 font-semibold text-iris-600 dark:text-iris-300" onClick={async () => {
         setForward(null);
         for (const row of forward) if (!await forwardRow(row)) break;
       }}>Forward</button>
     </div>}
-    <InputBox privateTextOnly privateEmoji privateMedia onSendMedia={sendFiles} currentRoom={entry.name} inputRef={field} clipboard={{}}
+    {mismatch ? <button onClick={toggleMembers} className="p-3 text-sm">Review device codes to resume sending</button> :
+    !entry.canSend ? <p role="status" className="p-3 text-center text-sm">You cannot send messages in this group.</p> :
+    <InputBox account={owner} privateTextOnly privateEmoji privateMedia picker={picker} onSendMedia={sendFiles} currentRoom={entry.name} inputRef={field} clipboard={{}}
       privateDraft={view.draft} onPrivateDraft={changed} onSendMessage={send}
+      onSendSticker={(stickerId,quoted) => runtime.send({type:"sticker",stickerId,reply:quoted?._id})}
       replying={reply} onCancelReply={() => setReply(null)}
       editing={edit} onCancelEdit={() => setEdit(null)}
-      onSubmitEdit={(row,text) => runtime.send({type:"edit",target:row._id,text})}/>
+      onSubmitEdit={(row,text) => runtime.send({type:"edit",target:row._id,text})}/>}
   </>;
 }
 
-export default function MlsRoom({directory,entry,onBack}) {
-  const {runtime,owner} = directory;
+function useRoomPicker(runtime) {
+  const input = useRef(null);
+  const [, refresh] = useState(0);
+  return useMemo(() => {
+    let choice, result;
+    function finish(event) {
+      const files = Array.from(event.currentTarget.files || []);
+      event.currentTarget.value = "";
+      if (!choice) return;
+      result = { ...choice, files };
+      choice = null;
+      refresh(n => n + 1);
+    }
+    return {
+      input, finish,
+      open(source, kind, previous) {
+        const node = input.current;
+        if (!node || !source || runtime.snapshot().state !== "ready") return;
+        node.accept = source.accept;
+        node.multiple = source.multiple;
+        if (source.hasAttribute("capture")) node.setAttribute("capture", source.getAttribute("capture"));
+        else node.removeAttribute("capture");
+        choice = { kind, previous };
+        result = null;
+        node.click();
+      },
+      previous() { return (choice || result)?.previous || null; },
+      take() {
+        if (!result || runtime.snapshot().state !== "ready") return;
+        const selection = result;
+        result = null;
+        return selection;
+      },
+    };
+  }, [runtime]);
+}
+
+export default function MlsRoom({directory,entry,onBack,profiles,source,onHistory,onDetails,onPreference,onOpenProfile}) {
+  const {owner} = directory;
+  const runtime = directory.runtime.room(entry.name);
+  const picker = useRoomPicker(runtime);
   const view = useSyncExternalStore(runtime.subscribe,runtime.snapshot);
   useEffect(() => runtime.open(),[runtime]);
+  useEffect(() => {
+    if (entry.source && view.state === "ready" && !view.verificationFailed && !document.hidden)
+      void clearChatNotification(entry.source,owner,{id:"ffffffffffffffffffffffff",timestamp:Date.now()});
+  }, [entry.source,owner,view.state,view.verificationFailed]);
   const showConversation = view.state === "ready";
-  return <section className="screen-content h-app flex min-h-0 flex-col bg-fog-50 text-ink-900 dark:bg-coal dark:text-white">
+  return <section className="screen-content h-app flex min-h-0 flex-col bg-[#f2f2f2] text-ink-900 dark:bg-coal dark:text-neutral-100">
     {!showConversation && <header className="safe-t page-gutter flex min-h-14 items-center gap-3 bg-white dark:bg-coal-header">
       <button aria-label="Back to chats" onClick={onBack} className="grid h-11 w-11 place-items-center"><FiArrowLeft size={21}/></button>
       <h2 className="flex-1 truncate font-semibold">{entry.displayName}</h2>
@@ -357,7 +538,14 @@ export default function MlsRoom({directory,entry,onBack}) {
     {view.error && <p className="p-2 text-center text-sm" role="alert">{view.error}
       <button className="ml-2 font-semibold" onClick={runtime.retry}>Retry</button></p>}
     {view.state === "verify" && <Verification runtime={runtime} entry={entry} code={view.code} required={view.required} warning={view.warning}/>}
+    {view.state === "setup" && <div className="m-auto max-w-sm space-y-3 p-5 text-center text-sm">
+      <p>{entry.group ? "Waiting for the original members to connect." : "Waiting for "+entry.displayName+" to connect."} Setup continues automatically when the devices are available.</p>
+      <button onClick={runtime.retry} className="p-2 font-semibold">Check again</button>
+    </div>}
+    {!showConversation && onHistory && <button className="p-3 text-sm" onClick={onHistory}>Older messages · Read only</button>}
     {view.state === "offline" && <p className="m-auto p-5 text-sm">Reconnect to verify these devices.</p>}
-    {showConversation && <Conversation runtime={runtime} entry={entry} owner={owner} view={view} onBack={onBack}/>}
+    {entry.canSend && <input hidden type="file" ref={picker.input} onChange={picker.finish} onCancel={picker.finish}/>}
+    {showConversation && <Conversation runtime={runtime} entry={entry} owner={owner} view={view} onBack={onBack} picker={picker} profiles={profiles}
+      source={source} onHistory={onHistory} onDetails={onDetails} onPreference={onPreference} onOpenProfile={onOpenProfile}/>}
   </section>;
 }

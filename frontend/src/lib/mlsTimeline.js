@@ -1,4 +1,7 @@
 import { mediaType } from "./mlsMediaType.js";
+import { creditFor, isGiphyMedia } from "./giphy.js";
+import { messageLabel } from "./messageLabel.js";
+import { validStickerId } from "./stickerPacks.js";
 
 export class InvalidAction extends Error {}
 
@@ -37,8 +40,8 @@ export function applyPrivateAction(original, action, sender) {
     return {...original,reactions};
   }
   if (original.userId !== sender) throw new InvalidAction("Not the author");
-  if (action.type === "delete") return {...original,deleted:true,text:"",reactions:[],replyTo:null,privateFile:undefined,media:undefined};
-  if (action.type === "edit" && validText(action.text)) return {...original,edited:true,text:action.text};
+  if (action.type === "delete") return {...original,deleted:true,text:"",stickerId:undefined,reactions:[],replyTo:null,privateFile:undefined,media:undefined};
+  if (action.type === "edit" && !original.stickerId && validText(action.text)) return {...original,edited:true,text:action.text,giphyCredit:undefined};
   throw new InvalidAction("Invalid action");
 }
 
@@ -89,7 +92,16 @@ export async function historyPage(db, page) {
   return {rows:records.map(item => item.row).filter(row => !row.hidden), older:start || -1, unread:latest.unread};
 }
 
-export function privateTimeline({me, peerName, names, report, current, update}) {
+export function privateTimeline({me, peerName, names, report, current, update, preview = () => {}}) {
+  let latestId;
+  const latest = index => index.pending?.at(-1) || index.ids.at(-1);
+  const publishLabel = (id, row) => {
+    latestId = id;
+    const kind = row?.media?.kind;
+    const text = !row || row.hidden ? "" : row.deleted ? "Message deleted" : messageLabel(row) ||
+      (kind ? ({"m.image":"Photo","m.video":"Video","m.audio":"Audio"})[kind] || "Document" : row.text);
+    preview(text ? {text:text.slice(0,160),timestamp:row.timestamp} : null);
+  };
   return {
     async prepare(db,body,id,sender,remote = false,seq = 0) {
       const event = JSON.parse(body);
@@ -98,15 +110,20 @@ export function privateTimeline({me, peerName, names, report, current, update}) 
       const records = [];
       const remove = [];
       const ignore = {records,remove,publish() {}};
-      let row, count, files;
+      let row, count, files, newest;
       if (event?.version !== 1 || !idPattern.test(id)) throw new InvalidAction("Unknown message version");
-      const message = event.type === "text" || event.type === "media";
+      const sticker = event.type === "sticker";
+      const message = sticker || event.type === "text" || event.type === "media";
       if (message) {
-        if (!validText(event.text) || await db.read(rowKey(id)) || (event.reply && !idPattern.test(event.reply)))
+        const valid = sticker ? validStickerId(event.stickerId) &&
+          Object.keys(event).every(key => ["type","stickerId","reply","forwarded","version"].includes(key)) : validText(event.text);
+        if (!valid || await db.read(rowKey(id)) || (event.reply && !idPattern.test(event.reply)))
           throw new InvalidAction("Invalid message");
         row = {_id:id, clientMessageId:id, userId:sender, user:mine ? "You" : names?.[sender] || peerName,
-          authenticated:true, text:event.text, forwarded:event.forwarded === true,
+          authenticated:true, text:sticker ? "Sticker" : event.text, forwarded:event.forwarded === true,
           timestamp:Date.now(), seq:local ? undefined : seq, pendingState:local ? "pending" : undefined};
+        if (sticker) row.stickerId = event.stickerId;
+        if (event.type === "text" && isGiphyMedia(event.text)) row.giphyCredit = creditFor(event.giphyCredit);
         if (event.type === "media") {
           Object.assign(row,attachment(event));
           files = {file:row.privateFile,thumbnail:row.media.info.thumbnail_file};
@@ -114,7 +131,7 @@ export function privateTimeline({me, peerName, names, report, current, update}) 
         }
         if (event.reply) {
           const original = (await db.read(rowKey(event.reply)))?.row;
-          row.replyTo = {id:event.reply,user:original?.user || peerName,text:"Quoted message unavailable"};
+          row.replyTo = {id:event.reply,user:original?.user || peerName,text:messageLabel(original) || "Quoted message unavailable"};
         }
         const index = await head(db);
         if (!mine && !current()) count = ++index.unread;
@@ -122,7 +139,8 @@ export function privateTimeline({me, peerName, names, report, current, update}) 
           (index.pending ??= []).push(id);
           records.push(index);
         } else await insertConfirmed(db,index,id,seq,records);
-        if (local && !event.forwarded && !files) {
+        newest = latest(index);
+        if (local && !event.forwarded && !files && !sticker && event.giphyCredit === undefined) {
           const draft = await db.read(":draft");
           if (draft?.text.trim() === event.text) remove.push(":draft");
         }
@@ -135,6 +153,7 @@ export function privateTimeline({me, peerName, names, report, current, update}) 
       }
       records.push({id:rowKey(row._id),row});
       return {records,remove,files,publish() {
+        if (message ? newest === row._id : latestId === row._id) publishLabel(row._id, row);
         if (count !== undefined) report(count);
         update(row,message);
       }};
@@ -160,6 +179,10 @@ export function privateTimeline({me, peerName, names, report, current, update}) 
         await insertConfirmed(db,index,id,seq,records);
       }
       await db.commit(records,[id,":upload:"+id]);
+      if (latest(index) !== latestId) {
+        const last = latest(index);
+        publishLabel(last, last === id ? row : last && (await db.read(rowKey(last)))?.row);
+      }
       update(row,false);
     },
     async opened(db) {
@@ -170,10 +193,16 @@ export function privateTimeline({me, peerName, names, report, current, update}) 
     async hide(db,id) {
       const record = await db.read(rowKey(id));
       if (!record) return;
-      record.row = {...record.row,hidden:true,text:"",reactions:[],replyTo:null,privateFile:undefined,media:undefined};
+      record.row = {...record.row,hidden:true,text:"",stickerId:undefined,reactions:[],replyTo:null,privateFile:undefined,media:undefined};
       await db.save(record);
+      if (id === latestId) publishLabel(id, record.row);
       update(record.row,false);
     },
-    async unread(db) { report((await head(db)).unread); },
+    async unread(db) {
+      const index = await head(db);
+      const id = latest(index);
+      publishLabel(id, id && (await db.read(rowKey(id)))?.row);
+      report(index.unread);
+    },
   };
 }

@@ -28,7 +28,7 @@ public class NotificationActionReceiver extends BroadcastReceiver {
             boolean reply = ChatAlerts.REPLY.equals(action);
             boolean mute = ChatAlerts.MUTE.equals(action);
             if (!reply && !mute && !ChatAlerts.READ.equals(action)) return;
-            if (protectedDestination(room) || AppLock.enabled(context)) {
+            if ((BuildConfig.MLS_REQUIRED && reply) || protectedDestination(room) || AppLock.enabled(context)) {
                 ChatAlerts.status(context, lease, room, messageId, "Open Whisper to continue");
                 return;
             }

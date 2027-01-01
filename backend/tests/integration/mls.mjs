@@ -113,6 +113,8 @@ export async function relay(users, validate, inspect, { port = 0, group = false,
   });
   app.get("/probe/admission",(req,res) => res.json(admissions.get(req.sender) || {pending:true}));
   app.get("/probe/directory", (req,res) => res.json({
+    autoSetup:process.argv.includes("--automatic"),
+    source:process.argv.includes("--automatic") ? "synthetic-source" : undefined,
     group, participants:initial, admin:alice, known, device:req.sender,
     version:3, owner:req.owner, session:req.sessionId, room, peer:peer(req.owner),
     creator:req.sender === alice, title:group ? "Private group" : req.owner === alice ? "Bob" : "Alice",

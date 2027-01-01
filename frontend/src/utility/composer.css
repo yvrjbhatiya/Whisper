@@ -31,7 +31,7 @@
 }
 
 .composer-slot {
-  height: 0;
+  height: var(--ime-space, 0px);
   overflow: hidden;
   overflow-anchor: none;
   margin-inline: calc(-1 * var(--composer-inset));
@@ -41,8 +41,41 @@
   height: clamp(0px, var(--app-h, 100dvh) - var(--composer-bottom) - var(--panel-offset) - var(--pull, 0px), var(--panel-size));
 }
 
+.composer-slot[data-expanded="true"][data-overlay="true"] {
+  height: max(0px, var(--panel-size) - var(--pull, 0px));
+}
+
+.composer-slot[data-expanded="true"][data-overlay="true"][data-motion="follow"] {
+  transition: none;
+}
+
 .composer-slot[data-expanded="true"][data-searching="true"] {
-  height: var(--panel-size);
+  height: calc(var(--panel-size) + var(--ime-space, 0px));
+}
+
+.composer-slot[data-media-search="true"] .composer-panel {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--app-h, 100dvh);
+  z-index: 60;
+  margin: 0;
+  padding-top: var(--safe-top, 0px);
+  padding-bottom: calc(var(--safe-bottom) + var(--ime-space, 0px));
+}
+
+.composer-slot[data-media-search="true"] .composer-panel::before {
+  content: "";
+  flex: none;
+  width: 32px;
+  height: 4px;
+  margin: 8px auto 14px;
+  border-radius: 4px;
+  background: currentColor;
+  opacity: .35;
+}
+
+.composer-slot[data-overlay="true"][data-expanded="false"]:not([data-motion="close"]) .composer-panel {
+  visibility: hidden;
 }
 
 .composer-panel {
@@ -70,6 +103,15 @@
 
 .composer-slot[data-motion="snap"] {
   transition: height var(--motion-panelClose, 165ms) var(--composer-open);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-slot[data-expanded="false"][data-ime-motion="show"] {
+    transition: height 215ms cubic-bezier(.18, .82, .25, 1);
+  }
+  .composer-slot[data-expanded="false"][data-ime-motion="hide"] {
+    transition: height 175ms cubic-bezier(.36, 0, .72, .64);
+  }
 }
 
 .composer-slot[data-motion="open"] {
@@ -136,49 +178,39 @@
   height: 34px;
 }
 
-.emoji-grid {
-  --emoji-bg: #f5f7fd;
-  --emoji-label: #4b536d;
+.picker-pages:not([hidden]) {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
 }
 
-.dark .emoji-grid {
-  --emoji-bg: #13191c;
-  --emoji-label: #c1c8cd;
+.picker-pages > div {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
 }
 
-.composer-slot .emoji-grid .EmojiPickerReact {
-  --epr-header-padding: 3px 2px;
-  --epr-category-navigation-button-size: clamp(31px, 8.9vw, 37px);
-  --epr-category-label-height: 31px;
-  --epr-category-label-bg-color: var(--emoji-bg);
-  --epr-category-label-text-color: var(--emoji-label);
-  --epr-category-label-padding: 0 10px;
-  --epr-bg-color: var(--emoji-bg);
-  --epr-picker-border-color: transparent;
-  --epr-picker-border-radius: 0px;
-  --epr-highlight-color: rgb(var(--iris-600));
-  --epr-category-icon-active-color: rgb(var(--iris-600));
-  --epr-category-icon-inactive-color: #8b939b;
-  --epr-emoji-variation-indicator-color: #899299;
-  --epr-horizontal-padding: 5px;
-  --epr-emoji-size: clamp(25px, 8vw, 34px);
-  --epr-emoji-padding: clamp(6px, 1.9vw, 9px);
-  border: 0;
+.composer-slot[data-media-search="true"] .picker-pages {
+  overflow-x: hidden;
 }
 
-.emoji-grid .EmojiPickerReact .epr-header { order: 2; }
-.emoji-grid .EmojiPickerReact .epr-body { overscroll-behavior: contain; scrollbar-width: none; }
-.emoji-grid .EmojiPickerReact .epr-emoji-category-label { font-size: .875rem; backdrop-filter: none; }
-.emoji-grid .EmojiPickerReact .epr-cat-btn {
+.sticker-recent {
   display: grid;
-  place-items: center;
-  border-radius: 50%;
+  grid-auto-flow: column;
+  grid-auto-columns: 20%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
 }
-.emoji-grid .EmojiPickerReact .epr-cat-btn svg { width: 21px; height: 21px; }
-.emoji-grid .EmojiPickerReact .epr-cat-btn[aria-selected="true"] {
-  background: rgb(var(--iris-500) / .13);
-  color: rgb(var(--iris-600));
+
+@media (min-width: 640px) {
+  .sticker-recent { grid-auto-columns: 14.2857%; }
 }
+
+.composer-segments { touch-action: pan-y; }
 
 .composer-slot[data-compact="true"] .composer-tabs > button { height: 36px; }
 .composer-slot[data-search-open="true"] .composer-panel { border-radius: 0; }

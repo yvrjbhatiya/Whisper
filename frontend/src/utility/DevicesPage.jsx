@@ -1,4 +1,6 @@
 import { useActions } from "../lib/useActions";
+import { Capacitor } from "@capacitor/core";
+import DevicePrivacySettings from "./AppLockSettings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   FiMonitor,
@@ -211,6 +213,14 @@ function LoginDevices({ token, onLogout }) {
         <FiShield size={16} className="shrink-0" />
         <p>Log out any device you don't recognize.</p>
       </div>
+      {Capacitor.getPlatform() === "android" && (
+        <section className="space-y-2.5">
+          <h3 className={heading}>Screen and gallery</h3>
+          <div className={`${card} px-3 py-2`}>
+            <DevicePrivacySettings />
+          </div>
+        </section>
+      )}
       {selected && (
         <Modal title="Device details" onClose={() => setSelected(null)}>
           <div className="space-y-4">

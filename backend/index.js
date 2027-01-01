@@ -61,6 +61,7 @@ app.use("/health", healthRoutes);
 const parseJson = express.json();
 app.use((req, res, next) => {
   if (req.method === "POST" && /^\/api\/messages\/command(?:\/media)?\/?$/i.test(req.path)) return next();
+  if (/^\/api\/mls\/v1\//i.test(req.path)) return next();
   return parseJson(req, res, next);
 });
 app.use("/api", (req, res, next) => {
@@ -74,7 +75,7 @@ db.once("open", () => {
   setInterval(retry, 60000).unref();
 });
 
-app.use("/downloads", express.static(path.join(__dirname, "releases"), {
+if (process.env.WHISPER_DISABLE_DOWNLOADS !== "true") app.use("/downloads", express.static(path.join(__dirname, "releases"), {
   maxAge: "1h",
   setHeaders: (res, filePath) => {
     if (path.extname(filePath).toLowerCase() === ".apk") {
@@ -119,7 +120,7 @@ const activePushTokens = async (filter) => {
     return candidates.filter((entry) => owners.get(String(entry.sessionId)) === String(entry.userId));
 };
 
-const sendPush = async (room, senderId, message) => {
+const sendPush = async (room, senderId, message, mlsSessions) => {
   if (!process.env.FIREBASE_SERVICE_ACCOUNT_JSON) return;
   try {
     const kind = room.isDirect ? "direct" : "room";
@@ -128,7 +129,7 @@ const sendPush = async (room, senderId, message) => {
     const users = await User.find({ _id: { $in: recipients }, isDeleted: { $ne: true },
       ...(room.isDirect && { blockedUsers: { $ne: senderId } }) }).select("notificationSettings mutedRooms");
     const allowed = new Set(users.filter((user) => canSendPush(user, room)).map((user) => String(user._id)));
-    const tokens = await activePushTokens({ userId: { $in: [...allowed] } });
+    const tokens = await activePushTokens({ userId: { $in: [...allowed] }, ...(mlsSessions && {platform:"android",sessionId:{$in:mlsSessions}}) });
     if (!tokens.length) return;
     const sender = room.isDirect ? await User.findById(senderId).select("blockedUsers") : null;
     const blocked = new Set((sender?.blockedUsers || []).map(String));
@@ -140,7 +141,8 @@ const sendPush = async (room, senderId, message) => {
         token: entry.token, notification: pushNotification(), data: { room: room.roomName, kind },
       } : {
         token: entry.token,
-        data: androidMessageData(room, message, entry.userId, entry.notificationCredentialHash),
+        data: mlsSessions ? {protocol:"mls-v1",kind,room:room.roomName,recipientId:String(entry.userId),
+          messageId:String(message._id),timestamp:String(message.timestamp)} : androidMessageData(room, message, entry.userId, entry.notificationCredentialHash),
         android: { priority: "high", ttl: ANDROID_PUSH_TTL },
       }));
       response.responses.forEach((result, index) => {
@@ -381,7 +383,7 @@ io.on("connection", (socket) => {
     let message = await Message.findById(messageId).lean();
     if (!message || message.deleted || message.system) return reject();
     const room = await Room.findOne({ roomName: message.room });
-    if (!canReadRoom(room, userId)) return reject();
+    if (!canReadRoom(room, userId) || require("./mls/policy").requiresEncryption(room)) return reject();
     const blockMessage = await directBlockMessage(room);
     if (blockMessage) return reject(blockMessage);
     for (let attempt = 0; attempt < 8; attempt++) {
@@ -663,11 +665,22 @@ io.on("connection", (socket) => {
   });
 });
 
+const mlsRouter = express.Router();
+app.use("/api/mls/v1", mlsRouter);
 app.use("/api", (req, res) => res.status(404).json({ error: "That endpoint doesn't exist." }));
 app.use(errorMiddleware);
 
 const PORT = process.env.PORT || 5000;
-startRedis(io).then((stopRedis) => {
+async function startMessaging() {
+  if (db.readyState !== 1) await require("node:events").once(db, "open");
+  const mode = await require("./mls/policy").initialize(db);
+  if (mode === "required") {
+    const { mountMls } = await import("./mls/relay.mjs");
+    await mountMls({ db, io, router: mlsRouter, sendPush });
+  }
+  return startRedis(io);
+}
+startMessaging().then((stopRedis) => {
   const heartbeat = setInterval(() => {
     if (!redisAvailable()) return;
     for (const socket of io.of("/").sockets.values()) {
@@ -676,4 +689,4 @@ startRedis(io).then((stopRedis) => {
   }, 15000).unref();
   server.once("close", () => { clearInterval(heartbeat); stopRedis?.(); });
   server.listen(PORT, () => console.log(`Server is running on port ${PORT}`));
-});
+}).catch(error => { logError("Messaging startup failed", error); process.exit(1); });

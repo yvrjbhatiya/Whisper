@@ -1,6 +1,7 @@
 import { useActions } from "../lib/useActions";
 import { useEffect, useMemo, useRef, useState } from "react";
-import EncryptionStatus from "./EncryptionStatus";
+import EncryptionStatus, { ContactEncryptionStatus } from "./EncryptionStatus";
+import EncryptionRow from "./EncryptionRow";
 import {
   FiBell,
   FiBellOff,
@@ -116,6 +117,7 @@ function EmptyState({ text }) {
 }
 
 export default function ContactPage({
+  verification,
   userId,
   token,
   viewer,
@@ -388,7 +390,10 @@ export default function ContactPage({
             </p>
           </div>
 
-          {room?.isDirect && <div className={`${divider} mt-4 pt-4`}><EncryptionStatus room={room} /></div>}
+          {(verification || room?.isDirect) && <div className={`${divider} mt-4 pt-4`}>
+            {verification ? <ContactEncryptionStatus chat={verification} /> : <EncryptionStatus room={room} />}
+          </div>}
+
           {error && (
             <div
               role="alert"
@@ -706,6 +711,12 @@ export default function ContactPage({
 
             <div className={`${divider} mx-3`} />
 
+            {(verification || room?.isDirect) && <>
+              <EncryptionRow chat={verification} settingRow={SettingRow}
+                contactName={profile?.displayName || profile?.username || "Contact"} />
+              <div className={`${divider} mx-3`} />
+            </>}
+
             <SettingRow
               icon={FiTrash2}
               label="Clear chat"
@@ -729,7 +740,7 @@ export default function ContactPage({
               danger={!blocked}
             />
 
-            {!room && (
+            {!room && !verification && (
               <p className={`px-3 pb-2 pt-2 ${muted}`}>
                 Start a chat to use these settings.
               </p>
