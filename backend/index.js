@@ -18,7 +18,7 @@ const DeviceToken = require("./models/DeviceToken");
 const User = require("./models/User");
 const { getSession } = require("./controllers/userController");
 const Session = require("./models/Session");
-const { canSendToRoom, isRoomMember, canReadRoom, requestPending, protectedDestination } = require("./services/roomPermissions");
+const { permitsPosting, canSendToRoom, isRoomMember, canReadRoom, requestPending, protectedDestination } = require("./services/roomPermissions");
 const { pushNotification, androidMessageData, ANDROID_PUSH_TTL } = require("./services/pushPayload");
 const { firebaseMessaging } = require("./config/firebaseAdmin");
 const db = require("./config/db");
@@ -112,7 +112,7 @@ const broadcastPresence = async (userId, online, lastSeen) => {
 };
 
 const activePushTokens = async (filter) => {
-    const candidates = await DeviceToken.find({ ...filter, sessionId: { $exists: true, $ne: null } })
+    const candidates = await DeviceToken.find({ sessionId: { $exists: true, $ne: null }, ...filter })
       .select("token platform sessionId userId notificationCredentialHash");
     const active = await Session.find({ _id: { $in: candidates.map((entry) => entry.sessionId) }, revokedAt: null })
       .select("userId").lean();
@@ -627,7 +627,7 @@ io.on("connection", (socket) => {
     const sequence = ++typingSequence;
     try {
       const room = await Room.findOne({ roomName });
-      if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room) || !canSendToRoom(room, userId) || await directBlockMessage(room)) return;
+      if (!room || !room.members.some((id) => String(id) === userId) || (room.bannedMembers || []).some((id) => String(id) === userId) || requestPending(room) || protectedDestination(roomName) || !permitsPosting(room, userId) || await directBlockMessage(room)) return;
       if (sequence !== typingSequence || !socket.connected || !socket.rooms.has(chatRoom(roomName))) return;
       if (data.active && !(await User.exists({ _id: userId, isDeleted: { $ne: true }, "privacySettings.typing": { $ne: false } }))) return;
       if (sequence !== typingSequence || !socket.connected || !socket.rooms.has(chatRoom(roomName))) return;

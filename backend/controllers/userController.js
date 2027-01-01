@@ -268,10 +268,10 @@ exports.registerPushToken = async (req, res) => {
       "$notificationCredentialHash", "$$REMOVE",
     ] },
   } }];
-  try { await DeviceToken.updateOne({ token }, update, { upsert: true }); }
+  try { await DeviceToken.updateOne({ token }, update, { upsert: true, updatePipeline: true }); }
   catch (error) {
     if (error.code !== 11000) throw error;
-    await DeviceToken.updateOne({ token }, update);
+    await DeviceToken.updateOne({ token }, update, { updatePipeline: true });
   }
   res.json({ success: true, sessionId: String(req.authSession._id) });
 };

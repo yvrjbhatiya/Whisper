@@ -299,6 +299,7 @@ exports.respondToMessageRequest = async (req, res) => {
   const updated = await Room.findOneAndUpdate({ _id: room._id, requestStatus: "pending", requestedBy: room.requestedBy }, { $set: { requestStatus: nextStatus } }, { new: true });
   if (!updated) return res.status(409).json({ error: "This message request has already changed. Refresh and try again." });
   req.app.get("io")?.to(room.members.map(userRoom)).emit("messageRequestsUpdated");
+  if (nextStatus === "accepted") req.app.get("io")?.to(room.members.map(userRoom)).emit("mls:directory");
   res.json({ success: true, status: nextStatus, room: updated.roomName });
 };
 
