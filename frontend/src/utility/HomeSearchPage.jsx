@@ -50,8 +50,11 @@ export default function HomeSearchPage({ token, rooms, hiddenRooms, viewer, read
   const inputRef = useRef(null);
   const term = query.trim();
   const roomsByName = useMemo(() => new Map(rooms.map((room) => [room.name, room])), [rooms]);
-  const searchScopes = useMemo(() => JSON.stringify(rooms.filter((room) => !room.kicked && !room.historyCleared && !room.peerDeleted)
-    .map((room) => room.name).sort()), [rooms]);
+  const searchableRooms = useMemo(() => rooms.filter((room) =>
+    !room.kicked && !room.peerDeleted && !hiddenRooms?.has(room.name) &&
+    (!room.requestStatus || room.requestStatus === "accepted")), [rooms, hiddenRooms]);
+  const searchScopes = useMemo(() => JSON.stringify(searchableRooms.filter((room) => !room.historyCleared)
+    .map((room) => room.name).sort()), [searchableRooms]);
 
   useEffect(() => {
     if (!term || !readStorage) return undefined;
@@ -132,18 +135,31 @@ export default function HomeSearchPage({ token, rooms, hiddenRooms, viewer, read
     finally { if (sequence === searchSequence.current) { loadingMoreRef.current = false; setLoadingMore(false); } }
   };
 
-  const chatIndex = useMemo(() => rooms.filter((room) => !room.historyCleared && !room.kicked && !room.peerDeleted)
-    .map((room) => [room, `${chatTitle(room)} ${room.peerUsername || ""}`.toLowerCase()]), [rooms]);
+  const chatIndex = useMemo(() => searchableRooms
+    .map((room) => [room, `${chatTitle(room)} ${room.peerUsername || ""}`.toLowerCase()]), [searchableRooms]);
+  const { recent, directory } = useMemo(() => {
+    const remaining = new Map(searchableRooms.map(room => [room.name, room]));
+    const contacts = new Map(rooms.filter(room => room.isDirect && room.peerId)
+      .map(room => [String(room.peerId), room]));
+    const recent = [];
+    for (const item of recentSearches) {
+      const room = item.type === "person" ? contacts.get(String(item.id)) : roomsByName.get(item.name);
+      if (room ? remaining.delete(room.name) : item.type === "person") recent.push({item, room});
+    }
+    const directory = [...remaining.values()].sort((a,b) => chatTitle(a).localeCompare(chatTitle(b)));
+    return {recent, directory};
+  }, [searchableRooms, rooms, roomsByName, recentSearches]);
   const chats = useMemo(() => {
+    if (!term) return directory;
     const needle = term.toLowerCase().replace(/^@/, "");
     if (!needle) return [];
     return chatIndex.filter(([, text]) => text.includes(needle)).map(([room]) => room);
-  }, [chatIndex, term]);
+  }, [chatIndex, term, directory]);
   const groups = useMemo(() => {
     if (!term || !people.length) return [];
     const ids = new Set(people.map((person) => String(person.id)));
-    return rooms.filter((room) => !room.isDirect && !room.kicked && (room.memberIds || []).some((id) => ids.has(String(id))));
-  }, [rooms, people, term]);
+    return searchableRooms.filter((room) => !room.isDirect && (room.memberIds || []).some((id) => ids.has(String(id))));
+  }, [searchableRooms, people, term]);
   const matchedMessages = useMemo(() => {
     const local = localResults?.term === term && localResults.searchScopes === searchScopes &&
       localResults.historyRevision === historyRevision ? localResults.rows : [];
@@ -154,7 +170,7 @@ export default function HomeSearchPage({ token, rooms, hiddenRooms, viewer, read
     });
   }, [localResults, messages, term, searchScopes, historyRevision, roomsByName, remoteScope, hiddenRooms]);
   const hasResults = chats.length || people.length || groups.length || matchedMessages.length;
-  const visibleRecentSearches = recentSearches.filter((item) => item.type === "person" || rooms.some((room) => room.name === item.name && !room.kicked));
+  const chatHeading = term ? "Chats" : "Chats and groups";
   const sectionTitle = "px-1 pt-3 text-xs font-semibold uppercase tracking-wide text-ink-500 dark:text-neutral-400";
   const row = "flex w-full min-w-0 items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition hover:bg-fog-100 active:bg-fog-200 dark:hover:bg-white/5 dark:active:bg-white/10";
 
@@ -165,18 +181,32 @@ export default function HomeSearchPage({ token, rooms, hiddenRooms, viewer, read
       {query ? <button type="button" onClick={() => { setQuery(""); inputRef.current?.focus(); }} aria-label="Clear search" className="grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-fog-100 dark:hover:bg-white/10"><FiX size={19} /></button> : <FiSearch size={19} className="mr-3 shrink-0 text-ink-400" />}
     </div></div>}
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto page-gutter pb-[calc(var(--safe-bottom)+1rem)]"><div className="mx-auto max-w-[800px] space-y-1">
-      {!term && recentSearches.length > 0 && <section aria-label="Recent searches">
+      {!term && recent.length > 0 && <section aria-label="Recent searches">
         <div className="flex items-center justify-between gap-3 px-1 pt-3">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-500 dark:text-neutral-400">Recent searches</h2>
           <button type="button" onClick={clearRecentSearches} className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full border border-fog-200 bg-white px-3 text-xs font-semibold text-ink-600 transition hover:bg-fog-100 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-300 dark:hover:bg-white/10"><FiTrash2 size={13} />Clear history</button>
         </div>
-        {visibleRecentSearches.map((item) => <button type="button" className={row} key={`${item.type}:${item.type === "person" ? item.id : item.name}`} onClick={() => item.type === "person" ? onPerson(item) : onChat(rooms.find((room) => room.name === item.name))}>
-          {item.type === "person" ? <Avatar avatar={item.avatar} size={40} /> : <RoomIcon icon={item.icon} size={40} />}
-          <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{item.type === "person" ? item.displayName || item.username : item.title || item.name}</span><span className="block truncate text-xs text-ink-500 dark:text-neutral-400">{item.type === "person" ? `@${item.username}` : "Group"}</span></span>
+        {recent.map(({item,room}) => <button type="button" className={row} key={`${item.type}:${item.type === "person" ? item.id : item.name}`} onClick={() => room ? onChat(room) : onPerson(item)}>
+          {item.type === "person" ? <Avatar avatar={room ? room.peerAvatar : item.avatar} size={40} /> : <RoomIcon icon={room.icon} size={40} />}
+          <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{room ? chatTitle(room) : item.displayName || item.username}</span><span className="block truncate text-xs text-ink-500 dark:text-neutral-400">{item.type === "person" ? `@${room?.peerUsername || item.username}` : "Group"}</span></span>
           <FiClock size={16} className="shrink-0 text-ink-400 dark:text-neutral-500" />
         </button>)}
       </section>}
-      {chats.length > 0 && <section aria-label="Chats"><h2 className={sectionTitle}>Chats</h2>{chats.map((room) => <button type="button" className={row} key={room.name} onClick={() => { if (!room.isDirect) rememberSearch({ type: "group", name: room.name, title: chatTitle(room), icon: room.icon }); onChat(room); }}>{room.isDirect ? <Avatar avatar={room.peerAvatar} size={40} /> : <RoomIcon icon={room.icon} size={40} />}<span className="min-w-0 flex-1 truncate text-sm font-semibold"><Match text={chatTitle(room)} query={term} /></span></button>)}</section>}
+      {chats.length > 0 && <section aria-label={chatHeading}>
+        <h2 className={sectionTitle}>{chatHeading}</h2>
+        {chats.map(room => <button type="button" className={`${row} conversation-row`} key={room.name} onClick={() => {
+          if (term && !room.isDirect) rememberSearch({ type:"group", name:room.name, title:chatTitle(room), icon:room.icon });
+          onChat(room);
+        }}>
+          {room.isDirect ? <Avatar avatar={room.peerAvatar} size={40} /> : <RoomIcon icon={room.icon} size={40} />}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold"><Match text={chatTitle(room)} query={term} /></span>
+            {!term && <span className="block truncate text-xs text-ink-500 dark:text-neutral-400">
+              {room.isDirect ? (room.peerUsername ? `@${room.peerUsername}` : "Chat") : "Group"}
+            </span>}
+          </span>
+        </button>)}
+      </section>}
       {people.length > 0 && <section aria-label="People"><h2 className={sectionTitle}>People</h2>{people.map((person) => <button type="button" className={row} key={person.id} onClick={() => { rememberSearch({ type: "person", id: person.id, username: person.username, displayName: person.displayName || person.username, avatar: person.avatar }); onPerson(person); }}><Avatar avatar={person.avatar} size={40} /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold"><Match text={person.displayName || person.username} query={term} /></span><span className="block truncate text-xs text-ink-500 dark:text-neutral-400">@{person.username}</span></span></button>)}</section>}
       {groups.length > 0 && <section aria-label="Groups in common"><h2 className={sectionTitle}>Groups in common</h2>{groups.map((room) => { const matched = people.filter((person) => (room.memberIds || []).map(String).includes(String(person.id))); return <button type="button" className={row} key={room.name} onClick={() => { rememberSearch({ type: "group", name: room.name, title: chatTitle(room), icon: room.icon }); onChat(room); }}><RoomIcon icon={room.icon} size={40} /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{chatTitle(room)}</span><span className="block truncate text-xs text-ink-500 dark:text-neutral-400">{matched.map((person) => person.displayName || person.username).join(", ")}</span></span></button>; })}</section>}
       {matchedMessages.length > 0 && <section aria-label="Messages"><h2 className={sectionTitle}>Messages</h2>{matchedMessages.map((message) => { const room = rooms.find((item) => item.name === message.room); return <button type="button" className={row} key={message._id} onClick={() => onMessage(message, room)}>{room?.isDirect ? <Avatar avatar={room.peerAvatar} size={40} /> : room ? <RoomIcon icon={room.icon} size={40} /> : <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-fog-200 dark:bg-white/10"><FiSearch /></span>}<span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-2"><span className="min-w-0 flex-1 truncate text-sm font-semibold">{chatTitle(room)}</span><span className="shrink-0 text-[0.6875rem] text-ink-500 dark:text-neutral-400">{message.timestamp ? dayLabel(message.timestamp) : ""}</span></span><span className="block truncate text-xs text-ink-600 dark:text-neutral-400">{message.user === viewer.username ? "You: " : room && !room.isDirect ? `${message.user}: ` : ""}<Match text={message.text} query={term} /></span></span></button>; })}</section>}

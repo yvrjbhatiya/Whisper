@@ -1,3 +1,9 @@
+.chat-wallpaper {
+  background-color: inherit;
+  background-image: url("../assets/chat-doodles.svg");
+  background-size: 300px 300px;
+}
+
 .message-timeline {
   --message-radius: 17px;
   --message-inset: 10px;
@@ -7,8 +13,13 @@
   padding-inline: clamp(14px, 4vw, 24px);
 }
 
-.message-row--grouped { margin-top: 4px; }
-.message-row--spaced { margin-top: 10px; }
+.message-row--grouped { margin-top: 6px; }
+.message-row--spaced { margin-top: 12px; }
+.message-row--selected {
+  background: rgb(var(--iris-500) / .2);
+  box-shadow: 0 0 0 1px rgb(var(--iris-500) / .2);
+}
+.message-bubble--transparent .message-body { margin-top: 3px; }
 
 .message-column {
   position: relative;
@@ -210,6 +221,7 @@
 .message-bubble--transparent { color: theme('colors.ink.900'); }
 .dark .message-bubble--transparent { color: theme('colors.neutral.100'); }
 .message-bubble--transparent .message-visual { background: none; }
+.message-bubble--transparent .message-visual:has(.message-visual-overlay) { border-radius: var(--message-radius); }
 .message-bubble--transparent :is(.message-body, .message-reply, .message-upload) {
   background: var(--message-bg);
   color: var(--message-fg);

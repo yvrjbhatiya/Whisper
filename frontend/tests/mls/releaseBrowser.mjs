@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import encodeQR from "qr";
 
 const require = createRequire(import.meta.url);
-export async function exerciseBrowser({users,room,url,db,accept}) {
+export async function exerciseBrowser({users,room,url,db,accept,clearSource}) {
   const host = "https://whisper.invalid";
   const {chromium}=require(process.env.PLAYWRIGHT_MODULE);
   const {outputFiles:[worker]}=await build({absWorkingDir:process.cwd(),entryPoints:["./src/lib/mlsMediaWorker.js"],
@@ -89,7 +89,9 @@ export async function exerciseBrowser({users,room,url,db,accept}) {
       });
       await page.goto(host);
       await page.evaluate(({room,owner,token})=>{
+        window.labels={};
         window.stopSession=window.start({owner,currentToken:{current:token},locked:new Set(),setCounts(){},
+          setLabels(next){window.labels=typeof next==="function"?next(window.labels):next;},
           apiRead:async path=>(await fetch(path,{headers:{authorization:"Bearer "+token}})).json(),
           setDirectory(dir){
             if(!dir?.runtime) return;
@@ -251,10 +253,46 @@ export async function exerciseBrowser({users,room,url,db,accept}) {
       window.dispatchEvent(new Event("whisper:mls-resume"));
     });
     await b.waitForFunction(()=>window.client.snapshot().online && window.client.snapshot().rows.length===10);
+    await b.exposeFunction("clearSource",clearSource);
     await sendNext(11);
     await b.waitForFunction(()=>window.client.snapshot().rows.length===11,null,{timeout:5000});
+    await b.evaluate(async()=>{
+      window.leave();
+      await window.client.deleteForMe(window.clearSource);
+    });
+    assert.equal(await b.evaluate(room=>window.labels[room].hiddenFromHome,room),true);
+    await b.evaluate(()=>{window.leave=window.client.open();});
+    await b.waitForFunction(()=>window.client.snapshot().state==="ready");
+    assert.equal(await b.evaluate(()=>window.client.snapshot().rows.length),0);
+    await b.waitForFunction(room=>window.labels[room]===null,room);
+    await b.evaluate(async()=>{
+      window.leave();
+      await window.client.deleteForMe(window.clearSource);
+    });
+    await sendNext(12);
+    await b.waitForFunction(({room,text})=>window.labels[room]?.text===text,{room,text:marker+"12"});
+    await b.evaluate(()=>{window.leave=window.client.open();});
+    await b.waitForFunction(()=>window.client.snapshot().state==="ready");
+    assert.deepEqual(await b.evaluate(()=>window.client.snapshot().rows.map(r=>r.seq)),[12]);
+    assert.equal(await a.evaluate(()=>window.client.snapshot().rows.length),12);
+    console.log("PASS delete for me, reopen empty, fresh encrypted message restores Home, peer history retained");
     console.log("PASS simulated Android vault delay, missed online event, socket restoration and rapid foreground switches");
     await b.evaluate(()=>window.detach());
+    await b.reload();
+    await b.evaluate(({owner,room,token})=>{
+      Object.defineProperty(navigator,"onLine",{configurable:true,value:false});
+      window.labels={};
+      window.stopSession=window.start({owner,locked:new Set(),currentToken:{current:token},
+        setDirectory(dir){window.directory=dir;},setCounts(){},
+        setLabels(next){window.labels=typeof next==="function"?next(window.labels):next;},
+        apiRead:async()=>{window.triedNetwork=true;throw new Error("Offline");}});
+    },{owner:users[1].user.id,room,token:users[1].token});
+    await b.waitForFunction(({room,text})=>window.labels[room]?.text===text,{room,text:marker+"12"},{timeout:10000});
+    await b.evaluate(room=>{window.client=window.directory.runtime.room(room);window.client.open();},room);
+    await b.waitForFunction(()=>window.client.snapshot().state==="ready");
+    assert.deepEqual(await b.evaluate(()=>window.client.snapshot().rows.map(r=>r.seq)),[12]);
+    assert.equal(await b.evaluate(()=>!!window.triedNetwork),false);
+    console.log("PASS encrypted last message restored on offline startup before opening any conversation");
     assert.equal(leaked,false);
     console.log("PASS two Edge contexts, three ordered offline sends after reload, Socket.IO hints, simulated foreground push and automatic missed-hint recovery");
   } finally { await browser.close(); }

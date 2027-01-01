@@ -38,11 +38,27 @@
 }
 
 .composer-slot[data-expanded="true"] {
-  height: clamp(0px, var(--app-h, 100dvh) - var(--composer-bottom) - var(--panel-offset) - var(--pull, 0px), var(--panel-size));
+  height: clamp(0px, var(--app-h, 100dvh) - var(--composer-bottom) - var(--panel-offset), var(--panel-size));
 }
 
 .composer-slot[data-expanded="true"][data-overlay="true"] {
-  height: max(0px, var(--panel-size) - var(--pull, 0px));
+  height: var(--panel-size);
+}
+
+.composer-slot[data-expanded="true"][data-picker="tall"] {
+  height: max(var(--panel-size), var(--picker-max));
+}
+
+.composer-slot[data-expanded="true"][data-dragging="true"] {
+  height: clamp(4px, var(--drag-size, var(--panel-size)), var(--panel-size));
+}
+
+.composer-slot[data-expanded="true"][data-dragging="true"][data-picker] {
+  height: clamp(4px, var(--drag-size, var(--panel-size)), max(var(--panel-size), var(--picker-max)));
+}
+
+.composer-slot[data-picker] .composer-panel {
+  height: calc(100% - 4px);
 }
 
 .composer-slot[data-expanded="true"][data-overlay="true"][data-motion="follow"] {

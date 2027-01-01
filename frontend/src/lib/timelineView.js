@@ -1,4 +1,4 @@
-import { messageLabel } from "./messageLabel.js";
+import { mediaCaption, messageLabel } from "./messageLabel.js";
 
 export function timelineKey(message) {
   return message.clientMessageId && message.userId
@@ -17,7 +17,9 @@ export function estimateMessageHeight(message) {
 }
 
 export function messageSearchText(message) {
-  return `${message.user || ""} ${messageLabel(message) || message.text || ""} ${messageLabel(message.replyTo) || message.replyTo?.text || ""}`.toLowerCase();
+  const label = messageLabel(message);
+  const content = label ? [label,mediaCaption(message)].filter(Boolean).join(" ") : message.text;
+  return `${message.user || ""} ${content || ""} ${messageLabel(message.replyTo) || message.replyTo?.text || ""}`.toLowerCase();
 }
 
 export function matchesMessage(message, needle, text = messageSearchText(message)) {

@@ -68,12 +68,16 @@ export async function checkMedia({a,b,c,marker,server,android,enter,ready}) {
     if (suffix === "png" && !android) await a.context().setOffline(true);
     await a.getByRole("button",{name:/^Send( selected media)?$/}).click();
     const save = page => page.getByRole("button",{name:"Save "+name,exact:true});
-    const visual = page => page.locator(".message-visual").filter({has:page.getByAltText(name,{exact:true})});
-    const item = page => picture ? visual(page) : save(page);
+    const visual = page => page.locator(".message-visual").filter({has:suffix==="gif" ? page.getByLabel(name,{exact:true}) : page.getByAltText(name,{exact:true})});
+    const item = page => picture ? visual(page) : document ? save(page) : page.getByRole("button",{name:"Play voice message",exact:true});
     await item(a).waitFor({timeout:30000});
     if (picture) assert.equal(await visual(a).getByLabel("Download image").count(),0);
     if (picture) {
-      await visual(a).locator("img").evaluate(img=>img.decode());
+      if (suffix !== "gif") await visual(a).locator("img").evaluate(img=>img.decode());
+      else {
+        await visual(a).locator("canvas").waitFor();
+        assert.equal(await visual(a).getByRole("button",{name:"Pause GIF"}).count(),0);
+      }
       assert.equal(sentReads.length,0,"sender can display the local encrypted copy");
       a.off("request",trackSender);
     }
@@ -123,7 +127,7 @@ export async function checkMedia({a,b,c,marker,server,android,enter,ready}) {
       await save(c).click();
       assert.ok((await readFile(await (await incoming).path())).equals(buffer));
     }
-    if (!android && !picture) {
+    if (!android && document) {
       const download = b.waitForEvent("download");
       await save(b).click();
       assert.ok((await readFile(await (await download).path())).equals(buffer));
@@ -131,9 +135,9 @@ export async function checkMedia({a,b,c,marker,server,android,enter,ready}) {
     if (document) {
       await b.locator(".message-bubble--file .message-file-card").filter({has:save(b)}).waitFor();
     } else if (!picture) {
-      const container=save(b).locator("..");
-      await container.getByRole("button",{name:/play voice message/i}).click();
-      await container.getByRole("button",{name:"Play voice message",exact:true}).waitFor();
+      assert.equal(await save(b).count(),0);
+      await item(b).click();
+      await item(b).waitFor();
     } else {
       const container = visual(b);
       if (suffix === "png") {
@@ -149,13 +153,13 @@ export async function checkMedia({a,b,c,marker,server,android,enter,ready}) {
       b.off("request",track);
       assert.ok(await container.evaluate(node=>node.matches(".message-bubble--media > .message-visual")));
       await container.getByRole("button",{name:"Open preview",exact:true}).scrollIntoViewIfNeeded();
-      await container.locator("img[src]").waitFor({timeout:15000});
+      await container.locator("img[src],canvas").waitFor({timeout:15000});
       if (suffix === "png" && !android) await b.context().setOffline(true);
       if (suffix === "png" && android) await b.waitForFunction(() => navigator.onLine);
       await container.getByRole("button",{name:"Open preview",exact:true}).click();
       const gif = suffix === "gif";
       const dialog = b.getByRole("dialog",{name:gif ? "GIF preview" : "Verified media"});
-      await dialog.locator("img[src],video[src],audio[src]").waitFor();
+      await dialog.locator("img[src],video[src],audio[src],canvas").first().waitFor();
       if (!android) {
         const download = b.waitForEvent("download");
         await (gif ? dialog.getByRole("button",{name:"Save GIF"}) : save(b)).click();
@@ -166,9 +170,18 @@ export async function checkMedia({a,b,c,marker,server,android,enter,ready}) {
       if (suffix === "png" && !android) await b.context().setOffline(false);
     }
     if (!android) {
+      const bubble = item(a).locator("xpath=ancestor::*[@data-message-bubble][1]");
+      await bubble.press("Space");
+      await a.getByRole("button",{name:"Edit caption"}).click();
+      const composer = a.getByPlaceholder("Add a caption");
+      assert.equal(await composer.inputValue(),suffix==="wav" ? "" : caption);
+      await composer.fill(caption+" revised");
+      await a.getByRole("button",{name:"Save edit",exact:true}).click();
+      await b.getByText(caption+" revised",{exact:true}).waitFor();
+      assert.equal(await server.media.countDocuments(),before+(picture ? 2 : 1));
       const docs = await server.media.find({},{promoteBuffers:true}).toArray();
       assert.ok(docs.every(doc => !doc.bytes.includes(buffer) && !doc.bytes.includes(marker)));
     }
-    console.log("PASS encrypted attachment",mimeType,android ? "WebView receipt" : "byte comparison");
+    console.log("PASS encrypted attachment",mimeType,android ? "WebView receipt" : "caption edit and original retained");
   }
 }

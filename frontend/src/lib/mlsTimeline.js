@@ -1,6 +1,6 @@
 import { mediaType } from "./mlsMediaType.js";
 import { creditFor, isGiphyMedia } from "./giphy.js";
-import { messageLabel } from "./messageLabel.js";
+import { captionable, messageLabel } from "./messageLabel.js";
 import { validStickerId } from "./stickerPacks.js";
 
 export class InvalidAction extends Error {}
@@ -40,8 +40,14 @@ export function applyPrivateAction(original, action, sender) {
     return {...original,reactions};
   }
   if (original.userId !== sender) throw new InvalidAction("Not the author");
-  if (action.type === "delete") return {...original,deleted:true,text:"",stickerId:undefined,reactions:[],replyTo:null,privateFile:undefined,media:undefined};
-  if (action.type === "edit" && !original.stickerId && validText(action.text)) return {...original,edited:true,text:action.text,giphyCredit:undefined};
+  if (action.type === "delete") return {...original,deleted:true,text:"",caption:undefined,stickerId:undefined,reactions:[],replyTo:null,privateFile:undefined,media:undefined};
+  if (action.type === "caption" && captionable(original) && (action.text === "" || validText(action.text))) {
+    return {...original,edited:true,caption:action.text, text:original.privateFile ? action.text || original.media.name : original.text};
+  }
+  if (action.type === "edit" && !original.stickerId && validText(action.text)) {
+    if (original.privateFile) return {...original,edited:true,text:action.text,caption:action.text};
+    if (!isGiphyMedia(original.text)) return {...original,edited:true,text:action.text,giphyCredit:undefined};
+  }
   throw new InvalidAction("Invalid action");
 }
 
@@ -125,7 +131,7 @@ export function privateTimeline({me, peerName, names, report, current, update, p
       const message = sticker || event.type === "text" || event.type === "media";
       if (message) {
         const valid = sticker ? validStickerId(event.stickerId) &&
-          Object.keys(event).every(key => ["type","stickerId","reply","forwarded","version"].includes(key)) : validText(event.text);
+          Object.keys(event).every(key => ["type","stickerId","reply","forwarded","version","caption"].includes(key)) : validText(event.text);
         if (!valid || await db.read(rowKey(id)) || (event.reply && !idPattern.test(event.reply)))
           throw new InvalidAction("Invalid message");
         row = {_id:id, clientMessageId:id, userId:sender, user:mine ? "You" : names?.[sender] || peerName,
@@ -138,11 +144,16 @@ export function privateTimeline({me, peerName, names, report, current, update, p
           files = {file:row.privateFile,thumbnail:row.media.info.thumbnail_file};
           if (local) row.pendingState = "uploading";
         }
+        if (event.caption !== undefined) {
+          if (!captionable(row) || !validText(event.caption)) throw new InvalidAction("Invalid caption");
+          row.caption = event.caption;
+        }
         if (event.reply) {
           const original = (await db.read(rowKey(event.reply)))?.row;
           row.replyTo = {id:event.reply,user:original?.user || peerName,text:messageLabel(original) || "Quoted message unavailable"};
         }
         const index = await head(db);
+        delete index.hiddenFromHome;
         if (!mine) {
           index.received = seq;
           if (!current()) count = ++index.unread;
@@ -199,13 +210,25 @@ export function privateTimeline({me, peerName, names, report, current, update, p
     },
     async opened(db) {
       const index = await head(db);
-      if (index.unread) await db.save({...index,unread:0});
+      if (index.unread || index.hiddenFromHome) await db.save({...index,unread:0,hiddenFromHome:false});
+      if (index.hiddenFromHome) publishLabel(null,null);
+      report(0);
+    },
+    async deleteForMe(db, clearSource) {
+      const index = await head(db);
+      if (index.pending?.length || (await db.load()).length) {
+        throw Object.assign(new Error("Send or retry pending messages before deleting this chat."), {code:"pending_messages"});
+      }
+      await clearSource();
+      await db.clearTimeline({id:":history",page:0,ids:[],unread:0,hiddenFromHome:true});
+      latestId = undefined;
+      preview({hiddenFromHome:true});
       report(0);
     },
     async hide(db,id) {
       const record = await db.read(rowKey(id));
       if (!record) return;
-      record.row = {...record.row,hidden:true,text:"",stickerId:undefined,reactions:[],replyTo:null,privateFile:undefined,media:undefined};
+      record.row = {...record.row,hidden:true,text:"",caption:undefined,stickerId:undefined,reactions:[],replyTo:null,privateFile:undefined,media:undefined};
       await db.save(record);
       if (id === latestId) publishLabel(id, record.row);
       update(record.row,false);
@@ -213,7 +236,8 @@ export function privateTimeline({me, peerName, names, report, current, update, p
     async unread(db) {
       const index = await head(db);
       const id = latest(index);
-      publishLabel(id, id && (await db.read(rowKey(id)))?.row);
+      if (index.hiddenFromHome) preview({hiddenFromHome:true});
+      else publishLabel(id, id && (await db.read(rowKey(id)))?.row);
       report(index.unread);
     },
   };

@@ -6,7 +6,8 @@ import HomeFilterPager from "../utility/HomeFilterPager";
 import MotionPanel from "../utility/MotionPanel";
 import { AnimatePresence } from "framer-motion";
 import { animateInteraction, motionAllowed } from "../lib/motion";
-import { lazy, Suspense, startTransition, useState, useLayoutEffect, useEffect, useRef, useCallback, useMemo, memo } from "react";
+import PrivateConversation from "../utility/MlsRoom";
+import { useState, useLayoutEffect, useEffect, useRef, useCallback, useMemo, memo } from "react";
 import useMlsDirectory, { requireMls } from "../lib/useMlsDirectory";
 import { listenForMlsUpdates } from "../lib/mlsDelivery";
 import PropTypes from "prop-types";
@@ -95,8 +96,10 @@ const deletedPlaceholder = (message, deletedByUserId = message.deletedByUserId, 
 });
 
 const MlsRoom = requireMls || import.meta.env.MODE === "mls-stage"
-  ? lazy(() => import("../utility/MlsRoom")) : null;
+  ? PrivateConversation : null;
 const protectedRoom = room => room.protocol === "matrix" || room.protocol === "mls";
+const selectableChat = room => !room.kicked && (!protectedRoom(room) ||
+  (room.protocol === "mls" && room.source === room.name && room.encryptedRoom));
 const isDirectRoom = (room) =>
   Boolean(
     room?.isDirect ||
@@ -197,7 +200,7 @@ const ConversationRow = memo(function ConversationRow({ room, preview, selected,
             <span className="min-w-0 flex-1 truncate text-[0.8125rem] leading-5 text-ink-600/80 dark:text-neutral-400">
               {room.protocol === "mls" && preview ? subtitle : import.meta.env.MODE === "mls-stage"
                 ? protectedRoom(room) ? (room.protocol === "mls" ? "Private · MLS staging" : "Private · Unavailable") : "Legacy · " + (subtitle || "Server-readable")
-                : requireMls && (room.isPrivate || room.isDirect) ? room.protocol === "mls" ? "Private chat" : subtitle || "Private chat" : subtitle}
+                : subtitle || (requireMls && (room.isPrivate || room.isDirect) ? "\u00a0" : "")}
             </span>
             {(room.pinned || room.muted) && (
               <span className="inline-flex shrink-0 items-center gap-1 text-ink-500 dark:text-neutral-400">
@@ -2924,48 +2927,59 @@ function Chat({
     }
   };
 
-  const clearHistory = () => {
+  const deleteHomeChat = async room => {
+    if (!selectableChat(room) || !ordinaryChat(chatAccess.current.locked,room.name))
+      throw new Error("Chat unavailable");
+    const clearSource = async () => {
+      const store = await localDbRef.current;
+      if (await store?.hasPendingInRoom(room.name))
+        throw Object.assign(new Error("Send or retry pending messages before deleting this chat."), {code:"pending_messages"});
+      if (!mountedRef.current || !ordinaryChat(chatAccess.current.locked,room.name)) throw new Error("Chat unavailable");
+      await apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/delete-for-me`, {method:"POST", token});
+    };
+    const entry = mls.directory?.rows.find(item => item.source === room.name);
+    if (entry || room.encryptedRoom) {
+      if (!matchesSource(room,entry) || !canShowMls(entry) || (room.encryptedRoom && room.encryptedRoom !== entry.name))
+        throw new Error("Chat changed");
+      await mls.directory.runtime.room(entry.name).deleteForMe(clearSource);
+    } else {
+      if (requireMls && (room.isPrivate || room.isDirect) && !mls.directory?.authorized)
+        throw new Error("Waiting for private chats");
+      await clearSource();
+    }
+    if (!mountedRef.current) return;
+    historyCacheRef.current.delete(room.name);
+    removeLocalHistory(room.name);
+    storageCacheRef.current.files = null;
+    storageCacheRef.current.revision++;
+    setHistoryRevision(value => value + 1);
+    setRoomPreviews(previous => {
+      const next = { ...previous };
+      delete next[room.name];
+      return next;
+    });
+    setRooms(previous => previous.map(item => item.name === room.name
+      ? { ...item, preview:null, unreadCount:0, pinned:false, historyCleared:true }
+      : item));
+    if (roomRef.current === room.name) leaveRoom();
+  };
+
+  const clearHistory = async () => {
     const room = clearHistoryTarget;
     if (!room?.name || deletingChatForMe) return;
     setDeletingChatForMe(true);
-
-    apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/delete-for-me`, {
-      method: "POST",
-      token,
-    })
-      .then(() => {
-        historyCacheRef.current.delete(room.name);
-        removeLocalHistory(room.name);
-        storageCacheRef.current.files = null;
-        storageCacheRef.current.revision++;
-        setRoomPreviews((previous) => {
-          const next = { ...previous };
-          delete next[room.name];
-          return next;
-        });
-        setRooms((previous) =>
-          previous.map((item) =>
-            item.name === room.name
-              ? {
-                  ...item,
-                  preview: null,
-                  unreadCount: 0,
-                  pinned: false,
-                  historyCleared: true,
-                }
-              : item,
-          ),
-        );
-        if (roomRef.current === room.name) leaveRoom();
-        setClearHistoryTarget(null);
-      })
-      .catch((error) => notify.fail(error, "Couldn't delete this chat."))
-      .finally(() => setDeletingChatForMe(false));
+    try {
+      await deleteHomeChat(room);
+      setClearHistoryTarget(null);
+    } catch (error) {
+      if (error.code === "pending_messages") notify.warning(error.message);
+      else notify.fail(error, "Couldn't delete this chat. Check your connection and retry.");
+    } finally { setDeletingChatForMe(false); }
   };
 
   const beginHomeLongPress = (room, event) => {
     if (event.button !== 0) return;
-    if (room.kicked || protectedRoom(room)) {
+    if (!selectableChat(room)) {
       homeLongPress.current.fired = false;
       return;
     }
@@ -2995,10 +3009,10 @@ function Chat({
         homeLongPress.current.fired = false;
         return;
       }
-      if (protectedRoom(room)) {
+      if (protectedRoom(room) && (!selectedHomeChatSet.size || !selectableChat(room))) {
         const entry = mls.directory?.rows.find(item => item.name === (room.encryptedRoom || room.name));
         if (MlsRoom && !selectedHomeChatSet.size && entry)
-          navigateScreen("forward", () => startTransition(() => setMlsEntry(entry)));
+          navigateScreen("forward", () => setMlsEntry(entry));
         return;
       }
       if (!selectedHomeChatSet.size) return navigateScreen("forward", () => joinRoom(room));
@@ -3011,7 +3025,7 @@ function Chat({
     context(room, event) {
       event.preventDefault();
       endHomeLongPress();
-      if (room.kicked || protectedRoom(room)) return;
+      if (!selectableChat(room)) return;
       homeLongPress.current.fired = true;
       setSelectedHomeChatNames((previous) => previous.includes(room.name) ? previous : [...previous, room.name]);
     },
@@ -3036,9 +3050,6 @@ function Chat({
       document.removeEventListener("click", closeOnOutsideClick, true);
     };
   }, [selectedHomeChatNames.length]);
-  useEffect(() => {
-    setSelectedHomeChatNames((previous) => previous.filter((name) => rooms.some((room) => room.name === name && !room.kicked && !room.historyCleared)));
-  }, [rooms]);
 
   const requireConnection = () => {
     if (socket.connected) return true;
@@ -3357,9 +3368,14 @@ function Chat({
     ...profiles,
     [String(user?.id)]: user,
   };
-  const selectedHomeChats = selectedHomeChatNames
-    .map((name) => rooms.find((room) => room.name === name))
-    .filter(Boolean);
+  useEffect(() => {
+    if (!selectedHomeChatNames.length) return;
+    const visible = new Set(sortedHomeRooms.filter(selectableChat).map(room => room.name));
+    const next = selectedHomeChatNames.filter(name => visible.has(name));
+    if (next.length !== selectedHomeChatNames.length) setSelectedHomeChatNames(next);
+  }, [sortedHomeRooms, selectedHomeChatNames]);
+  const selectedHomeChats = selectedHomeChatNames.length
+    ? sortedHomeRooms.filter(room => selectedHomeChatSet.has(room.name) && selectableChat(room)) : [];
   const selectedChatsPinned = selectedHomeChats.length > 0 && selectedHomeChats.every((room) => room.pinned);
   const selectedChatsMuted = selectedHomeChats.length > 0 && selectedHomeChats.every((room) => room.muted);
   const selectedChatsPinPending = selectedHomeChats.some((room) => chatPreferences.pending.has(JSON.stringify([room.name, "pinned"])));
@@ -3374,6 +3390,7 @@ function Chat({
     onPin: () => Promise.all(selectedHomeChats.map((room) => updateChatPreference(room, "pinned", !selectedChatsPinned))),
     onMute: () => Promise.all(selectedHomeChats.map((room) => updateChatPreference(room, "muted", !selectedChatsMuted))),
     onDelete: async () => {
+      if (!selectedHomeChats.length || deletingChatForMe) return;
       if (selectedHomeChats.length === 1) {
         const [room] = selectedHomeChats;
         setSelectedHomeChatNames([]);
@@ -3382,23 +3399,25 @@ function Chat({
       }
       const approved = await confirm({
         title: `Delete ${selectedHomeChats.length} chats?`,
-        description: "These conversations will be removed from your list. Other people keep their messages.",
+        description: "Remove these chats from Home and clear their history here? You stay in groups. Other people keep their messages.",
         confirmLabel: "Delete chats",
       });
       if (!approved) return;
-      const results = await Promise.allSettled(selectedHomeChats.map((room) => apiFetch(`/api/rooms/${encodeURIComponent(room.name)}/delete-for-me`, { method: "POST", token })));
-      const deletedNames = new Set(results.flatMap((result, index) => result.status === "fulfilled" ? [selectedHomeChats[index].name] : []));
-      for (const roomName of deletedNames) {
-        historyCacheRef.current.delete(roomName);
-        removeLocalHistory(roomName);
-      }
-      storageCacheRef.current.files = null;
-      storageCacheRef.current.revision++;
-      setRoomPreviews((previous) => Object.fromEntries(Object.entries(previous).filter(([name]) => !deletedNames.has(name))));
-      setRooms((previous) => previous.map((room) => deletedNames.has(room.name) ? { ...room, preview: null, unreadCount: 0, pinned: false, historyCleared: true } : room));
-      if (results.some((result) => result.status === "rejected")) notify.warning(`${deletedNames.size} of ${selectedHomeChats.length} chats deleted. Some couldn't be removed.`);
-      else notify.success(`${deletedNames.size} chats deleted.`);
       setSelectedHomeChatNames([]);
+      setDeletingChatForMe(true);
+      let deleted = 0;
+      let pending = false;
+      try {
+        for (const room of selectedHomeChats) {
+          if (!mountedRef.current) break;
+          try { await deleteHomeChat(room); deleted++; }
+          catch (error) { pending ||= error.code === "pending_messages"; }
+        }
+        if (deleted !== selectedHomeChats.length)
+          notify.warning(`${deleted} of ${selectedHomeChats.length} chats deleted. ` +
+            (pending ? "Chats with unsent messages were kept." : "Try again for the remaining chats."));
+        else notify.success(`${deleted} chats deleted.`);
+      } finally { setDeletingChatForMe(false); }
     },
   };
 
@@ -3421,7 +3440,6 @@ function Chat({
     room => isDirectRoom(room) && String(room.peerId) === String(viewProfileId),
   ));
   if (MlsRoom && canShowMls(activeMlsEntry) && !viewProfileId && !privateRoomPage) return (
-    <Suspense fallback={<div className="h-app grid place-items-center dark:bg-coal dark:text-white">Opening private room…</div>}>
       <MlsRoom key={activeMlsEntry.name} directory={mls.directory} entry={activeMlsEntry} profiles={allProfiles}
         source={linkedRoom}
         activity={requireMls && linkedRoom && <RoomActivity key={encryptedSource} currentRoom={encryptedSource}
@@ -3438,7 +3456,6 @@ function Chat({
           enterRoom(linkedRoom.name,true);
         }) : undefined}
         onBack={() => navigateScreen("back", () => setMlsEntry(null))} />
-    </Suspense>
   );
   if (currentRoom && !chatAuthorized(locks, currentRoom))
     return <button className="h-app w-full" onClick={leaveRoom}>Return to chats</button>;
@@ -3849,8 +3866,8 @@ function Chat({
                   (room) =>
                     room.isDirect &&
                     !room.kicked &&
-                    String(room.peerId) === String(person.id) &&
-                    !room.historyCleared,
+                    !room.peerDeleted &&
+                    String(room.peerId) === String(person.id),
                 );
                 if (existing) joinRoom(existing);
                 else {
@@ -4039,15 +4056,14 @@ function Chat({
                             setFilterActionId("");
                             homePagerRef.current?.goTo(id);
                           }}
-                          className={`relative inline-flex min-h-9 max-w-[160px] flex-none items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors duration-[230ms] sm:px-4 sm:text-[0.8125rem] ${
+                          className={`relative inline-flex min-h-9 max-w-[160px] flex-none items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold sm:px-4 sm:text-[0.8125rem] ${
                             selected
-                              ? "border-transparent bg-transparent text-iris-700 dark:text-iris-300"
+                              ? "border-iris-500 bg-iris-500/10 text-iris-700 dark:text-iris-300"
                               : "border-fog-200 bg-white text-ink-600 hover:border-iris-300 dark:border-white/10 dark:bg-coal-raised dark:text-neutral-300"
                           }`}
                         >
-                          {selected && <span data-active-pill aria-hidden="true" className="pointer-events-none absolute -inset-px z-[1] origin-left rounded-full border border-iris-500 bg-iris-500/10" />}
-                          <span className="relative z-[2] truncate">{label}</span>
-                          <CountBadge count={unread} className="relative z-[2] grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[0.625rem] font-bold text-ink-950" />
+                          <span className="truncate">{label}</span>
+                          <CountBadge count={unread} className="grid h-4 min-w-4 place-items-center rounded-full bg-iris-600 px-1 text-[0.625rem] font-bold text-ink-950" />
                         </button>
                       );
                     })}
@@ -4087,7 +4103,7 @@ function Chat({
 
                   </div>
                 </div>
-                <HomeFilterPager ref={homePagerRef} filterBarRef={filterBarRef} filters={pagerFilters} active={homeFilter} onChange={setHomeFilter}
+                <HomeFilterPager ref={homePagerRef} filters={pagerFilters} active={homeFilter} onChange={setHomeFilter}
                   disabled={Boolean(selectedHomeChatNames.length || filterActionId || homeSearchOpen)}
                   scrollPositions={filterScrollPositions}
                   onDragStart={() => {
@@ -4535,12 +4551,12 @@ function Chat({
               Delete this chat?
             </h2>
             <p className="mt-2 text-sm leading-6 text-ink-600 dark:text-neutral-300">
-              Delete{" "}
+              Remove{" "}
               <span className="font-semibold text-ink-800 dark:text-white">
                 {chatTitle(clearHistoryTarget)}
               </span>{" "}
-              for you? Others keep their messages. New messages bring the chat
-              back.
+              from Home and clear its history on this device? Others keep their messages.
+              {!clearHistoryTarget.isDirect && " You’ll stay in the group."} Search by name to reopen it, or wait for a new message.
             </p>
             <div className="mt-6 flex items-center justify-end gap-3">
               <button

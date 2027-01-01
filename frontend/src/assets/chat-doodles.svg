@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320" fill="none" stroke="#808080" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" opacity=".12">
+  <defs>
+    <path id="spark" d="M0-8Q1-1 7 0Q1 1 0 8Q-1 1-7 0Q-1-1 0-8Z"/>
+    <path id="loop" d="M0 0a2 2 0 1 1-4 0a2 2 0 1 1 4 0"/>
+    <path id="heart" d="M0 10C-22-3-6-16 0-7C6-16 22-3 0 10Z"/>
+  </defs>
+  <g transform="translate(37 36) rotate(-15)">
+    <path d="M-15-13H11Q19-13 19-5V4Q19 12 11 12H-3L-13 20L-12 12H-15Q-21 12-21 5V-6Q-21-13-15-13Z"/>
+    <circle cx="-9" r="1"/><circle r="1"/><circle cx="9" r="1"/>
+  </g>
+  <use href="#spark" x="88" y="17"/><use href="#loop" x="69" y="72"/>
+  <g transform="translate(144 41) rotate(20)">
+    <path d="M-20 5L0-22L20 5Z M-14 6Q-19 18 0 18Q19 18 14 6M0 6V-20M-10 22H10"/>
+  </g>
+  <use href="#heart" transform="translate(212 27) rotate(22)"/>
+  <use href="#loop" x="247" y="51"/>
+  <g transform="translate(286 42) rotate(14)">
+    <rect x="-18" y="-10" width="36" height="24" rx="5"/>
+    <path d="M-9-10L-6-15H6L9-10M10-4H13"/><circle cy="2" r="7"/>
+  </g>
+  <path d="M6 105Q20 93 25 104T42 102M19 112Q29 119 34 111"/>
+  <g transform="translate(99 98) rotate(-22)">
+    <path d="M-22-4L19-17L6 20L-2 6L-10 11L-10 1ZM-10 1L19-17L-2 6"/>
+  </g>
+  <use href="#spark" x="151" y="104"/>
+  <g transform="translate(196 92) rotate(-12)">
+    <path d="M-14-6Q-12-11-15-19L-5-14Q0-16 5-14L15-19Q12-11 14-6C24 17-24 17-14-6ZM-7-3V0M7-3V0M-2 3Q0 6 2 3M-11 3L-20 2M11 3L20 2"/>
+  </g>
+  <path d="M260 90L269 110Q260 106 259 114T269 110M260 90L278 80L287 100Q278 96 277 104T287 100M263 96L281 86"/>
+  <use href="#loop" x="310" y="124"/>
+  <g transform="translate(50 164) rotate(16)">
+    <path d="M-17-3H13Q12 16-1 16Q-15 16-17-3ZM13-1Q27-4 20 5Q17 9 10 8M-17 20H13M-8-10C-14-15-4-15-8-21M2-10C-4-15 6-15 2-21"/>
+  </g>
+  <use href="#heart" transform="translate(108 167) rotate(-24) scale(.8)"/>
+  <g transform="translate(163 156)">
+    <circle r="11"/><path d="M0-22V-16M0 16V22M-22 0H-16M16 0H22M11 11L15 15M-11-11L-15-15M11-11L15-15M-11 11L-15 15"/>
+  </g>
+  <use href="#loop" x="203" y="183"/>
+  <g transform="translate(243 156) rotate(-15)">
+    <rect x="-17" y="-11" width="34" height="22" rx="4"/>
+    <path d="M-15-9L0 3L15-9M-15 9L-5 0M15 9L5 0"/>
+  </g>
+  <use href="#spark" x="295" y="181"/>
+  <use href="#loop" x="16" y="198"/>
+  <use href="#spark" x="63" y="224"/>
+  <g transform="translate(127 218) rotate(32)">
+    <path d="M-8 10Q-15-7 0-24Q15-7 8 10ZM-10-1L-17 7V15L-8 10M10-1L17 7V15L8 10M-4 15L0 24L4 15"/>
+    <circle cy="-5" r="4"/>
+  </g>
+  <path d="M189 218A15 15 0 1 0 207 236Q187 238 189 218Z"/>
+  <use href="#spark" x="204" y="219"/>
+  <g transform="translate(263 221) rotate(14)">
+    <path d="M-16 4V-1A16 16 0 0 1 16-1V4"/>
+    <rect x="-17" y="0" width="8" height="14" rx="3"/><rect x="9" y="0" width="8" height="14" rx="3"/>
+  </g>
+  <g transform="translate(34 272) rotate(-12)">
+    <circle r="16"/><path d="M-6-6V-3M6-6V-3M-8 3Q0 14 8 3"/>
+  </g>
+  <use href="#loop" x="76" y="297"/>
+  <path d="M92 277C106 253 122 291 136 268M111 282Q125 290 132 280"/>
+  <use href="#spark" x="163" y="298"/>
+  <g transform="translate(224 281) rotate(-14)">
+    <path d="M-16 9C-30 6-24-10-13-7C-9-24 11-19 12-7C26-12 31 8 15 9ZM-11 14L-14 19M1 14L-2 19M13 14L10 19"/>
+  </g>
+  <use href="#heart" transform="translate(294 278) rotate(24)"/>
+</svg>

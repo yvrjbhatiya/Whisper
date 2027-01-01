@@ -57,14 +57,19 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
     next.rows = next.rows.filter(row => !locked.has(row.name) && !locked.has(row.source));
     const signature = JSON.stringify(next);
     if (signature !== key) {
+      const previousDevices = new Map(directory?.session === next.session ?
+        directory?.rows.map(row => [row.name,row.roster.device]) : []);
+      const retained = new Set(next.rows.filter(row => previousDevices.get(row.name) === row.roster.device).map(row=>row.name));
+      const keep = previous => Object.fromEntries(Object.entries(previous).filter(([id])=>retained.has(id)));
       directory?.runtime.end(false);
-      setCounts({});
-      setLabels?.({});
+      setCounts(keep);
+      setLabels?.(keep);
       key = signature;
       next.events = new EventTarget();
       next.runtime = createRuntime(next, (room, count, label) => {
         if (directory !== next) return;
-        if (label !== undefined) setLabels?.(previous => previous[room]?.text === label?.text &&
+        if (label !== undefined) setLabels?.(previous => Object.hasOwn(previous,room) &&
+          previous[room]?.hiddenFromHome === label?.hiddenFromHome && previous[room]?.text === label?.text &&
           previous[room]?.timestamp === label?.timestamp ? previous : {...previous,[room]:label});
         else setCounts(previous => previous[room] === count ? previous : {...previous, [room]:count});
       }, () => { if (directory === next) invalidate(); });
@@ -83,6 +88,7 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
     const recovering = directory.authorized === false && authorized;
     directory.authorized = authorized;
     if (authorized) directory.runtime.resume().catch(() => {});
+    else directory.runtime.resumeOffline?.();
     if (authorized && Array.isArray(raw.pendingSetup)) {
       for (const name of raw.pendingSetup) directory.runtime.room(name)?.setup?.();
     }

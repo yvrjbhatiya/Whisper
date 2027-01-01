@@ -179,6 +179,9 @@ export async function openRepository(adapter, account, proposedGeneration) {
     pendingByStatus(status, limit = 100) {
       return list({ kind: "pending", tag: status, limit });
     },
+    async hasPendingInRoom(room) {
+      return (await list({ kind: "pending", scope: room, limit: 1 })).length > 0;
+    },
     removePending(room, clientId) {
       return apply({ deletes: [key("pending", clientId, room)] });
     },

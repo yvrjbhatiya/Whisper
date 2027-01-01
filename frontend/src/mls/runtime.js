@@ -176,10 +176,8 @@ function runtime(directory,report,deny,token,entry) {
       if (directory.authorized) client.online();
       const saved = await client.restore();
       signal.throwIfAborted();
-      if (saved) {
-        await client.local(timeline.unread);
-        client.wake();
-      }
+      await client.local(timeline.unread);
+      if (saved) client.wake();
       return {client,timeline,saved};
     }).catch(error => {
       if (!signal.aborted) {
@@ -299,7 +297,9 @@ function runtime(directory,report,deny,token,entry) {
     },
     pause,
     resumeOffline() {
-      if (current && !ended && ["opening","offline"].includes(snapshot.state)) void display();
+      if (ended) return;
+      if (current && ["opening","offline"].includes(snapshot.state)) void display();
+      else if (!fixture && !opening && !document.hidden) return connect();
     },
     async resume() {
       if (ended || !entry) return;
@@ -414,7 +414,7 @@ function runtime(directory,report,deny,token,entry) {
         const mode = document ? "document" : command.kind === "voice" ? "voice" : command.kind === "sticker" ? "sticker" : "media";
         const sealed = await client.seal(file,mode);
         if (session !== client || !canSend()) return false;
-        const action = {type:"media",version:1,text:command.text?.trim() || file.name,
+        const action = {type:"media",version:1,text:command.text?.trim() || file.name,caption:command.text?.trim() || undefined,
           media:sealed.media,file:sealed.file,reply,forwarded};
         arrival(id);
         await client.send(JSON.stringify(action),id,sealed.upload);
@@ -431,7 +431,7 @@ function runtime(directory,report,deny,token,entry) {
       if (initial) arrival(id);
       if (initial) patch({rows:snapshot.rows.concat({_id:id,clientMessageId:id,userId:me,user:"You",
         text:action.type === "sticker" ? "Sticker" : action.text,stickerId:action.stickerId,
-        giphyCredit:action.giphyCredit,timestamp:Date.now(),pendingState:"pending",forwarded:action.forwarded,
+        giphyCredit:action.giphyCredit,caption:action.caption,timestamp:Date.now(),pendingState:"pending",forwarded:action.forwarded,
         replyTo:action.reply && {id:action.reply}})});
       try {
         await session.send(JSON.stringify({...action,version:1}),id);
@@ -447,6 +447,16 @@ function runtime(directory,report,deny,token,entry) {
     async hide(id) {
       const link = await opening;
       await link.client.local(db => link.timeline.hide(db,id));
+    },
+    async deleteForMe(clearSource) {
+      const link = await connect();
+      await link.client.local(async db => {
+        if (current || ended || session !== link.client || !directory.authorized)
+          throw new Error("Chat unavailable");
+        await link.timeline.deleteForMe(db,clearSource);
+        latestHint = undefined;
+        patch({rows:[],older:-1,unread:0});
+      });
     },
     retry() {
       if (snapshot.state === "ready") session?.wake();

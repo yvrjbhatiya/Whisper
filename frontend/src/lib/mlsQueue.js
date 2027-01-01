@@ -58,6 +58,9 @@ export async function openMlsQueue(prefix, roomId) {
   }
   return {
     read, commit,
+    clearTimeline: index => commit([index], ["row", "page", "unsupported", "received"].map(
+      prefix => IDBKeyRange.bound(":" + prefix + ":", ":" + prefix + ";", false, true)
+    )),
     async load() {
       const ranges = [IDBKeyRange.upperBound(":",true), IDBKeyRange.lowerBound(";")];
       const ids = await Promise.all(ranges.map(range => transaction("readonly", store => store.getAllKeys(range))));

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useReducedMotion } from "framer-motion";
-import { FiInfo, FiPause } from "react-icons/fi";
+import useGifPlayback from "./useGifPlayback";
 import { creditFor, loadGif, requestGifs } from "../lib/giphy";
 import darkLogo from "../assets/giphy-Dark.png";
 import lightLogo from "../assets/giphy-Light.png";
@@ -20,8 +19,8 @@ const subscribe = callback => {
 function usePrivacy(account) {
   const id = "whisper:giphy:" + account;
   const mode = useSyncExternalStore(subscribe, () => {
-    try { return localStorage.getItem(id) || memory.get(id) || "off"; }
-    catch { return memory.get(id) || "off"; }
+    try { return localStorage.getItem(id) || memory.get(id) || "auto"; }
+    catch { return memory.get(id) || "auto"; }
   });
   return [mode, value => {
     try { localStorage.setItem(id, value); }
@@ -48,17 +47,19 @@ export function GifPrivacy({ account, compact = false }) {
   </div>;
 }
 
-function GifImage({ url, alt, media }) {
+function useGifSource(url, chat = false) {
+  const [blob,setBlob] = useState(null);
   const element = useRef(null);
   const [status, setStatus] = useState("loading");
   useEffect(() => {
+    if (!url) return;
     const el = element.current;
     let controller, objectUrl, visible = false;
     const clear = () => {
       controller?.abort();
       controller = null;
-      if (media) media.current = null;
-      el.removeAttribute("src");
+      if (chat) setBlob(null);
+      else el.removeAttribute("src");
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = null;
     };
@@ -70,16 +71,16 @@ function GifImage({ url, alt, media }) {
       setStatus("loading");
       loadGif(url, signal).then(blob => {
         if (signal.aborted) return;
-        if (media) media.current = blob;
+        if (chat) { setBlob(blob); setStatus(""); return; }
         objectUrl = URL.createObjectURL(blob);
         el.src = objectUrl;
       }).catch(error => {
-        if (!signal.aborted) setStatus(error.message === "limit" ? "Rate limited" : "GIF unavailable");
+        if (!signal.aborted) { controller = null; setStatus(error.message === "limit" ? "Rate limited" : "GIF unavailable"); }
       });
     };
     const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
     const reconnect = () => {
-      if (!objectUrl) { clear(); sync(); }
+      if (!controller) { clear(); sync(); }
     };
     observer.observe(el);
     document.addEventListener("visibilitychange", sync);
@@ -90,7 +91,12 @@ function GifImage({ url, alt, media }) {
       window.removeEventListener("online", reconnect);
       clear();
     };
-  }, [url,media]);
+  }, [url,chat]);
+  return {element,blob,status,setStatus};
+}
+
+function GifImage({url,alt}) {
+  const {element,status,setStatus} = useGifSource(url);
   return <>
     <img ref={element} alt={alt} draggable="false" decoding="async" onLoad={() => setStatus("")}
       onError={() => setStatus("GIF unavailable")}
@@ -99,53 +105,41 @@ function GifImage({ url, alt, media }) {
   </>;
 }
 
-function CreatorCredit({ credit, overlay = false }) {
-  const [expanded,setExpanded] = useState(false);
-  if (!credit) return null;
-  return <button type="button" aria-label={"GIF credit: " + credit} aria-expanded={expanded}
-    onClick={event => { event.stopPropagation(); setExpanded(!expanded); }}
-    onBlur={() => setExpanded(false)}
-    onKeyDown={event => { if (event.key === "Escape") setExpanded(false); }}
-    className={"absolute bottom-0 right-0 z-10 flex min-h-7 min-w-7 items-center justify-center p-1 " +
-      (expanded ? "inset-x-0 rounded-md bg-black/80 text-[11px] text-white [overflow-wrap:anywhere]" : "")}>
-    {expanded ? credit : <FiInfo aria-hidden="true" size={16} className={overlay ? "rounded-full bg-black/60 text-white" : ""}/>}
-  </button>;
+function CreatorCredit({ credit }) {
+  return credit ? <span title={credit} className="min-w-0 truncate text-[10px] font-normal leading-tight">{credit}</span> : null;
 }
 
 export function Attribution({ credit }) {
-  return <span className={`relative flex min-h-6 shrink-0 items-center justify-center gap-1 text-ink-700 dark:text-neutral-200 ${credit ? "pr-7" : ""}`}>
+  return <span className="flex min-h-6 shrink-0 items-center justify-center gap-2 text-ink-700 dark:text-neutral-200">
     <img alt="Powered By GIPHY" src={lightLogo} className="w-24 max-w-full dark:hidden" />
     <img alt="Powered By GIPHY" src={darkLogo} className="hidden w-24 max-w-full dark:block" />
-    {credit && <CreatorCredit credit={credit}/>}
+    <CreatorCredit credit={credit}/>
   </span>;
 }
 
 export function GifMessage({ row, account, timestamp, onPreview }) {
-  const media = useRef(null);
   const [mode] = usePrivacy(account);
-  const reduced = useReducedMotion();
-  const [allowed, setAllowed] = useState("");
-  const [notice, setNotice] = useState(false);
-  const play = mode !== "off" && (allowed === row.text || (!allowed && mode === "auto" && !reduced));
-  return <div className="w-[min(56vw,240px)] max-w-full">
-    {notice && mode === "off" ? <GifPrivacy account={account} compact /> : <div className="relative">
-      <button type="button" data-reply-swipe="true" className="relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-xl text-sm font-semibold"
-        aria-label={play ? "Open GIF preview" : "Load GIF"} onClick={event => {
-          if (mode === "off") setNotice(true);
-          else if (!play) setAllowed(row.text);
-          else if (media.current) onPreview(media.current,event.currentTarget);
-        }}>
-        {play ? <GifImage key={row.text} url={row.text} alt="GIF" media={media} /> : "▶ GIF"}
-      </button>
-      {play && <button type="button" aria-label="Stop GIF" onClick={() => setAllowed("stop")}
-        className="absolute bottom-0 left-0 grid h-10 w-10 place-items-center text-white">
-        <FiPause size={23} className="rounded-full bg-black/55 p-1" />
-      </button>}
+  const [manual,setManual] = useState(false);
+  const load = mode === "auto" || (manual && mode === "manual");
+  const {element,blob,status} = useGifSource(load ? row.text : "",true);
+  const canvas = useRef(null);
+  useGifPlayback(blob,canvas);
+  const credit = load && creditFor(row.giphyCredit);
+  return <div className="relative w-[min(60vw,256px)] max-w-full overflow-hidden rounded-2xl">
+    <button ref={element} type="button" data-reply-swipe="true"
+      className="relative grid min-h-20 w-full place-items-center text-sm font-semibold"
+      aria-label={load ? "Open GIF preview" : "Load GIF"} disabled={mode === "off"} onClick={event => {
+        if (!load) setManual(true);
+        else if (blob) onPreview(blob,event.currentTarget);
+      }}>
+      {load ? <><canvas ref={canvas} aria-label="GIF" width="240" height="180" className="block h-auto max-h-[340px] w-full object-contain"/>
+        {status && status !== "loading" && <span className="absolute text-xs">{status}</span>}</> :
+        mode === "off" ? "GIFs disabled in Storage" : "▶ GIF"}
+    </button>
+    {(credit || timestamp) && <div className="message-visual-overlay items-end gap-1 text-white">
+      {credit && <CreatorCredit credit={credit} />}
+      {timestamp && <span className="ml-auto flex shrink-0">{timestamp}</span>}
     </div>}
-    <div className="flex flex-wrap items-center justify-between gap-x-1">
-      {play && <div className="w-32"><Attribution credit={creditFor(row.giphyCredit)} /></div>}
-      <div className="message-emoji-pill ml-auto w-fit">{timestamp}</div>
-    </div>
   </div>;
 }
 
@@ -170,7 +164,9 @@ function GifGrid({ items, pending, choose }) {
         className="absolute inset-0 grid h-full w-full place-items-center" onClick={() => choose(item, index)}>
         <GifImage url={item.preview} alt={item.title} />
       </button>
-      <CreatorCredit credit={item.credit}/>
+      {item.credit && <span className="pointer-events-none absolute inset-x-0 bottom-0 flex bg-gradient-to-t from-black/65 px-1 pb-1 pt-2 text-white">
+        <CreatorCredit credit={item.credit}/>
+      </span>}
     </div> : <span key={index} style={{ gridRowEnd: "span 14" }}>GIF unavailable</span>)}
   </div>;
 }

@@ -17,7 +17,7 @@ import Avatar from "./Avatar";
 import { apiFetch } from "../lib/api";
 import { newOperationId } from "../lib/outbox";
 import { pickerFile } from "../lib/pickerMedia";
-import { messageLabel } from "../lib/messageLabel";
+import { captionable, mediaCaption, messageLabel } from "../lib/messageLabel";
 import { isGiphyMedia } from "../lib/giphy";
 import { readPickerHistory, recordPickerHistory, sentEmojiIds } from "../lib/pickerHistory";
 
@@ -175,6 +175,10 @@ function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji =
   const confirm = useConfirm();
   const mobileMultiline = Capacitor.isNativePlatform() || (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches);
   const [message, setMessage] = useState(privateDraft);
+  const captionEdit = privateMedia && captionable(editing);
+  const editValue = captionEdit ? mediaCaption(editing) : editing?.text;
+  const removingCaption = captionEdit && Boolean(editValue);
+  const beforeEdit = useRef(null);
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [slide, setSlide] = useState(0);
@@ -337,12 +341,18 @@ function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji =
     };
   }, [cameraEdit, hasImagePreview]);
 
-  useEffect(() => {
-    if (!editing) return;
-    setMessage(editing.text);
+  useLayoutEffect(() => {
+    if (!editing) {
+      if (beforeEdit.current !== null) setMessage(beforeEdit.current);
+      beforeEdit.current = null;
+      return;
+    }
+    beforeEdit.current ??= message;
+    setMessage(editValue);
     const frame = requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
-  }, [editing]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing,editValue]);
 
   useEffect(() => {
     const generationRef = recordingGenerationRef;
@@ -621,16 +631,16 @@ function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji =
   };
 
   const sendText = async (text, edit) => {
-    if (!text || sendInProgressRef.current) return;
+    if ((!text && !(edit && removingCaption)) || sendInProgressRef.current) return;
     const room = roomRef.current;
     const draft = message;
     sendInProgressRef.current = true;
     try {
       const saved = edit
-        ? text === edit.text || await onSubmitEdit(edit, text)
+        ? text === editValue || await onSubmitEdit(edit, text)
         : await onSendMessage(text, replying);
       if (!saved || roomRef.current !== room) return;
-      if (edit && text === edit.text) return resetEditing();
+      if (edit && text === editValue) return resetEditing();
       if (!edit) remember("emoji", sentEmojiIds(text));
       setMessage((current) => current === draft ? "" : current);
       setMention(null);
@@ -908,7 +918,7 @@ function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji =
           <MotionPanel className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
             {editing ? <>
               <FiEdit2 size={14} className="shrink-0" />
-              <span className="flex-1 truncate text-sm font-medium">Editing message</span>
+              <span className="flex-1 truncate text-sm font-medium">{captionEdit ? "Editing caption" : "Editing message"}</span>
               <button
                 type="button"
                 onMouseDown={keepFocus}
@@ -985,7 +995,7 @@ function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji =
                       send();
                     }
                   }}
-                  placeholder={editing ? "Edit your message…" : "Message"}
+                  placeholder={captionEdit ? "Add a caption" : editing ? "Edit your message…" : "Message"}
                   aria-label="Message"
                   className="scrollbar-hidden block max-h-[140px] min-h-[40px] min-w-0 flex-1 resize-none select-text overflow-y-auto bg-transparent px-1.5 py-2.5 text-[1rem] leading-5 text-ink-900 outline-none placeholder:text-ink-500 dark:text-neutral-100 dark:placeholder:text-neutral-400"
                 />
@@ -1004,7 +1014,7 @@ function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji =
           <button
             type="button"
             data-alternate={Boolean(hasText || editing)}
-            disabled={Boolean((textOnly || editing) && !hasText)}
+            disabled={Boolean((textOnly || editing) && !hasText && !removingCaption)}
             onMouseDown={keepFocus}
             onClick={hasText || editing ? send : undefined}
             onPointerDown={hasText || editing ? undefined : onMicDown}

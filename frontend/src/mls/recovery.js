@@ -11,8 +11,8 @@ export async function collectHistory(db,lock = fn => fn()) {
   for (let page = 0; page < 100; page++) {
     const {rows,older} = await lock(() => historyPage(db,cursor));
     entries.unshift(...rows.filter(row => !row.pendingState && !row.deleted && !row.hidden)
-      .map(({userId,timestamp,text,privateFile,media,stickerId}) => {
-        const entry = {userId,timestamp,text};
+      .map(({userId,timestamp,text,privateFile,media,stickerId,caption}) => {
+        const entry = {userId,timestamp,text,caption};
         if (stickerId) entry.stickerId = stickerId;
         if (privateFile) {
           entry.privateFile = privateFile;
@@ -61,6 +61,7 @@ export async function openSnapshot(account,room,code,archive) {
         !value.entries.every(row => typeof row.userId === "string" && Number.isSafeInteger(row.timestamp) &&
           typeof row.text === "string")) throw invalid();
     for (const row of value.entries) {
+      if (row.caption !== undefined && (typeof row.caption !== "string" || row.caption.length > 2000)) throw invalid();
       if (row.stickerId !== undefined && (!validStickerId(row.stickerId) || row.privateFile)) throw invalid();
       if (row.privateFile && (value.version !== 2 || typeof row.media?.name !== "string" ||
           !Number.isSafeInteger(row.media.info?.size) || row.media.info.size < 1 ||

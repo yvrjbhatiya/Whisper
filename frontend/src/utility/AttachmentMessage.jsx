@@ -41,7 +41,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
     if (timeline && !(attachment.width > 0 && attachment.height > 0) && width > 0 && height > 0 && (dimensions.width !== width || dimensions.height !== height)) setAspect({ id: attachment.id, width, height });
   };
   const automatic = mine || attachment.mimeType === "image/gif";
-  const overlay = imageOverlay && <span className={attachment.mimeType === "image/gif" ? "message-emoji-pill" : "message-visual-overlay"}>{imageOverlay}</span>;
+  const overlay = imageOverlay && <span className="message-visual-overlay">{imageOverlay}</span>;
   const readingPoster = video || (timeline && !image);
   const placeholder = useRef(null);
   const requested = image && (requestedId === String(attachment.id) || (visible && (automatic || smallPreview)));

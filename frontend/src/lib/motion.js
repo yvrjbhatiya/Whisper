@@ -23,10 +23,11 @@ export function pullDistance(drag, event) {
   return Math.max(0, event.clientY - drag.y);
 }
 
-export function shouldDismiss(drag, event) {
+export function shouldDismiss(drag, event, direction = 1) {
   if (event.type !== "pointerup" || event.pointerId !== drag.id) return false;
-  const distance = pullDistance(drag, event);
-  const speed = event.timeStamp - drag.time < 90 ? drag.speed : 0;
+  pullDistance(drag, event);
+  const distance = direction * (event.clientY - drag.y);
+  const speed = event.timeStamp - drag.time < 90 ? direction * drag.speed : 0;
   return distance > Math.abs(event.clientX - drag.x) * 1.2 && speed > -.45 &&
     (distance >= Math.min(90, Math.max(42, drag.height * .24)) || (distance > 20 && speed >= .55));
 }

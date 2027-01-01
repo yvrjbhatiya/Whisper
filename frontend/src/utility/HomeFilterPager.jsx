@@ -4,27 +4,6 @@ import { motionAllowed, motionTiming, springOffsets } from "../lib/motion";
 
 const translate = (fraction) => `translate3d(${fraction * 100}%, 0, 0)`;
 
-function measurePill(bar, positions) {
-  const node = bar?.querySelector("[data-active-pill]");
-  const origin = node?.parentElement;
-  if (!origin?.offsetWidth) return null;
-  const slots = [...bar.querySelectorAll("[data-filter-id]")]
-    .filter(tab => Object.hasOwn(positions, tab.dataset.filterId))
-    .map(tab => ({
-      slot: positions[tab.dataset.filterId], x: tab.offsetLeft - origin.offsetLeft,
-      y: tab.offsetTop - origin.offsetTop, width: tab.offsetWidth / origin.offsetWidth,
-    })).sort((a, b) => a.slot - b.slot);
-  if (!slots.length) return null;
-  const transform = offset => {
-    const to = slots.find(tab => tab.slot >= -offset) ?? slots.at(-1);
-    const from = slots[slots.indexOf(to) - 1] ?? to;
-    const t = from === to ? 1 : Math.min(1, (-offset - from.slot) / (to.slot - from.slot));
-    const mix = key => from[key] + (to[key] - from[key]) * t;
-    return `translate3d(${mix("x")}px,${mix("y")}px,0) scaleX(${mix("width")})`;
-  };
-  return { node, transform };
-}
-
 function FilterPage({ id, active, offset, scrollPositions, renderPage }) {
   const ref = useRef(null);
   const initialScroll = useRef(scrollPositions.get(id) || 0);
@@ -50,9 +29,8 @@ function FilterPage({ id, active, offset, scrollPositions, renderPage }) {
 }
 
 const HomeFilterPager = forwardRef(function HomeFilterPager({
-  filters, filterBarRef, active, disabled, onChange, onDragStart, scrollPositions, renderPage,
+  filters, active, disabled, onChange, onDragStart, scrollPositions, renderPage,
 }, ref) {
-  const indicator = useRef(null);
   const viewport = useRef(null);
   const track = useRef(null);
   const gesture = useRef(null);
@@ -62,38 +40,33 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
 
   useLayoutEffect(() => {
     const node = track.current;
-    indicator.current = stage && measurePill(filterBarRef?.current, stage.positions);
-    const pill = indicator.current;
     if (!stage) {
       node.style.transform = "";
       return undefined;
     }
     node.style.transform = translate(gesture.current?.offset ?? stage.offset);
-    if (pill) pill.node.style.transform = pill.transform(gesture.current?.offset ?? stage.offset);
-    const reset = () => { if (pill) pill.node.style.transform = ""; };
-    if (!stage.target) return reset;
+    if (!stage.target) return;
     if (!filters.includes(stage.target)) {
       setStage(null);
-      return reset;
+      return;
     }
     const end = translate(-stage.positions[stage.target]);
     if (!motionAllowed() || !node.animate) {
       node.style.transform = end;
       onChange(stage.target);
       setStage(null);
-      return reset;
+      return;
     }
     const offsets = springOffsets(stage.offset, -stage.positions[stage.target], stage.velocity);
     const options = { duration: motionTiming.snap, easing: "linear", fill: "forwards" };
     const run = node.animate(offsets.map(offset => ({ transform: translate(offset) })), options);
-    const slide = pill?.node.animate(offsets.map(offset => ({ transform: pill.transform(offset) })), options);
     run.onfinish = () => {
       node.style.transform = end;
       onChange(stage.target);
       setStage(null);
     };
-    return () => { run.cancel(); slide?.cancel(); reset(); };
-  }, [stage, filters, filterBarRef, onChange]);
+    return () => run.cancel();
+  }, [stage, filters, onChange]);
 
   useLayoutEffect(() => {
     if (!disabled) return;
@@ -183,8 +156,6 @@ const HomeFilterPager = forwardRef(function HomeFilterPager({
       drag.x = event.clientX;
     }
     drag.offset = motionAllowed() ? swipeOffset(event.clientX - drag.startX, drag.width, drag.index > 0, drag.index < filters.length - 1) : 0;
-    const pill = indicator.current;
-    if (pill) pill.node.style.transform = pill.transform(drag.offset);
     const transform = translate(drag.offset);
     if (track.current.style.transform !== transform) track.current.style.transform = transform;
   };

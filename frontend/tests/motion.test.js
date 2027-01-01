@@ -27,6 +27,11 @@ test("sheets distinguish flicks, cancellations, stale velocity and reversals", (
   const point = (clientY, timeStamp, type = "pointerup", clientX = 0) =>
     ({ pointerId: 1, clientX, clientY, timeStamp, type });
   const start = () => pullStart(point(0, 0), 300);
+  assert.equal(shouldDismiss(start(), point(-34, 20), -1), true);
+  assert.equal(shouldDismiss(start(), point(-34, 220), -1), false);
+  assert.equal(shouldDismiss(start(), point(-85, 320), -1), true);
+  assert.equal(shouldDismiss(start(), point(-85, 40, "pointercancel"), -1), false);
+  assert.equal(shouldDismiss(start(), point(-85, 40, "pointerup", 100), -1), false);
   assert.equal(shouldDismiss(start(), point(34, 20)), true);
   assert.equal(shouldDismiss(start(), point(34, 220)), false);
   assert.equal(shouldDismiss(start(), point(85, 320)), true);

@@ -24,6 +24,7 @@ import { EncryptionNotice } from "./EncryptionRow";
 import VoiceMessage from "./VoiceMessage";
 import AttachmentMessage from "./AttachmentMessage";
 import MessageText from "./MessageText";
+import { captionable, mediaCaption, messageLabel } from "../lib/messageLabel";
 import { isGiphyMedia } from "../lib/giphy";
 import { GifMessage } from "./Giphy";
 import { GifPreview } from "./PrivatePreview";
@@ -215,9 +216,9 @@ function Messages({
     const message = selectedMessages.length === 1 ? selectedMessages[0] : null;
     const mine = message && (message.userId ? String(message.userId) === String(userId) : message.user === user);
     const hasFile = Boolean(message?.attachment?.id || message?.voice?.id || message?.stickerId || message?.media?.kind === "m.sticker");
-    onSelectionChange?.({ count: selectedMessages.length, canEdit: Boolean(mine && !hasFile), hasCaption: Boolean(hasFile && message.text), canReply: selectedMessages.length === 1, canStar: true, allMine: selectedMessages.every((item) => item.userId ? String(item.userId) === String(userId) : item.user === user) });
+    onSelectionChange?.({ count: selectedMessages.length, canEdit: Boolean(mine && (!hasFile || (privateActions && captionable(message)))), captionable:privateActions && captionable(message), hasCaption: Boolean(hasFile && message.text), canReply: selectedMessages.length === 1, canStar: true, allMine: selectedMessages.every((item) => item.userId ? String(item.userId) === String(userId) : item.user === user) });
     return undefined;
-  }, [selectedMessages, onSelectionChange, userId, user]);
+  }, [selectedMessages, onSelectionChange, userId, user, privateActions]);
 
   useEffect(() => {
     if (!selectionActionsRef) return undefined;
@@ -229,14 +230,14 @@ function Messages({
       const target = targets[0];
       if (action === "reply" && targets.length === 1) onReply?.(target);
       if (action === "copy") {
-        const body = targets.map((item) => `[${formatTime(item.timestamp)}] ${item.user || "Unknown"}: ${item.text || (item.attachment?.name ? `📎 ${item.attachment.name}` : item.voice?.id ? "🎤 Voice message" : "")}`).join("\n");
+        const body = targets.map((item) => `[${formatTime(item.timestamp)}] ${item.user || "Unknown"}: ${(privateActions && captionable(item) ? mediaCaption(item) || messageLabel(item) || item.media?.name : item.text) || (item.attachment?.name ? `📎 ${item.attachment.name}` : item.voice?.id ? "🎤 Voice message" : "")}`).join("\n");
         onCopy?.({ text: body });
       }
       if (action === "copyCaption" && target.text && targets.length === 1) onCopy?.(target, true);
       if (action === "forward") onForwardMessage?.(targets);
       if (action === "edit" && targets.length === 1) {
         const mine = target.userId ? String(target.userId) === String(userId) : target.user === user;
-        if (mine && !target.attachment?.id && !target.voice?.id && !target.stickerId && target.media?.kind !== "m.sticker") onStartEdit?.(target);
+        if (mine && ((privateActions && captionable(target)) || (!target.attachment?.id && !target.voice?.id && !target.stickerId && target.media?.kind !== "m.sticker"))) onStartEdit?.(target);
       }
       if (action === "delete") setDeleteTarget(targets.length === 1 ? target : { bulk: true, messages: targets });
       setSelectedMessageIds([]);
@@ -244,7 +245,7 @@ function Messages({
     };
     selectionActionsRef.current = perform;
     return () => { if (selectionActionsRef.current === perform) selectionActionsRef.current = null; };
-  }, [selectedMessageIds, messages, userId, user, onReply, onCopy, onForwardMessage, onStartEdit, selectionActionsRef]);
+  }, [selectedMessageIds, messages, userId, user, onReply, onCopy, onForwardMessage, onStartEdit, selectionActionsRef, privateActions]);
   const reactionStorageKey = `whisperRecentReactions:${userId || "guest"}`;
   const reactions = [
     ...recentReactions,
@@ -699,7 +700,7 @@ function Messages({
               const privateMedia = msg.privateFile && msg.media;
               const privateVisual = Boolean(privateMedia?.info?.thumbnail_file);
               const privateAudio = privateMedia?.kind === "m.audio" && !msg.pendingState;
-              const caption = privateMedia && msg.text !== privateMedia.name ? msg.text : "";
+              const caption = mediaCaption(msg);
               const quickForward = !msg.deleted && !msg.pendingState && onForwardMessage && (msg.attachment?.id || privateVisual || privateMedia?.kind === "m.file" || /https?:\/\//i.test(msg.text || ""));
               const attachment = msg.attachment?.id ? msg.attachment : null;
               const visualMedia = /^(image|video)\//.test(attachment?.mimeType || "");
@@ -799,7 +800,7 @@ function Messages({
                     }}
                     className={`motion-selection group flex w-full items-start gap-1.5 ${
                       mine ? "justify-end" : "justify-start"
-                    } ${selectedMessageIds.includes(String(msg._id)) ? "bg-iris-500/20 dark:bg-iris-500/20" : ""} ${startsDay ? "" : groupedWithPrev ? "message-row--grouped" : "message-row--spaced"}`}
+                    } ${selectedMessageIds.includes(String(msg._id)) ? "message-row--selected" : ""} ${startsDay ? "" : groupedWithPrev ? "message-row--grouped" : "message-row--spaced"}`}
                   >
                     {hasGroupAvatar && (
                       <div className="w-[28px] shrink-0">
@@ -935,15 +936,19 @@ function Messages({
                               <div className="grid aspect-square w-[min(38vw,148px)] place-items-center">
                                 <StickerArt key={msg.stickerId} id={msg.stickerId} />
                               </div>
-                              <div className="message-emoji-pill">{timestamp}</div>
+                              {!caption && <div className="message-emoji-pill">{timestamp}</div>}
+                              {caption && <MessageBody timestamp={timestamp}><MessageText text={caption} mine={mine} highlight={search}/></MessageBody>}
                             </div>
                           ) : giphy ? (
-                            <GifMessage key={msg.text} row={msg} account={userId} timestamp={timestamp} onPreview={openGif}/>
+                            <>
+                              <GifMessage key={msg.text} row={msg} account={userId} timestamp={caption ? null : timestamp} onPreview={openGif}/>
+                              {caption && <MessageBody timestamp={timestamp}><MessageText text={caption} mine={mine} highlight={search}/></MessageBody>}
+                            </>
                           ) : (privateTextOnly || privateActions) && msg.privateFile ? (
                             <>
                               {privateAttachment?.({row:msg,downloading,mine,avatar:profile?.avatar,onPlaybackChange:onVoicePlayback,onGifPreview:openGif,
-                                timestamp:privateAudio || (privateVisual && !caption) ? timestamp : null})}
-                              {caption && <MessageBody timestamp={privateVisual ? timestamp : null}>
+                                timestamp:(privateAudio || privateVisual) && !caption ? timestamp : null})}
+                              {caption && <MessageBody timestamp={privateVisual || privateAudio ? timestamp : null}>
                                 <MessageText text={caption} mine={mine} highlight={search} />
                               </MessageBody>}
                               {!privateVisual && !privateAudio && <div className="message-file-footer">{timestamp}</div>}

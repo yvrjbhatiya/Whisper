@@ -430,7 +430,7 @@ try {
     const { checkStickers } = await import("./stickers.mjs");
     await checkStickers({a,b,c,server,marker,send,ready,button,checkStore});
   } else if (process.argv.includes("--giphy")) {
-    await checkGiphy(a,b,marker);
+    await checkGiphy(a,b,marker,accounts[0].user.id);
   } else {
     const observeMotion = !android && process.argv.includes("--motion");
     if (observeMotion) for (const page of [a,b]) await page.evaluate(() => {

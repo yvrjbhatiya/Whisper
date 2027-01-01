@@ -21,11 +21,24 @@ test("private row combines counts and keeps original identity and local encrypte
 
 test("groups remain pinned and addressable in custom filters even when older history was cleared", () => {
   const group = {name:"g",isPrivate:true,icon:"xx",pinned:true,historyCleared:true,unreadCount:5};
-  const rows = conversationRows([source,group],{},[entry,{name:"mls:g",source:"g",isDirect:false,protocol:"mls"}]);
+  const rows = conversationRows([source,group],{},[entry,{name:"mls:g",source:"g",isDirect:false,protocol:"mls"}],{},{"mls:g":null});
   assert.deepEqual(rows.map(r=>r.name),["g","dm"]);
   assert.equal(rows[0].unreadCount,0);
   assert.equal(rows[0].icon,"xx");
   assert.equal(rows[0].encryptedRoom,"mls:g");
+});
+
+test("deleted chats stay off Home during restore and return on reopen or a new message", () => {
+  for (const direct of [true,false]) {
+    const room = {...source,isDirect:direct,isPrivate:true,historyCleared:true};
+    const rows = labels => conversationRows([room],{},[{...entry,isDirect:direct}],{},labels);
+    assert.equal(rows({}).length,0);
+    assert.equal(rows({[entry.name]:{hiddenFromHome:true}}).length,0);
+    assert.equal(rows({[entry.name]:null})[0].unreadCount,0);
+    const returned = rows({[entry.name]:{text:"New",timestamp:100}});
+    assert.equal(returned.length,1);
+    assert.equal(returned[0].securePreview.text,"New");
+  }
 });
 
 test("matching titles or an inconsistent peer do not combine unrelated histories", () => {

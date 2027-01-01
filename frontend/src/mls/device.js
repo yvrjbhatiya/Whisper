@@ -227,9 +227,9 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     }
   }
 
-  async function load() {
+  async function load(record) {
     try {
-      const saved = await db.read(":state");
+      const saved = record ?? await db.read(":state");
       if (!saved || saved.admin !== admin) throw new Error("Unlinked device or group owner changed");
       const ctx = context(saved.pins);
       const state = decodeState(saved.state);
@@ -573,8 +573,9 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       },
       async restore() {
         return locked(async () => {
-          if (!await db.read(":state")) return false;
-          const {saved} = await load();
+          const record = await db.read(":state");
+          if (!record) return false;
+          const {saved} = await load(record);
           await publishWelcome(saved);
           rotationPending = Boolean(saved.rotation);
           trust = saved.trust || {};

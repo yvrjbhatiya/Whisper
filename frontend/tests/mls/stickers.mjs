@@ -93,6 +93,15 @@ export async function checkStickers({a,b,c,server,marker,send,ready,button,check
   await a.context().setOffline(false);
   await sticker(b,"Sprout Cool").waitFor();
   if (c) await sticker(c,"Sprout Cool").waitFor();
+  await sticker(a,"Sprout Cool").locator("xpath=ancestor::*[@data-message-bubble][1]").press("Space");
+  await button(a,"Edit caption");
+  const caption = a.getByPlaceholder("Add a caption");
+  assert.equal(await caption.inputValue(),"");
+  await caption.fill(marker + " caption");
+  await button(a,"Save edit");
+  await b.getByText(marker + " caption",{exact:true}).waitFor();
+  await sticker(b,"Sprout Cool").waitFor();
+  console.log("PASS encrypted sticker caption after offline restart");
   await open(a);
   await button(a,"Emoji pack");
   await button(a,"Send 😀 sticker");

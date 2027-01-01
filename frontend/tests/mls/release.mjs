@@ -23,6 +23,22 @@ try {
   process.env.WHISPER_MLS_MODE="required";
   assert.equal(await policy.initialize(db),"required");
   const ids = users.map(u=>u.user.id);
+  const controller = backend("./controllers/roomController");
+  const User = backend("./models/User");
+  async function deleteForMe(chat) {
+    const params = {roomName:chat.roomName};
+    await controller.deleteChatForMe({app,params,user:await User.findById(ids[1])},
+      {json:result=>assert.equal(result.success,true)});
+    const [mine] = await controller.readRooms(await User.findById(ids[1]),[chat.roomName]);
+    const [peer] = await controller.readRooms(await User.findById(ids[0]),[chat.roomName]);
+    assert.equal(mine.name,chat.roomName);
+    assert.equal(mine.historyCleared,true);
+    assert.equal(peer.historyCleared,false);
+    if (chat.isDirect) {
+      assert.equal(String(mine.peerId),ids[0]);
+      assert.equal((await Room.findById(chat._id)).requestStatus,"accepted");
+    } else assert.deepEqual(mine.memberIds,ids);
+  }
   const chats = await Room.create([2,3].map(count=>({roomName:"synthetic-"+count,owner:ids[0],
     isPrivate:true,isDirect:count===2,members:ids.slice(0,count)})));
   assert.equal(backend("./services/roomPermissions").canSendToRoom(chats[0],ids[0]),false);
@@ -130,6 +146,8 @@ try {
   const group=await Room.create({roomName:"synthetic-auto-group",owner:ids[0],members:ids,isPrivate:true,isDirect:false});
   for(const [i,user] of users.entries()) user.dir=await (await call(i,"directory")).json();
   await exerciseClient({users,room:"mls:"+group._id,url:"http://127.0.0.1:"+server.address().port,db,marker});
+  await deleteForMe(group);
+  console.log("PASS per-user group deletion retains group membership and search entry");
   if (process.argv.includes("--browser")) {
     const {exerciseBrowser}=await import("./releaseBrowser.mjs");
     const {userRoom}=backend("./config/socketRooms");
@@ -151,7 +169,7 @@ try {
       const directory=await (await call(1,"directory")).json();
       assert.ok(directory.pendingSetup.includes("mls:"+chat._id));
     };
-    await exerciseBrowser({users,room:"mls:"+chat._id,url:"http://127.0.0.1:"+server.address().port,db,accept});
+    await exerciseBrowser({users,room:"mls:"+chat._id,url:"http://127.0.0.1:"+server.address().port,db,accept,clearSource:()=>deleteForMe(chat)});
   }
   for(const collection of ["mls_rooms","mls_events","mls_setup","mls_media"]){
     const records=await db.collection(collection).find({},{promoteBuffers:true}).toArray();

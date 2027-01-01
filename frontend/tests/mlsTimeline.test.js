@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mediaCaption } from "../src/lib/messageLabel.js";
+import { matchesMessage } from "../src/lib/timelineView.js";
 import { randomUUID } from "node:crypto";
 import { privateTimeline, historyPage, withReceipts } from "../src/lib/mlsTimeline.js";
 import { collectHistory, createSnapshot, openSnapshot } from "../src/mls/recovery.js";
@@ -18,7 +20,13 @@ function fixture() {
   const storage = new Map();
   const updates = [];
   const counts = [];
+  const labels = [];
   const db = {
+    load:() => [],
+    clearTimeline(index) {
+      for (const key of storage.keys()) if (/^:(row|page):/.test(key)) storage.delete(key);
+      db.save(index);
+    },
     read:id => structuredClone(storage.get(id)),
     save:item => storage.set(item.id,structuredClone(item)),
     commit(items,remove = []) {
@@ -28,7 +36,7 @@ function fixture() {
     finish:id => storage.delete(id),
   };
   const timeline = privateTimeline({me:"me",peerName:"Peer",current:() => false,
-    report:count => counts.push(count),update:row => updates.push(row)});
+    report:count => counts.push(count),preview:label => labels.push(label),update:row => updates.push(row)});
   const prepare = (sender,action,id) => timeline.prepare(db,JSON.stringify({...action,version:1}),id,sender);
   const apply = async (sender,action,id=randomUUID()) => {
     const tx = await prepare(sender,action,id);
@@ -36,8 +44,41 @@ function fixture() {
     tx.publish();
     return id;
   };
-  return {db,timeline,prepare,apply,updates,counts};
+  return {db,timeline,prepare,apply,updates,counts,labels};
 }
+
+test("delete for me clears all pages, preserves session and blocks stale edits and replies", async () => {
+  const {db,apply,timeline,labels,counts,updates} = fixture();
+  db.save({id:":state",cursor:"unchanged"});
+  const first = await apply("peer",{type:"text",text:"first"});
+  for (let i=0;i<84;i++) await apply("peer",{type:"text",text:"older"});
+  await assert.rejects(timeline.deleteForMe(db,async()=>{throw new Error("Offline");}));
+  assert.equal((await collectHistory(db)).length,85);
+  await timeline.deleteForMe(db,async()=>{});
+  await timeline.unread(db);
+  assert.equal(labels.at(-1).hiddenFromHome,true);
+  assert.equal(counts.at(-1),0);
+  assert.deepEqual((await historyPage(db)).rows,[]);
+  assert.deepEqual(await collectHistory(db),[]);
+  assert.equal(db.read(":state").cursor,"unchanged");
+  assert.equal(db.read(":row:"+first),undefined);
+  await apply("peer",{type:"edit",target:first,text:"must not reappear"});
+  assert.equal(labels.at(-1).hiddenFromHome,true);
+  await apply("peer",{type:"text",reply:first,text:"new"});
+  assert.equal(updates.at(-1).replyTo.text,"Quoted message unavailable");
+  assert.equal(labels.at(-1).text,"new");
+  assert.equal(counts.at(-1),1);
+  assert.equal((await historyPage(db)).rows.length,1);
+});
+
+test("unsent messages block deletion before any remote change", async () => {
+  const {db,apply,timeline} = fixture();
+  await apply("me",{type:"text",text:"pending"});
+  let requested = false;
+  await assert.rejects(timeline.deleteForMe(db,()=>{requested=true;}),{code:"pending_messages"});
+  assert.equal(requested,false);
+  assert.equal((await historyPage(db)).rows[0].text,"pending");
+});
 
 test("MLS sticker ID survives pending, confirmation, reaction, reply and deletion without a file or draft mutation",async () => {
   const {db,apply,updates,timeline} = fixture();
@@ -168,6 +209,39 @@ test("MLS file metadata is authenticated, documents stay files and acknowledgeme
   await assert.rejects(apply("peer",{...action,file:{...file,id:"../file"}}));
   await assert.rejects(apply("peer",{...action,media:{...media,kind:"m.video"}}));
   await assert.rejects(apply("peer",{...action,media:{...media,info:{...media.info,size:4*1024*1024}}}));
+});
+
+test("media caption edits preserve the original, survive reload, respect ownership and support clearing", async () => {
+  const {apply,db,timeline,updates} = fixture();
+  const url = "https://media1.giphy.com/media/Gif123/giphy.gif";
+  const attachments = [["m.image","image/png"],["m.video","video/mp4"],["m.audio","audio/webm"],
+    ["m.file","application/pdf"],["m.image","image/gif"],["m.sticker","image/webp"]];
+  for (const action of [
+    {type:"text",text:url,giphyCredit:"@artist"}, {type:"sticker",stickerId:"mochi.love"},
+    ...attachments.map(([kind,mimetype])=>({type:"media",text:"source",
+      file:{id:randomUUID(),v:"v2",key:{k:"fixture"},iv:"iv",hashes:{sha256:"digest"}},
+      media:{name:"source",kind,info:{size:30,mimetype}}})),
+  ]) {
+    const target = await apply("me",action);
+    await timeline.confirm(db,target);
+    const original = updates.at(-1);
+    assert.equal(mediaCaption(original),"");
+    await apply("peer",{type:"caption",target,text:"wrong"});
+    assert.equal(updates.at(-1),original);
+    await apply("me",{type:"caption",target,text:"sunset"});
+    const result = (await historyPage(db)).rows.find(item=>item._id===target);
+    assert.equal(mediaCaption(result),"sunset");
+    assert.ok(matchesMessage(result,"sunset"));
+    assert.deepEqual(result.privateFile,original.privateFile);
+    assert.equal(result.media?.name,original.media?.name);
+    assert.equal(result.stickerId,original.stickerId);
+    if (!original.media) assert.equal(result.text,original.text);
+    assert.equal(result.giphyCredit,original.giphyCredit);
+    await apply("me",{type:"caption",target,text:""});
+    assert.equal(mediaCaption(updates.at(-1)),"");
+    await apply("me",{type:"delete",target});
+    assert.equal(updates.at(-1).caption,undefined);
+  }
 });
 
 test("MLS stale outbox items survive a membership change without blocking the new epoch", async () => {

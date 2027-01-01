@@ -18,6 +18,13 @@ html[data-navigation]::view-transition-new(whisper-screen) {
   mix-blend-mode: normal;
 }
 html[data-navigation="back"] { --screen-offset: -12px; }
+@supports not (view-transition-name: whisper-screen) {
+  @media (prefers-reduced-motion: no-preference) {
+    html:not([data-motion-paused]) .private-chat-screen {
+      animation: screen-enter var(--motion-screen, 220ms) var(--motion-easeOut, ease-out);
+    }
+  }
+}
 @keyframes screen-enter {
   from { opacity: .72; transform: translateX(var(--screen-offset, 12px)); }
 }
@@ -474,6 +481,12 @@ input, textarea, [contenteditable="true"] {
 .conversation-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 68px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-filter-id] {
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  }
 }
 
 .home-filter-pager {

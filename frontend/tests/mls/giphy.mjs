@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-export async function checkGiphy(a, b, marker) {
+export async function checkGiphy(a, b, marker, owner) {
   const media = "https://media2.giphy.com/media/v1.abc_DEF/Gif123/giphy.gif?cid=abc&rid=giphy.gif&ct=g&test=" + marker;
   const thumbnail = "https://media1.giphy.com/media/Gif123/200w.gif?rid=thumb&ct=g";
   const image = await readFile("src/assets/reactions/hello.gif");
@@ -30,15 +30,14 @@ export async function checkGiphy(a, b, marker) {
   const click = (page, name) => page.getByRole("button", { name, exact: true }).first().click();
   await click(a, "Insert emoji");
   await click(a, "GIF");
-  await a.getByText("Allow GIPHY", {exact:true}).waitFor();
-  assert.equal(calls.length + loads.length, 0);
-  await click(a, "Allow GIPHY");
+  assert.equal(await a.getByText("Allow GIPHY", {exact:true}).count(),0);
   await a.getByText("Load more", {exact:true}).waitFor();
-  assert.equal(await a.getByText("@artist",{exact:true}).count(),0);
-  await click(a,"GIF credit: @artist");
   await a.getByText("@artist",{exact:true}).waitFor();
-  await click(a,"GIF credit: @artist");
+  assert.equal(await a.getByRole("button",{name:/GIF credit/}).count(),0);
   assert.deepEqual(calls, [{ path:"/v1/gifs/trending", q:null, offset:0, key:"fixture-only" }]);
+  await click(a,"😂 Haha");
+  await a.getByText("Load more", {exact:true}).waitFor();
+  assert.equal(calls.at(-1).q,"😂");
   const field = a.getByRole("textbox", {name:"Search GIFs", exact:true});
   assert.equal(await field.count(),0);
   assert.equal(await a.getByText("Choose GIFs").count(),0);
@@ -46,8 +45,7 @@ export async function checkGiphy(a, b, marker) {
   await field.fill("h");
   await field.fill("Hi & 😀");
   await a.waitForFunction(() => document.querySelector('[aria-label="Send GIF Hello"]'));
-  assert.equal(calls.length,2);
-  assert.equal(calls[1].q,"Hi & 😀");
+  assert.deepEqual(calls.filter(c=>c.q).map(c=>c.q),["😂","Hi & 😀"]);
   await click(a, "Load more");
   await a.getByRole("button",{name:"Send GIF Second"}).waitFor();
   assert.equal(calls.at(-1).offset,1);
@@ -60,27 +58,54 @@ export async function checkGiphy(a, b, marker) {
   await field.fill("hello");
   await a.context().setOffline(false);
   await click(a,"Send GIF Hello");
-  await b.getByRole("button",{name:"Load GIF", exact:true}).waitFor();
+  await b.getByRole("button",{name:"Open GIF preview", exact:true}).waitFor();
   assert.equal(await b.getByText(media).count(),0);
-  await a.waitForFunction(() => document.querySelector('[aria-label="Open GIF preview"] img')?.naturalWidth > 0);
+  const drawn = () => {
+    const frame = document.querySelector('[aria-label="Open GIF preview"] canvas');
+    return frame && (frame.style.background || frame.getContext("2d").getImageData(0,0,frame.width,frame.height).data.some(Boolean));
+  };
+  await a.waitForFunction(drawn);
   await click(a,"Open GIF preview");
   const sent = a.getByRole("dialog",{name:"GIF preview"});
   await sent.getByText("You",{exact:true}).waitFor();
   await a.keyboard.press("Escape");
   await sent.waitFor({state:"detached"});
-  assert.ok(loads.every(([page]) => page === "a"));
   assert.equal(await field.count(),0);
-  await click(b,"Load GIF");
-  await click(b,"Allow GIPHY");
-  await b.waitForFunction(() => document.querySelector('[aria-label="Open GIF preview"] img')?.naturalWidth > 0);
+  await b.waitForFunction(drawn);
+  const bubble = a.locator("[data-message-bubble]").filter({has:a.locator('canvas[aria-label="GIF"]')}).first();
+  const compose = a.locator('textarea[aria-label="Message"]');
+  await compose.fill("Unsent draft");
+  const height = (await bubble.boundingBox()).height;
+  await bubble.press("Space");
+  await a.locator(".message-row--selected").waitFor();
+  assert.equal((await bubble.boundingBox()).height,height);
+  assert.match(await a.locator(".message-row--selected").evaluate(el=>getComputedStyle(el).boxShadow),/1px/);
+  await click(a,"Edit caption");
+  assert.equal(await compose.inputValue(),"");
+  await compose.fill(marker+" caption");
+  await click(a,"Save edit");
+  await b.getByText(marker+" caption",{exact:true}).waitFor();
+  assert.equal(await compose.inputValue(),"Unsent draft");
+  await bubble.press("Space");
+  await click(a,"Edit caption");
+  assert.equal(await compose.inputValue(),marker+" caption");
+  await compose.fill("");
+  await click(a,"Save edit");
+  await b.getByText(marker+" caption",{exact:true}).waitFor({state:"detached"});
+  await compose.fill("");
+  await b.waitForFunction(drawn);
+  console.log("PASS encrypted caption edit, clear, draft restoration and stable selection spacing");
   assert.ok(loads.some(([page,url]) => page === "b" && url === media));
-  assert.equal(await b.getByText("@artist",{exact:true}).count(),0);
-  await click(b,"GIF credit: @artist");
   await b.getByText("@artist",{exact:true}).waitFor();
+  assert.equal(await b.getByRole("button",{name:/GIF credit|Pause GIF/}).count(),0);
+  assert.equal(await bubble.getByAltText("Powered By GIPHY").count(),0);
+  assert.equal(await bubble.locator(".message-visual-overlay .message-metadata").count(),1);
   const viewer = b.getByRole("dialog",{name:"GIF preview"});
   const before = loads.length;
   await click(b,"Open GIF preview");
-  await viewer.locator('img[alt="GIF"]').evaluate(img => img.decode());
+  await viewer.locator('canvas[aria-label="GIF"]').waitFor();
+  await viewer.getByRole("button",{name:"Pause GIF"}).click();
+  await viewer.getByRole("button",{name:"Resume GIF"}).click();
   assert.equal(loads.length,before);
   assert.equal(await viewer.getByRole("button",{name:"Save GIF"}).count(),0);
   await click(b,"More reactions");
@@ -102,14 +127,15 @@ export async function checkGiphy(a, b, marker) {
   await click(b,"Forward GIF");
   await b.getByText("Forward GIF to this verified chat?").waitFor();
   await click(b,"Forward");
-  await a.getByRole("button",{name:"Stop GIF",exact:true}).nth(1).waitFor();
-  await click(b,"Stop GIF");
-  await b.getByRole("button",{name:"Load GIF",exact:true}).first().waitFor();
-  await a.evaluate(() => {
-    const key = Object.keys(localStorage).find(k => k.startsWith("whisper:giphy:"));
+  for (const page of [a,b]) {
+    await page.getByRole("button",{name:"Open GIF preview",exact:true}).nth(1).waitFor();
+    assert.equal(await page.getByRole("button",{name:"Pause GIF"}).count(),0);
+  }
+  await a.evaluate(account => {
+    const key = "whisper:giphy:" + account;
     localStorage.setItem(key,"manual");
     window.dispatchEvent(new Event("whisper:gif-privacy"));
-  });
+  },owner);
   await a.getByRole("button",{name:"Load GIF",exact:true}).nth(1).waitFor();
   if (!await a.getByRole("button",{name:"Stickers",exact:true}).isVisible()) await click(a,"Insert emoji");
   await click(a,"Stickers");
@@ -131,5 +157,5 @@ export async function checkGiphy(a, b, marker) {
   if (await b.getByLabel("Close selection").isVisible()) await click(b,"Close selection");
   await click(b,"Back to chats");
   await b.locator("[data-room]").filter({hasText:"GIF"}).first().waitFor();
-  console.log("PASS GIPHY consent, trending, debounce, pagination, offline/empty/429, MLS send, private receiving, unchanged media URL, fullscreen without refetch, back, reactions, reply, forward and chat list");
+  console.log("PASS GIPHY autoplay and pause/resume, trending, debounce, pagination, offline/empty/429, MLS send, private receiving, unchanged media URL, fullscreen without refetch, back, reactions, reply, forward and chat list");
 }

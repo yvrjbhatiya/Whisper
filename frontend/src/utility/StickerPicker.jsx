@@ -9,6 +9,14 @@ categories.splice(2,0,importantDays);
 
 const filters = [["👋","Hi"],["😂","Haha"],["❤️","Love"],["😭","Sad"],["😮","Wow"],["🥳","Party"],["😎","Cool"],["👍","OK"]];
 
+export function ReactionFilters({ value, onChange }) {
+  return <div className="flex shrink-0 gap-1.5 overflow-x-auto overscroll-x-contain px-2 py-1 scrollbar-hidden">
+    {filters.map(([emoji,label]) => <button type="button" key={label} aria-pressed={value === emoji}
+      className="min-h-8 shrink-0 rounded-full border border-ink-400/20 bg-black/5 px-3 text-sm aria-pressed:bg-iris-500/20 dark:bg-black/25"
+      onClick={() => onChange(value === emoji ? "" : emoji)}>{emoji} {label}</button>)}
+  </div>;
+}
+
 export default function StickerPicker({ query, recentIds, send }) {
   const [pack, setPack] = useState("all");
   const [filter, setFilter] = useState("");
@@ -46,11 +54,7 @@ export default function StickerPicker({ query, recentIds, send }) {
   </button>;
   return <div className="sticker-picker flex min-h-0 flex-1 flex-col">
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-1 scrollbar-hidden" key={query + ":" + pack}>
-      {!query.trim() && <div className="flex gap-1.5 overflow-x-auto px-1 py-1 scrollbar-hidden">
-        {filters.map(([emoji,label]) => <button type="button" key={label} aria-pressed={filter === emoji}
-          className="min-h-8 shrink-0 rounded-full border border-ink-400/20 bg-black/5 px-3 text-sm aria-pressed:bg-iris-500/20 dark:bg-black/25"
-          onClick={() => setFilter(filter === emoji ? "" : emoji)}>{emoji} {label}</button>)}
-      </div>}
+      {!query.trim() && <ReactionFilters value={filter} onChange={setFilter} />}
       {term ? results.length ? <div className={grid}>{results.map(tile)}</div> :
         <p role="status" className="p-3 text-center text-sm">No stickers found.</p> : <>
         {(pack === "recent" || (pack === "all" && recent.length > 0)) && <section aria-label="Recent stickers">

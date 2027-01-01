@@ -72,6 +72,39 @@ async function exerciseOverlay(browser, url, navigation) {
   const timeline = page.locator(".message-timeline");
   assert.ok(await timeline.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 3));
   assert.equal(await page.locator(".motion-latest").getAttribute("data-visible"), "false");
+  const grip = slot.locator(".composer-grip");
+  const pullPicker = async (distance, cancel = false) => {
+    const rect = await grip.boundingBox();
+    const touch = await page.context().newCDPSession(page);
+    const point = dy => [{x:rect.x + rect.width/2,y:rect.y + rect.height/2 + dy}];
+    const initial = await space();
+    await touch.send("Input.dispatchTouchEvent", {type:"touchStart",touchPoints:point(0)});
+    for (let i = 1; i <= 4; i++) {
+      await touch.send("Input.dispatchTouchEvent", {type:"touchMove",touchPoints:point(distance*i/4)});
+    }
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.ok(Math.abs(await space() - (initial - distance)) < 2, "handle follows finger");
+    await touch.send("Input.dispatchTouchEvent", {type:cancel ? "touchCancel" : "touchEnd",touchPoints:[]});
+    await touch.detach();
+    await slot.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+  };
+  await pullPicker(-108,true);
+  assert.equal(await top(),anchor);
+  await pullPicker(-108);
+  const expanded = await space();
+  assert.ok(expanded > 500 && expanded < 590);
+  for (const name of ["GIF","Stickers","Emoji"]) {
+    await click(name);
+    assert.equal(await space(),expanded);
+    assert.ok(await timeline.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 3));
+  }
+  await pullPicker(112);
+  assert.equal(await top(),anchor);
+  await pullPicker(-100);
+  assert.equal(await page.evaluate(() => window.__whisperCloseComposerPicker()),true);
+  await page.waitForFunction(h => document.querySelector(".composer-slot").clientHeight === h,345-navigation);
+  assert.equal(await top(),anchor);
+  console.log("PASS grip expansion, cancellation, tab switching, anchoring, collapse and Back", navigation);
   if (navigation === 24) {
     const touch = await page.context().newCDPSession(page);
     const swipe = async (selector, direction, next) => {
@@ -466,7 +499,7 @@ async function exerciseGestures(browser, origin) {
   const failures = [];
   page.on("pageerror", error => failures.push(error.message));
   await page.goto(origin + "fixture.html?gestures", {waitUntil:"commit"});
-  const bar = page.locator("[data-active-pill]");
+  const bar = page.locator('[data-filter-id][aria-selected="true"]');
   await bar.waitFor({timeout:60000});
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", {
@@ -485,7 +518,9 @@ async function exerciseGestures(browser, origin) {
   await drag(310,470,-185,3,null);
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const middle = await bar.boundingBox();
-  assert.ok(middle.x > initial.x+5 && middle.x < (await page.locator('[data-filter-id="unread"]').boundingBox()).x);
+  assert.deepEqual(middle, initial, "selected filter stays stationary while dragging");
+  assert.ok((await all.boundingBox()).x < -50, "conversation list follows the finger");
+  assert.equal(await bar.evaluate(el => getComputedStyle(el).transitionProperty), "background-color, border-color, color");
   await touch("touchEnd");
   await active("unread");
   await drag(120,400,170,0,"touchCancel");
@@ -544,13 +579,40 @@ async function exerciseGestures(browser, origin) {
     await page.getByRole("tab",{name:"Activity"}).click();
     await click("close route");
   }
+  const directory = page.getByRole("region",{name:"Chats and groups",exact:true});
+  for (const [title,room] of [["Sam Lee","dm"],["Family","group"],["Alex","new"],["Tennis","joined"]]) {
+    await click("search");
+    await directory.waitFor({timeout:3000});
+    assert.equal(await page.getByRole("textbox").inputValue(),"");
+    assert.deepEqual(await directory.locator("button .font-semibold").allTextContents(),["Alex","Family","Sam Lee","Tennis"]);
+    await directory.getByText(title,{exact:true}).click();
+    await page.getByText("opened "+room,{exact:true}).waitFor({timeout:3000});
+  }
+  for (const [query,room] of [["Sam Lee","dm"],["@sunrise","dm"],["Family","group"]]) {
+    await click("search");
+    await page.getByRole("textbox").fill(query);
+    const result = page.getByRole("region",{name:"Chats"}).getByRole("button");
+    await result.first().waitFor({timeout:3000});
+    assert.equal(await result.count(),1);
+    await result.click();
+    await page.getByText("opened "+room,{exact:true}).waitFor({timeout:3000});
+  }
+  await click("search");
+  await page.getByRole("region",{name:"Recent searches"}).getByText("Family").waitFor({timeout:3000});
+  assert.equal(await page.getByText("Family",{exact:true}).count(),1);
+  await click("Clear history");
+  await directory.getByText("Family").waitFor({timeout:3000});
+  await page.getByRole("textbox").fill("Sam");
+  await click("Clear search");
+  assert.equal(await directory.getByRole("button").count(),4);
+  await click("Back to chats");
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.locator('[data-filter-id="groups"]').click();
   await active("groups");
   assert.equal(await page.locator(".home-filter-page").count(),1);
   assert.deepEqual(failures,[]);
   await page.close();
-  console.log("Touch tracking, cancellation, edges, interruption, scroll restoration, reply, sheet, navigation and reduced motion passed.");
+  console.log("Touch tracking, cancellation, edges, interruption, scroll restoration, reply, sheet, navigation, cleared chat search and reduced motion passed.");
 }
 
 async function exerciseHistory(browser, origin) {

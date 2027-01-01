@@ -5,7 +5,7 @@ import { FiX, FiArrowLeft, FiDelete, FiSearch, FiSmile } from "react-icons/fi";
 import { LuSticker } from "react-icons/lu";
 import { gifs, stickers } from "../lib/pickerMedia";
 import { GiphyResults } from "./Giphy";
-import StickerPicker from "./StickerPicker";
+import StickerPicker, { ReactionFilters } from "./StickerPicker";
 import Attachments from "./ComposerAttachments";
 import PickerGrip from "./PickerGrip";
 import "./composer.css";
@@ -50,6 +50,7 @@ function MediaChoices({ tab, history, sendReaction, term, animate }) {
 function PickerSearch({ tab, edit, history, exitSearch, account, sendGiphy, stickerPacks, searching, openSearch, switchTab, ...props }) {
   const [query, setQuery] = useState("");
   const field = useRef(null);
+  const [filter, setFilter] = useState("");
   const onlineGif = tab === 1 && Boolean(sendGiphy);
   const packView = tab === 2 && stickerPacks;
   const mediaSearch = onlineGif || packView;
@@ -72,7 +73,10 @@ function PickerSearch({ tab, edit, history, exitSearch, account, sendGiphy, stic
   const term = query.trim().toLowerCase();
   return <div className="emoji-search flex h-full flex-col text-ink-700 dark:text-neutral-200">
     {packView ? <StickerPicker query={query} recentIds={history.sticker} send={send} /> :
-    onlineGif ? <GiphyResults key={query} account={account} query={query} send={send} active /> :
+    onlineGif ? <>
+      {!searching && <ReactionFilters value={filter} onChange={setFilter} />}
+      <GiphyResults key={searching ? query : filter} account={account} query={searching ? query : filter} send={send} active />
+    </> :
     tab === 0 ? <Suspense fallback={<div className="flex-1" />}>
       <EmojiResults key={term} term={term} ids={history.emoji} edit={edit} />
     </Suspense> : <MediaChoices key={term} tab={tab} history={history} term={term} {...props} />}
@@ -214,6 +218,7 @@ export default function ComposerPanel({ surface, ...props }) {
     <div
       ref={slot}
       className="composer-slot"
+      data-picker={surface.mode === "emoji" && !surface.search ? surface.tall ? "tall" : "normal" : undefined}
       data-media-search={Boolean(surface.search && ((props.sendGiphy && surface.tab === 1) || (props.stickerPacks && surface.tab === 2)))}
       data-search-open={Boolean(surface.search)}
       onMouseDownCapture={(event) => {
@@ -229,7 +234,7 @@ export default function ComposerPanel({ surface, ...props }) {
       {(panel || usedEmoji) && (
         <div className="composer-panel relative flex flex-col overflow-hidden rounded-t-[22px] bg-fog-50 dark:bg-coal">
           {panel && !surface.search && (
-            <PickerGrip key={panel} slot={slot} close={surface.close} />
+            <PickerGrip key={panel} surface={surface} />
           )}
           <div className="relative min-h-0 flex-1">
             {(panel === "emoji" || usedEmoji) && (

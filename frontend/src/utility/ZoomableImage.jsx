@@ -1,10 +1,11 @@
+import useGifPlayback from "./useGifPlayback";
 import { useLayoutEffect, useRef, useState } from "react";
 import { animate, motion as Motion, useIsPresent, useMotionValue } from "framer-motion";
 import { isSystemEdge } from "../lib/filterSwipe";
 import { motionAllowed, motionTiming, pullDistance, pullStart, settleSpring, shouldDismiss } from "../lib/motion";
 import { FiMinus, FiPlus, FiRotateCcw } from "react-icons/fi";
 
-export default function ZoomableImage({ src, alt, thumbnail, onDismiss, immersive = false }) {
+export default function ZoomableImage({ src, alt, gif, thumbnail, onDismiss, immersive = false }) {
   const [zoom, setZoom] = useState(1);
   const x = useMotionValue(0);
   const y = useMotionValue(0);
@@ -12,6 +13,7 @@ export default function ZoomableImage({ src, alt, thumbnail, onDismiss, immersiv
   const stage = useRef(null);
   const photo = useRef(null);
   const present = useIsPresent();
+  const playback = useGifPlayback(gif,photo,true);
   useLayoutEffect(() => {
     const node = stage.current;
     if (!node || !motionAllowed()) return;
@@ -98,8 +100,10 @@ export default function ZoomableImage({ src, alt, thumbnail, onDismiss, immersiv
   };
   return <div className="relative flex min-h-0 flex-1 flex-col">
     <div ref={stage} className={`flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden ${immersive ? "" : "px-4"}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up} onDoubleClick={() => updateZoom(zoom > 1 ? 1 : 2)} onWheel={(event) => updateZoom(zoom + (event.deltaY < 0 ? 0.25 : -0.25))}>
-      <Motion.img ref={photo} src={src} alt={alt} draggable="false" className={`pointer-events-none max-h-full max-w-full select-none object-contain ${immersive ? "w-full sm:max-w-3xl" : ""}`} style={{ x, y, scale: magnification }} />
+      {gif ? <Motion.canvas ref={photo} aria-label={alt} className="pointer-events-none max-h-full w-full select-none object-contain sm:max-w-3xl" style={{x,y,scale:magnification}}/> :
+      <Motion.img ref={photo} src={src} alt={alt} draggable="false" className={`pointer-events-none max-h-full max-w-full select-none object-contain ${immersive ? "w-full sm:max-w-3xl" : ""}`} style={{ x, y, scale: magnification }} />}
     </div>
+    {playback}
     {!immersive && <div className="flex justify-center gap-2 pb-[calc(var(--safe-bottom)+1rem)] pt-2">
       <button type="button" onClick={() => updateZoom(zoom - 0.5)} aria-label="Zoom out" disabled={zoom <= 1} className="grid h-11 w-11 place-items-center rounded-full bg-white/10 disabled:opacity-40"><FiMinus /></button>
       <button type="button" onClick={() => updateZoom(1)} aria-label="Reset zoom" className="flex h-11 items-center gap-2 rounded-full bg-white/10 px-4 text-sm"><FiRotateCcw />{Math.round(zoom * 100)}%</button>

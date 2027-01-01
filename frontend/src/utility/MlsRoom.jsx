@@ -1,7 +1,8 @@
 import { useActions } from "../lib/useActions";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FiArrowLeft, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiFileText, FiPlay, FiSearch, FiTrash2, FiX } from "react-icons/fi";
 import { formatMediaDuration } from "../lib/messageLayout";
+import useGifPlayback from "./useGifPlayback";
 import VoiceMessage from "./VoiceMessage";
 import { GoShareAndroid } from "react-icons/go";
 import { clearChatNotification } from "../lib/pushNotifications";
@@ -11,7 +12,7 @@ import { conversationEncryption } from "../lib/encryptionStatus";
 import InputBox from "./InputBox";
 import Messages from "./Messages";
 import { withReceipts } from "../lib/mlsTimeline";
-import { messageLabel } from "../lib/messageLabel";
+import { captionable, mediaCaption, messageLabel } from "../lib/messageLabel";
 import StickerArt from "./StickerArt";
 import PrivatePreview from "./PrivatePreview";
 import Avatar from "./Avatar";
@@ -59,6 +60,9 @@ function Thumbnail({row,runtime,open,disabled,timestamp,mine,online,onGifPreview
   const video = row.media.kind === "m.video";
   const inline = row.media.kind === "m.sticker" || mimetype === "image/gif";
   const manual = !video && !inline && !mine;
+  const canvas = useRef(null);
+  const gif = mimetype === "image/gif" && image?.full;
+  useGifPlayback(gif,canvas);
   useEffect(() => {
     const observer = new IntersectionObserver(([item]) => setVisible(item.isIntersecting));
     observer.observe(element.current);
@@ -98,14 +102,14 @@ function Thumbnail({row,runtime,open,disabled,timestamp,mine,online,onGifPreview
       aria-label={waiting ? "Download image" : failed && !video ? "Retry image" : "Open preview"}
       onClick={action} disabled={disabled || busy || (!video && !image && !failed && !waiting)}
       className="relative grid h-full w-full place-items-center overflow-hidden">
-      {image && <img src={image.url} alt={row.media.name}
+      {gif ? <canvas ref={canvas} role="img" aria-label={row.media.name} className="absolute inset-0 h-full w-full object-contain"/> : image && <img src={image.url} alt={row.media.name}
         className={"absolute inset-0 h-full w-full " + (waiting ? "scale-110 object-cover blur-md" : "object-contain")}/>}
       {(video || waiting || failed) && <span className="absolute grid h-11 w-11 place-items-center rounded-full bg-black/50 text-white">
         {video ? <FiPlay/> : busy ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent"/> : <FiDownload size={21}/>}
       </span>}
     </button>
     {video && Number.isFinite(duration) && <span className="message-video-duration">{formatMediaDuration(duration/1000)}</span>}
-    {timestamp && <span className={inline ? "message-emoji-pill" : "message-visual-overlay"}>{timestamp}</span>}
+    {timestamp && <span className={row.media.kind === "m.sticker" ? "message-emoji-pill" : "message-visual-overlay"}>{timestamp}</span>}
   </div>;
 }
 
@@ -211,6 +215,7 @@ function Recovery({runtime,entry,online}) {
         {offset > 0 && <button onClick={() => setPage(page-1)}>Earlier messages</button>}
         {result.entries.slice(offset,offset+40).map((row,index) => <div key={offset+index}>
           <strong>{entry.roster.names[row.userId]} · {new Date(row.timestamp).toLocaleString()}</strong><p>{messageLabel(row) || row.text}</p>
+          {messageLabel(row) && row.caption && <p>{row.caption}</p>}
           {row.stickerId && <div className="grid h-28 w-28 place-items-center"><StickerArt key={row.stickerId} id={row.stickerId} /></div>}
           {row.privateFile && <button className="py-2 font-semibold" disabled={busy || !online || downloads.pending.has(offset + index)} aria-busy={downloads.pending.has(offset + index)}
             onClick={() => download(row, offset + index)}>Save recovered {row.media.name}</button>}
@@ -357,19 +362,21 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
     return true;
   }
   async function forwardRow(row) {
-    if (row.stickerId) return runtime.send({type:"sticker",stickerId:row.stickerId,forwarded:true});
-    if (!row.privateFile) return runtime.send({type:"text",text:row.text,forwarded:true,giphyCredit:row.giphyCredit});
+    if (row.stickerId) return runtime.send({type:"sticker",stickerId:row.stickerId,caption:row.caption || undefined,forwarded:true});
+    if (!row.privateFile) return runtime.send({type:"text",text:row.text,forwarded:true,caption:row.caption || undefined,giphyCredit:row.giphyCredit});
     try {
       const blob = await runtime.download(row);
       if (!alive.current) return false;
       const file = new File([blob],row.media.name,{type:blob.type});
       return await runtime.sendMedia({id:crypto.randomUUID(),file,document:row.media.kind === "m.file",
-        command:{kind:row.media.voice ? "voice" : row.media.kind === "m.sticker" ? "sticker" : "attachment",text:row.text}},undefined,true);
+        command:{kind:row.media.voice ? "voice" : row.media.kind === "m.sticker" ? "sticker" : "attachment",text:mediaCaption(row)}},undefined,true);
     } catch { setNotice("Could not verify this attachment for forwarding."); return false; }
   }
   const actions = useRef();
   const field = useRef();
+  const opening = view.state === "opening";
   const draft = useRef(view.draft);
+  useLayoutEffect(() => { draft.current = view.draft; },[view.draft]);
   const timer = useRef();
   const changed = text => {
     draft.current = text;
@@ -419,7 +426,7 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
       {selection ? <>
         <span className="min-w-0 flex-1">{selection.count}</span>
         {selection.canReply && button("Reply",<FiCornerUpLeft size={20}/>,() => actions.current?.("reply"))}
-        {selection.canEdit && button("Edit message",<FiEdit2 size={19}/>,() => actions.current?.("edit"))}
+        {selection.canEdit && button(selection.captionable ? "Edit caption" : "Edit message",<FiEdit2 size={19}/>,() => actions.current?.("edit"))}
         {button("Copy message",<FiCopy size={19}/>,() => actions.current?.("copy"))}
         {button("Forward message",<GoShareAndroid size={20}/>,() => actions.current?.("forward"))}
         {button("Delete message",<FiTrash2 size={20}/>,() => actions.current?.("delete"))}
@@ -432,13 +439,14 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
             <RoomIcon icon={source?.icon} size={36}/>}
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="truncate text-base font-bold leading-tight tracking-tight">{title}</span>
-            {activity && !mismatch && view.online && !view.verificationFailed ? activity : <EncryptionStatus room={entry} view={view} compact />}
+            {activity && !mismatch && (view.online || opening) && !view.verificationFailed ? activity : opening ? null : <EncryptionStatus room={entry} view={view} compact />}
           </span>
         </button>
         {button("Search messages",<FiSearch size={20}/>,() => setSearch(""))}
         {button(entry.group ? "Group members" : "Encryption devices",<FiMoreVertical size={20}/>,toggleMembers)}
       </>}
     </header>
+    {opening ? <div className="chat-wallpaper min-h-0 flex-1" aria-busy="true"/> : <>
     {members && <DevicePanel runtime={runtime} entry={entry} owner={owner} view={view} source={source} onHistory={onHistory} onPreference={onPreference}/>}
     {!members && (mismatch || view.verifiedSession?.changed) &&
       <button onClick={toggleMembers} className="bg-amber-500/10 p-2 text-center text-xs">
@@ -480,7 +488,8 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
       onSendSticker={(stickerId,quoted) => runtime.send({type:"sticker",stickerId,reply:quoted?._id})}
       replying={reply} onCancelReply={() => setReply(null)}
       editing={edit} onCancelEdit={() => setEdit(null)}
-      onSubmitEdit={(row,text) => runtime.send({type:"edit",target:row._id,text})}/>}
+      onSubmitEdit={(row,text) => runtime.send({type:captionable(row) ? "caption" : "edit",target:row._id,text})}/>}
+    </>}
   </>;
 }
 
@@ -526,13 +535,13 @@ export default function MlsRoom({activity,directory,entry,onBack,profiles,source
   const runtime = directory.runtime.room(entry.name);
   const picker = useRoomPicker(runtime);
   const view = useSyncExternalStore(runtime.subscribe,runtime.snapshot);
-  useEffect(() => runtime.open(),[runtime]);
+  useLayoutEffect(() => runtime.open(),[runtime]);
   useEffect(() => {
     if (entry.source && view.state === "ready" && !view.verificationFailed && !document.hidden)
       void clearChatNotification(entry.source,owner,{id:"ffffffffffffffffffffffff",timestamp:Date.now()});
   }, [entry.source,owner,view.state,view.verificationFailed]);
-  const showConversation = view.state === "ready";
-  return <section className="screen-content h-app flex min-h-0 flex-col bg-[#f2f2f2] text-ink-900 dark:bg-coal dark:text-neutral-100">
+  const showConversation = view.state === "ready" || view.state === "opening";
+  return <section className="screen-content private-chat-screen h-app flex min-h-0 flex-col bg-[#f2f2f2] text-ink-900 dark:bg-coal dark:text-neutral-100">
     {!showConversation && <header className="safe-t page-gutter flex min-h-14 items-center gap-3 bg-white dark:bg-coal-header">
       <button aria-label="Back to chats" onClick={onBack} className="grid h-11 w-11 place-items-center"><FiArrowLeft size={21}/></button>
       <h2 className="flex-1 truncate font-semibold">{entry.displayName}</h2>

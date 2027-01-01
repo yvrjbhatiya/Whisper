@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { FiArrowLeft, FiDownload, FiSmile } from "react-icons/fi";
 import { GoShareAndroid } from "react-icons/go";
 import { dayLabel, formatTime } from "../lib/config";
+import { mediaCaption } from "../lib/messageLabel";
 import { creditFor } from "../lib/giphy";
 import { Attribution } from "./Giphy";
 
@@ -57,9 +58,10 @@ export function GifPreview({ preview, message, onClose, onForward, onReply, onRe
         {preview.save && <button type="button" className={button} aria-label="Save GIF" onClick={preview.save}><FiDownload size={21}/></button>}
         {onForward && <button type="button" className={button} aria-label="Forward GIF" onClick={() => finish(onForward)}><GoShareAndroid size={22}/></button>}
       </header>
-      {url && <ZoomableImage immersive src={url} alt="GIF" thumbnail={preview.thumbnail} onDismiss={onClose}/>}
+      {url && <ZoomableImage immersive gif={preview.blob} src={url} alt="GIF" thumbnail={preview.thumbnail} onDismiss={onClose}/>}
       <footer className="safe-b shrink-0 bg-coal-header">
-        {!message.privateFile && <div className="dark mx-auto w-36">
+        {mediaCaption(message) && <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words px-4 py-2 text-center">{mediaCaption(message)}</p>}
+        {!message.privateFile && <div className="dark mx-auto max-w-xs px-3">
           <Attribution credit={creditFor(message.giphyCredit)}/>
         </div>}
         {(onReply || onReact) && <div className="mx-auto flex max-w-xl items-center gap-1 px-4 pb-3 pt-1">

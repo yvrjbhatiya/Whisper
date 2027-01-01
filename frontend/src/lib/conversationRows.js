@@ -14,6 +14,7 @@ export function conversationRows(rooms, previews, encrypted = [], counts = {}, l
     if (linked) sources.delete(entry.source);
     const original = linked ? source : null;
     const preview = labels[entry.name];
+    if (preview?.hiddenFromHome || (original?.historyCleared && !Object.hasOwn(labels,entry.name))) continue;
     rows.push({
       ...original, ...entry,
       name: original?.name || entry.name,
