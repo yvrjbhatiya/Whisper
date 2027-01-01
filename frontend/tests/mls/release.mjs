@@ -49,6 +49,13 @@ try {
     user.dir=await dir.json();
     assert.equal(user.dir.rows.length,i===2?1:2);
   }
+  const push = backend("./controllers/userController").registerPushToken;
+  const token = randomBytes(48).toString("hex");
+  const registration = {body:{token},user:{_id:new mongoose.Types.ObjectId(ids[0])},
+    authSession:{_id:new mongoose.Types.ObjectId(users[0].dir.session)}};
+  for (let i=0;i<2;i++) await push(registration,{json:result=>assert.equal(result.success,true)});
+  assert.equal(await backend("./models/DeviceToken").countDocuments({token,sessionId:users[0].dir.session}),1);
+  console.log("PASS Android token registration and repeat binding");
   const marker="synthetic-private-"+randomUUID();
   const cipherSuite=await getCiphersuiteImpl(suiteName);
   for(const [index,chat] of chats.entries()){
@@ -90,6 +97,16 @@ try {
     assert.equal(page.length,1);
     assert.equal(page[0].wire,operation.wire);
     assert.equal((await (await call(1,path+"events?after="+page[0]._id)).json()).length,0);
+    const receipt = {seq:1,read:true};
+    assert.equal((await call(1,path+"receipt",{...receipt,seq:2})).status,400);
+    if (!index) {
+      assert.equal((await call(2,path+"receipt",receipt)).status,403);
+      await backend("./models/User").updateOne({_id:ids[1]},{$set:{"privacySettings.readReceipts":false}});
+    }
+    assert.equal((await call(1,path+"receipt",receipt)).status,200);
+    const resultPage=await (await call(0,path+"events?receipts=1")).json();
+    assert.deepEqual(resultPage.receipts,[{user:ids[1],delivered:1,read:index ? 1 : 0}]);
+    if (index) await backend("./models/User").updateOne({_id:ids[1]},{$set:{"privacySettings.readReceipts":true}});
     const authorized=await processMessage({context,state:bob,message:structuredClone(message.message)});
     const opened=JSON.parse(text(authorized.message));
     assert.equal(opened.caption,marker);
@@ -124,8 +141,17 @@ try {
       next();
     });
     transport.on("connection",socket=>socket.join(userRoom(socket.data.id)));
-    const chat=await Room.create({roomName:"synthetic-browser",members:ids.slice(0,2),isPrivate:true,isDirect:true});
-    await exerciseBrowser({users,room:"mls:"+chat._id,url:"http://127.0.0.1:"+server.address().port,db});
+    const chat=await Room.create({roomName:"synthetic-browser",members:ids.slice(0,2),isPrivate:true,isDirect:true,
+      requestStatus:"pending",requestedBy:ids[0]});
+    app.set("io",transport);
+    const accept=async()=>{
+      await backend("./controllers/roomController").respondToMessageRequest({
+        app,params:{action:"accept",roomName:chat.roomName},user:{_id:ids[1]},
+      },{json:data=>assert.equal(data.status,"accepted")});
+      const directory=await (await call(1,"directory")).json();
+      assert.ok(directory.pendingSetup.includes("mls:"+chat._id));
+    };
+    await exerciseBrowser({users,room:"mls:"+chat._id,url:"http://127.0.0.1:"+server.address().port,db,accept});
   }
   for(const collection of ["mls_rooms","mls_events","mls_setup","mls_media"]){
     const records=await db.collection(collection).find({},{promoteBuffers:true}).toArray();

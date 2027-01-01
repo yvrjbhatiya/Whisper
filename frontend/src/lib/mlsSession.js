@@ -72,6 +72,14 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
       setDirectory(next);
     }
     directory.refresh = check;
+    directory.changed = () => {
+      const pending = inFlight;
+      if (!pending || pending.attempt !== revision) return check();
+      pending.followUp ??= pending.promise.then(() => {
+        if (!stopped && pending.attempt === revision) return check();
+      });
+      return pending.followUp;
+    };
     const recovering = directory.authorized === false && authorized;
     directory.authorized = authorized;
     if (authorized) directory.runtime.resume().catch(() => {});

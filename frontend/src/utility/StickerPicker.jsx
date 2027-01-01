@@ -45,7 +45,7 @@ export default function StickerPicker({ query, recentIds, send }) {
     {icon}
   </button>;
   return <div className="sticker-picker flex min-h-0 flex-1 flex-col">
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 scrollbar-hidden" key={query + ":" + pack}>
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-1 scrollbar-hidden" key={query + ":" + pack}>
       {!query.trim() && <div className="flex gap-1.5 overflow-x-auto px-1 py-1 scrollbar-hidden">
         {filters.map(([emoji,label]) => <button type="button" key={label} aria-pressed={filter === emoji}
           className="min-h-8 shrink-0 rounded-full border border-ink-400/20 bg-black/5 px-3 text-sm aria-pressed:bg-iris-500/20 dark:bg-black/25"

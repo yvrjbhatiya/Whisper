@@ -1,5 +1,11 @@
 # Whisper private messaging security
 
+## Accepted conversations and receipts · local update
+
+An accepted direct request now signals both accounts to refresh the MLS directory. Eligible original devices start setup from the directory, including after reconnect. First-use trust has the limitations below. Legacy history stays read-only. New endpoints still need approval.
+
+The relay sees timing, room membership, typing activity and delivery positions. Authenticated devices report sequence positions through `PUT /api/mls/v1/:room/receipt`. The server keeps monotonic positions on `mls_endpoints`, suppresses new direct read positions when read receipts are off and shares group reads. Receipts are device reports relayed by the server, not proof that a human read a message. Existing positions are not retroactively erased. No message text or keys are included. The Android push path uses generic notifications and restricts recipients to participating sessions.
+
 ## Automatic first connection · local candidate only
 
 This supersedes the mandatory initial code entry described below. Original devices in an eligible private conversation use trust on first use. The initial participants must publish their MLS KeyPackages before the creator can issue the Welcome. Each client pins the participant signing keys in its protected room store and validates the MLS state against the roster. A conflicting registration or a changed first-use key stops setup. New endpoints and later member admissions still need explicit approval. The server remains responsible for eligibility, routing and the initial account-to-key association.

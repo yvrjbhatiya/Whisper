@@ -62,7 +62,7 @@ function runtime(directory,report,deny,token,entry) {
   let session, controller, opening, current = false, ended = false, status = "";
   let watchdog, displaying, setupTimer, viewRevision = 0;
   const automatic = entry.autoSetup && !entry.roster.joining;
-  let setupDelay = 1200;
+  let setupDelay = 1200, viewingLatest = true;
   function stopWatch() {
     clearTimeout(setupTimer);
     clearTimeout(watchdog);
@@ -112,7 +112,7 @@ function runtime(directory,report,deny,token,entry) {
     controller = new AbortController();
     const {signal} = controller;
     status = "";
-    const timeline = privateTimeline({me,names:entry.roster.names,peerName:entry.displayName,current:() => current && snapshot.state === "ready" && !document.hidden,
+    const timeline = privateTimeline({me,names:entry.roster.names,peerName:entry.displayName,current:() => current && viewingLatest && snapshot.state === "ready" && !document.hidden,
       report:count => { if (!signal.aborted) report(entry.name,count); },
       preview:label => { if (!signal.aborted) report(entry.name,undefined,label); },
       update(row,append) {
@@ -142,6 +142,7 @@ function runtime(directory,report,deny,token,entry) {
       origin:fixture ? (nativeStage ? "http://127.0.0.1:5000" : location.origin) : API_URL,
       getToken:() => currentSessionToken(token.current),
       adapter:{...timeline,arrival,
+        receipts(receipts) { if (!signal.aborted) patch({receipts}); },
         progress(id,percent) {
           if (signal.aborted || !current) return;
           const i = snapshot.rows.findIndex(row => row._id === id && row.pendingState);
@@ -245,12 +246,13 @@ function runtime(directory,report,deny,token,entry) {
         return;
       }
       await client.local(async db => {
-        const [page,draft] = await Promise.all([historyPage(db),db.read(":draft")]);
+        const [page,draft,cached] = await Promise.all([historyPage(db),db.read(":draft"),db.read(":receipts")]);
         if (!valid()) return;
         if (!hasVerifiedSession(entry,snapshot)) throw new Error("Missing verified MLS session");
-        patch({...page,state:"ready",draft:draft?.text || "",error:status,online:directory.authorized});
-        await timeline.opened(db);
+        patch({...page,receipts:cached?.receipts,state:"ready",draft:draft?.text || "",error:status,online:directory.authorized});
+        if (viewingLatest && !document.hidden) await timeline.opened(db);
       });
+      if (valid()) void client.reportReceipt();
     } catch (error) {
       if (revision === viewRevision && current && !ended && (opening === attempt || !opening))
         patch({state:"error",error:error.status === 409
@@ -269,7 +271,18 @@ function runtime(directory,report,deny,token,entry) {
       session?.wake();
     },
     snapshot:() => snapshot,
+    viewingLatest(value) {
+      if (viewingLatest === value) return;
+      viewingLatest = value;
+      if (!value || !current || document.hidden || snapshot.state !== "ready") return;
+      void opening?.then(async link => {
+        if (link.client !== session || !current || !viewingLatest || document.hidden) return;
+        await link.client.local(link.timeline.opened);
+        void link.client.reportReceipt();
+      }).catch(() => {});
+    },
     open() {
+      viewingLatest = true;
       latestHint = undefined;
       current = true;
       setupDelay = 1200;

@@ -1,5 +1,13 @@
 # Whisper upgrade roadmap
 
+## Post-build 37 chat fixes · local only
+
+The operator reports that main messaging is live. The checks below for build 37 are historical. Ship the updated backend before distributing the next signed client. No new environment variables or data migration are needed.
+
+- Accepted requests trigger MLS setup through the directory, including when a client has stale room data. Restored chat activity, delivery and read indicators, voice playback controls and reverse scrolling in the picker.
+- Fixed Mongoose push registration and Android recipient session filtering. Launch both updated clients with notification permission enabled. Test a fresh request, background delivery, privacy settings, typing, audio and keyboard scrolling on real phones before rollout.
+- Local checks covered the acceptance Socket.IO event, automatic setup, mismatch blocking, offline replay and receipts using a Firebase emulator, MongoDB replica set and Edge. The bundled composer test used simulated Android insets. Production MLS build, Capacitor sync, release Java compilation, Gradle unit tasks, lint and 129 Node tests passed. Live FCM and independent security review remain unverified.
+
 ## 2.1.7 (37) signed candidate · unpublished
 
 This supersedes earlier local version and signing notes. The live update check advertised 2.1.6 (36) and its hash matched the baseline APK. The last main backend check returned 200 from `/health/ready` without the MLS header and 404 from `/api/mls/v1/directory`. Hold the announcement and update variables. Build 37 requires the coordinated MLS backend.

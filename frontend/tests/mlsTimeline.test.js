@@ -1,8 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { privateTimeline, historyPage } from "../src/lib/mlsTimeline.js";
+import { privateTimeline, historyPage, withReceipts } from "../src/lib/mlsTimeline.js";
 import { collectHistory, createSnapshot, openSnapshot } from "../src/mls/recovery.js";
+
+test("receipt positions apply only to confirmed outgoing messages and retain peer identities", () => {
+  const rows = [{userId:"me",seq:1},{userId:"me",seq:2},{userId:"peer",seq:3},{userId:"me",pendingState:"pending"}];
+  const projected = withReceipts(rows,"me",[{user:"peer",read:1,delivered:2}]);
+  assert.deepEqual(projected[0].readBy,["peer"]);
+  assert.deepEqual(projected[1].deliveredTo,["peer"]);
+  assert.deepEqual(projected[1].readBy,[]);
+  assert.equal(projected[2],rows[2]);
+  assert.equal(projected[3],rows[3]);
+});
 
 function fixture() {
   const storage = new Map();

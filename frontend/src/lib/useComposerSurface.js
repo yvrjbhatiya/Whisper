@@ -306,11 +306,11 @@ export default function useComposerSurface(composer, input, mobile, enabled = tr
       }
     };
     window.__whisperCloseComposerPicker = back;
-    document.addEventListener("pointerdown", outside);
+    document.addEventListener("click", outside, true);
     document.addEventListener("keydown", escape);
     return () => {
       if (window.__whisperCloseComposerPicker === back) delete window.__whisperCloseComposerPicker;
-      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("click", outside, true);
       document.removeEventListener("keydown", escape);
     };
   }, [surface.mode, close, composer, exitSearch]);

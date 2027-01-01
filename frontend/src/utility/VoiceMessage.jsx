@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FiPlay, FiPause, FiAlertCircle, FiMic, FiDownload } from "react-icons/fi";
+import { FiPlay, FiPause, FiAlertCircle, FiMic } from "react-icons/fi";
 import Avatar from "./Avatar";
 import { API_URL } from "../lib/config";
 import { downloadAttachment } from "../lib/attachmentCache";
@@ -151,7 +151,7 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar, metada
         type="button"
         data-reply-swipe="true"
         onClick={toggle}
-        aria-label={playing ? "Pause voice message" : !mine && !audioRef.current ? "Download and play voice message" : "Play voice message"}
+        aria-label={playing ? "Pause voice message" : "Play voice message"}
         className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition active:scale-90 ${
           mine ? "bg-white/20 text-white" : "bg-iris-600 text-ink-950"
         }`}
@@ -164,8 +164,6 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar, metada
           <FiAlertCircle size={18} />
         ) : playing ? (
           <FiPause size={16} fill="currentColor" />
-        ) : !mine && !audioRef.current ? (
-          <FiDownload size={17} />
         ) : (
           <FiPlay size={16} fill="currentColor" className="ml-0.5" />
         )}

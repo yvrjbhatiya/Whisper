@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import encodeQR from "qr";
 
 const require = createRequire(import.meta.url);
-export async function exerciseBrowser({users,room,url,db}) {
+export async function exerciseBrowser({users,room,url,db,accept}) {
   const host = "https://whisper.invalid";
   const {chromium}=require(process.env.PLAYWRIGHT_MODULE);
   const {outputFiles:[worker]}=await build({absWorkingDir:process.cwd(),entryPoints:["./src/lib/mlsMediaWorker.js"],
@@ -95,9 +95,19 @@ export async function exerciseBrowser({users,room,url,db}) {
             if(!dir?.runtime) return;
             window.directory=dir;
             window.client=dir.runtime.room(room);
-            window.leave=window.client.open();
+            if(window.client) window.leave=window.client.open();
           }});
       },{owner:user.user.id,token:user.token,room});
+      if (!pages.length) {
+        await page.waitForFunction(()=>!!window.directory);
+        assert.equal(await page.evaluate(()=>!!window.client),false);
+        await page.evaluate(token=>window.attach(token),user.token);
+        await page.waitForFunction(()=>window.socket.connected);
+        await accept();
+        await page.waitForFunction(()=>!!window.client);
+        await page.evaluate(()=>{window.detach();window.socket.disconnect();});
+        console.log("PASS pending DM unavailable until acceptance, then automatic socket directory refresh");
+      }
       await page.waitForFunction(()=>["setup","ready"].includes(window.client?.snapshot().state));
       pages.push(page);
     }
@@ -128,6 +138,8 @@ export async function exerciseBrowser({users,room,url,db}) {
     assert.equal(await a.evaluate(id=>window.client.snapshot().verifiedSession.checked[id],peer),code);
     await b.waitForFunction(()=>window.client.snapshot().rows.length===3,null,{timeout:8000});
     assert.deepEqual(await b.evaluate(()=>window.client.snapshot().rows.map(row=>row.text)),sent);
+    await a.waitForFunction(()=>window.client.snapshot().receipts?.some(r=>r.read===3 && r.delivered===3),null,{timeout:33000});
+    console.log("PASS recipient read and delivery positions after encrypted offline replay");
     await b.evaluate(()=>window.socket.disconnect());
     const sendNext=async count=>{
       assert.equal(await a.evaluate(text=>window.client.send({type:"text",text}),marker+count),true);

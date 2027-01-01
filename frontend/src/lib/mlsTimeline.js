@@ -92,6 +92,15 @@ export async function historyPage(db, page) {
   return {rows:records.map(item => item.row).filter(row => !row.hidden), older:start || -1, unread:latest.unread};
 }
 
+export function withReceipts(rows, owner, receipts) {
+  if (!receipts?.length) return rows;
+  return rows.map(row => {
+    if (row.userId !== owner || !row.seq || row.pendingState) return row;
+    const through = field => [...new Set(receipts.filter(item => item[field] >= row.seq).map(item => item.user))];
+    return {...row,deliveredTo:through("delivered"),readBy:through("read")};
+  });
+}
+
 export function privateTimeline({me, peerName, names, report, current, update, preview = () => {}}) {
   let latestId;
   const latest = index => index.pending?.at(-1) || index.ids.at(-1);
@@ -134,7 +143,10 @@ export function privateTimeline({me, peerName, names, report, current, update, p
           row.replyTo = {id:event.reply,user:original?.user || peerName,text:messageLabel(original) || "Quoted message unavailable"};
         }
         const index = await head(db);
-        if (!mine && !current()) count = ++index.unread;
+        if (!mine) {
+          index.received = seq;
+          if (!current()) count = ++index.unread;
+        }
         if (local) {
           (index.pending ??= []).push(id);
           records.push(index);

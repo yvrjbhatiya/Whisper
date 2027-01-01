@@ -37,11 +37,13 @@ function mockAndroid(navigation) {
 }
 
 async function exerciseOverlay(browser, url, navigation) {
-  const page = await browser.newPage({ viewport: { width: 390, height: 810 }, isMobile: true, hasTouch: true });
+  const page = url ? await browser.newPage({ viewport: { width: 390, height: 810 }, isMobile: true, hasTouch: true })
+    : (await bundledFixture(browser)).page;
+  if (!url) await page.setViewportSize({width:390,height:810});
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(mockAndroid, navigation);
-  await page.goto(url, { waitUntil: "commit" });
+  await page.goto(url || "https://whisper.invalid/?composer", { waitUntil: "commit" });
   const slot = page.locator('.composer-slot[data-overlay="true"]');
   const field = page.getByLabel("Message", { exact: true });
   const click = name => page.getByRole("button", { name, exact: true }).click();
@@ -95,6 +97,8 @@ async function exerciseOverlay(browser, url, navigation) {
     await swipe(".picker-pages", 1, "GIF");
     await swipe(".composer-segments", 1, "Stickers");
     await swipe(".picker-pages", -1, "GIF");
+    await swipe(".picker-pages", -1, "Emoji");
+    await swipe(".composer-segments", 1, "GIF");
     await swipe(".composer-segments", -1, "Emoji");
     await touch.detach();
   }
@@ -601,7 +605,7 @@ async function bundledFixture(browser) {
     entryPoints:["tests/timeline.browser.jsx"], bundle:true, write:false, jsx:"automatic",
     format:"esm", loader:{".css":"empty",".svg":"dataurl",".png":"dataurl",".webp":"dataurl"},
     define:{"process.env.NODE_ENV":'"production"',"import.meta.env":"{}","import.meta.glob":"emptyPickerAssets"},
-    banner:{js:"const emptyPickerAssets = () => ({});"},
+    banner:{js:"const emptyPickerAssets = () => ({'../assets/reactions/hello.gif':'/hello.gif'});"},
   });
   const css = fs.readdirSync("dist/assets").filter(name=>name.endsWith(".css")).sort().reverse()
     .map(name=>fs.readFileSync("dist/assets/"+name,"utf8")).join("\n");
@@ -611,6 +615,7 @@ async function bundledFixture(browser) {
   await page.route("**/*", route=>{
     const url = new URL(route.request().url());
     if (url.hostname !== "whisper.invalid") return route.abort();
+    if (url.pathname === "/hello.gif") return route.fulfill({contentType:"image/gif",body:fs.readFileSync("src/assets/reactions/hello.gif")});
     if (url.pathname === "/fixture.js") return route.fulfill({contentType:"text/javascript",body:outputFiles[0].text});
     if (url.pathname === "/") return route.fulfill({contentType:"text/html",
       body:'<meta name="viewport" content="width=device-width, initial-scale=1"><style>'+css+'</style><div id="root"></div><script type="module" src="/fixture.js"></script>'});
@@ -706,9 +711,10 @@ async function exerciseNotice(browser) {
 }
 
 async function run() {
-  if (process.argv.includes("--notice") || process.argv.includes("--photos")) {
+  if (process.argv.includes("--notice") || process.argv.includes("--photos") || process.argv.includes("--bundled-overlay")) {
     const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
     try {
+      if (process.argv.includes("--bundled-overlay")) for (const navigation of [24,48]) await exerciseOverlay(browser,null,navigation);
       if (process.argv.includes("--notice")) await exerciseNotice(browser);
       if (process.argv.includes("--photos")) await exercisePhotos(browser);
     }

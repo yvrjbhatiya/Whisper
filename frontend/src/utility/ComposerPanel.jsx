@@ -101,6 +101,7 @@ function EmojiPanel({ edit, surface, textOnly, history, sendReaction, account, s
   const { tab = 0, search, openSearch, exitSearch, switchTab } = surface;
   const pager = useRef(null);
   const destination = useRef(null);
+  const previousLayout = useRef("");
   const swipe = useRef(null);
   const reduce = useReducedMotion();
   const open = surface.mode === "emoji";
@@ -108,21 +109,19 @@ function EmojiPanel({ edit, surface, textOnly, history, sendReaction, account, s
   const animate = open && !reduce && tab === 1;
   const move = index => {
     const node = pager.current;
-    if (index === tab) return;
+    if (index === tab && Math.abs(node.scrollLeft - index * node.clientWidth) < 1) return;
     destination.current = index;
     node.scrollTo({ left: index * node.clientWidth, behavior: reduce ? "instant" : "smooth" });
     switchTab(index);
   };
   useLayoutEffect(() => {
     const node = pager.current;
-    if (!open || search) {
-      destination.current = null;
-      if (open && search && mediaSearch) node.scrollLeft = tab * node.clientWidth;
-      return;
-    }
-    if (destination.current === null && node.clientWidth && Math.abs(node.scrollLeft - tab * node.clientWidth) >= node.clientWidth * .5) {
-      node.scrollLeft = tab * node.clientWidth;
-    }
+    const layout = !open ? "closed" : search ? "search" : "browse";
+    const changed = previousLayout.current !== layout;
+    previousLayout.current = layout;
+    if (!changed && !search) return;
+    destination.current = null;
+    if (open && (!search || mediaSearch)) node.scrollLeft = tab * node.clientWidth;
   }, [open, search, tab, mediaSearch]);
   const sync = event => {
     const node = event.currentTarget;
@@ -134,7 +133,14 @@ function EmojiPanel({ edit, surface, textOnly, history, sendReaction, account, s
     }
     if (index !== tab) switchTab(index);
   };
-  const interrupt = () => { destination.current = null; };
+  const interrupt = () => {
+    const node = pager.current;
+    if (destination.current !== null && node.clientWidth) {
+      destination.current = null;
+      node.scrollTo({left:node.scrollLeft,behavior:"instant"});
+      sync({currentTarget:node});
+    }
+  };
   return <div className="flex h-full flex-col">
     {!search && <div className="composer-tabs mx-auto flex w-full max-w-[540px] shrink-0 items-center justify-between">
       <button type="button" aria-label={prompts[tab]} onClick={() => openSearch(tab)}><FiSearch size={21} /></button>

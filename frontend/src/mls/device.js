@@ -80,7 +80,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     const response = await fetch(base + "/" + path, {
       method:wire ? "PUT" : "GET", cache:"no-store", credentials:"omit", redirect:"error",
       signal:networkSignal(path.startsWith("events?") ? 10000 : 30000), headers:{Authorization:"Bearer " + bearer, "Content-Type":"application/json"},
-      body:wire ? JSON.stringify(path === "change" ? wire : {wire}) : undefined,
+      body:wire ? JSON.stringify(path === "change" || path === "receipt" ? wire : {wire}) : undefined,
     });
     if (path === "change" && response.status === 409) return 409;
     if (!response.ok) {
@@ -434,10 +434,32 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     } finally { result.message.fill(0); }
   }
 
+  let receiptsSupported = false, reporting = false, reportAgain = false;
+  async function reportReceipt() {
+    if (!receiptsSupported || !connected || signal?.aborted || verificationFailed) return;
+    if (reporting) { reportAgain = true; return; }
+    reporting = true;
+    try {
+      do {
+        reportAgain = false;
+        const history = await db.read(":history");
+        const seq = history?.received;
+        if (!seq) return;
+        const read = !history.unread;
+        const previous = await db.read(":reported");
+        if (previous?.seq >= seq && (!read || previous.read)) continue;
+        await request("receipt",{seq,read});
+        await db.save({id:":reported",seq,read});
+      } while (reportAgain);
+    } catch { /* Retry on the next successful sync. */ }
+    finally { reporting = false; }
+  }
+
   async function sync() {
     for (;;) {
       const {cursor} = await db.read(":state");
-      const page = await request("events?after=" + cursor);
+      const response = await request("events?after=" + cursor + (fixture ? "" : "&receipts=1"));
+      const page = Array.isArray(response) ? response : response.page;
       for (const event of page) {
         if (adapter) await locked(async () => {
           try {
@@ -454,7 +476,20 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
         });
         else await accept(event);
       }
-      if (page.length < 40) return;
+      if (!fixture && adapter && Array.isArray(response.receipts)) {
+        receiptsSupported = true;
+        const receipts = response.receipts.filter(item=>item && known.includes(item.user) && item.user !== accountOf(me) &&
+          Number.isSafeInteger(item.delivered) && Number.isSafeInteger(item.read) && item.read <= item.delivered);
+        const cached = await db.read(":receipts");
+        if (JSON.stringify(cached?.receipts) !== JSON.stringify(receipts)) {
+          await db.save({id:":receipts",receipts});
+          adapter.receipts?.(receipts);
+        }
+      }
+      if (page.length < 40) {
+        void reportReceipt();
+        return;
+      }
     }
   }
 
@@ -525,6 +560,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       void navigator.locks.request(scope,() => db.close());
     },{once:true});
     return {
+      reportReceipt,
       sentHere:id => recentSends.has(id),
       online() {
         if (connected) return;

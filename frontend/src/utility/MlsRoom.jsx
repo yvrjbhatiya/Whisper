@@ -10,6 +10,7 @@ import EncryptionRow from "./EncryptionRow";
 import { conversationEncryption } from "../lib/encryptionStatus";
 import InputBox from "./InputBox";
 import Messages from "./Messages";
+import { withReceipts } from "../lib/mlsTimeline";
 import { messageLabel } from "../lib/messageLabel";
 import StickerArt from "./StickerArt";
 import PrivatePreview from "./PrivatePreview";
@@ -32,7 +33,6 @@ function PrivateAttachment({row,runtime,open,downloading,mine,avatar,timestamp,o
         duration={Number.isFinite(info.duration) ? info.duration / 1000 : 0} onPlaybackChange={onPlaybackChange}
         mine={mine} avatar={avatar} metadata={timestamp}/>
     </div>
-    {save}
   </div>;
   const type = name.match(/\.([a-z0-9]{1,8})$/i)?.[1].toUpperCase() || "File";
   const size = info.size < 1048576 ? Math.max(1,Math.round(info.size/1024))+" KB" : (info.size/1048576).toFixed(1)+" MB";
@@ -310,9 +310,10 @@ function DevicePanel({runtime,entry,owner,view,source,onHistory,onPreference}) {
   </div>;
 }
 
-function Conversation({runtime,entry,owner,view,onBack,picker,profiles,source,onHistory,onDetails,onPreference,onOpenProfile}) {
+function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,source,onHistory,onDetails,onPreference,onOpenProfile}) {
   const [reply,setReply] = useState(null);
   const [edit,setEdit] = useState(null);
+  const messages = useMemo(() => withReceipts(view.rows,owner,view.receipts),[view.rows,owner,view.receipts]);
   const [members,setMembers] = useState(false);
   const [selection,setSelection] = useState(null);
   const [forward,setForward] = useState(null);
@@ -431,7 +432,7 @@ function Conversation({runtime,entry,owner,view,onBack,picker,profiles,source,on
             <RoomIcon icon={source?.icon} size={36}/>}
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="truncate text-base font-bold leading-tight tracking-tight">{title}</span>
-            <EncryptionStatus room={entry} view={view} compact />
+            {activity && !mismatch && view.online && !view.verificationFailed ? activity : <EncryptionStatus room={entry} view={view} compact />}
           </span>
         </button>
         {button("Search messages",<FiSearch size={20}/>,() => setSearch(""))}
@@ -445,7 +446,7 @@ function Conversation({runtime,entry,owner,view,onBack,picker,profiles,source,on
       </button>}
     {view.warning && <p role="alert" className="p-2 text-sm">{view.warning}</p>}
     {notice && <button className="p-2 text-xs" onClick={() => setNotice("")}>{notice}</button>}
-    <Messages arrivalHandler={runtime.arrivalHandler} messages={view.rows} userId={owner} user="You" isDirect={entry.isDirect} privateActions currentRoom={entry.name}
+    <Messages onViewingLatest={runtime.viewingLatest} arrivalHandler={runtime.arrivalHandler} messages={messages} userId={owner} user="You" isDirect={entry.isDirect} privateActions currentRoom={entry.name}
       encryptedChat={conversationEncryption(entry,view) === "verified" ? {entry,runtime} : null}
       profiles={profiles} pendingTransfers={transfers.pending}
       onOpenProfile={onOpenProfile}
@@ -472,7 +473,9 @@ function Conversation({runtime,entry,owner,view,onBack,picker,profiles,source,on
     </div>}
     {mismatch ? <button onClick={toggleMembers} className="p-3 text-sm">Review device codes to resume sending</button> :
     !entry.canSend ? <p role="status" className="p-3 text-center text-sm">You cannot send messages in this group.</p> :
-    <InputBox account={owner} privateTextOnly privateEmoji privateMedia picker={picker} onSendMedia={sendFiles} currentRoom={entry.name} inputRef={field} clipboard={{}}
+    <InputBox account={owner} typingRoom={entry.fixture ? undefined : entry.source} privateTextOnly privateEmoji privateMedia picker={picker} onSendMedia={sendFiles} currentRoom={entry.name} inputRef={field} clipboard={{}}
+      mentionMembers={entry.group ? (source?.memberIds || []).filter(id=>id !== owner && entry.roster.names[id])
+        .map(id=>({id,username:entry.roster.names[id],displayName:profiles?.[id]?.displayName,avatar:profiles?.[id]?.avatar})) : []}
       privateDraft={view.draft} onPrivateDraft={changed} onSendMessage={send}
       onSendSticker={(stickerId,quoted) => runtime.send({type:"sticker",stickerId,reply:quoted?._id})}
       replying={reply} onCancelReply={() => setReply(null)}
@@ -518,7 +521,7 @@ function useRoomPicker(runtime) {
   }, [runtime]);
 }
 
-export default function MlsRoom({directory,entry,onBack,profiles,source,onHistory,onDetails,onPreference,onOpenProfile}) {
+export default function MlsRoom({activity,directory,entry,onBack,profiles,source,onHistory,onDetails,onPreference,onOpenProfile}) {
   const {owner} = directory;
   const runtime = directory.runtime.room(entry.name);
   const picker = useRoomPicker(runtime);
@@ -545,7 +548,7 @@ export default function MlsRoom({directory,entry,onBack,profiles,source,onHistor
     {!showConversation && onHistory && <button className="p-3 text-sm" onClick={onHistory}>Older messages · Read only</button>}
     {view.state === "offline" && <p className="m-auto p-5 text-sm">Reconnect to verify these devices.</p>}
     {entry.canSend && <input hidden type="file" ref={picker.input} onChange={picker.finish} onCancel={picker.finish}/>}
-    {showConversation && <Conversation runtime={runtime} entry={entry} owner={owner} view={view} onBack={onBack} picker={picker} profiles={profiles}
+    {showConversation && <Conversation activity={activity} runtime={runtime} entry={entry} owner={owner} view={view} onBack={onBack} picker={picker} profiles={profiles}
       source={source} onHistory={onHistory} onDetails={onDetails} onPreference={onPreference} onOpenProfile={onOpenProfile}/>}
   </section>;
 }

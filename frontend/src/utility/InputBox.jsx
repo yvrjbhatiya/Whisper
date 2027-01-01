@@ -165,7 +165,7 @@ const pickMimeType = () => {
 const clock = (seconds) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
-function InputBox({ account, privateTextOnly = false, privateEmoji = false, privateMedia = false, picker, privateDraft = "", onPrivateDraft, onPrivateDocument, active = true, currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onSendMedia, onSendSticker, mentionMembers = [], inputRef }) {
+function InputBox({ account, typingRoom, privateTextOnly = false, privateEmoji = false, privateMedia = false, picker, privateDraft = "", onPrivateDraft, onPrivateDocument, active = true, currentRoom, clipboard, token, onLeave, editing, onCancelEdit, onSubmitEdit, replying, onCancelReply, onSendMessage, onSendMedia, onSendSticker, mentionMembers = [], inputRef }) {
   const [recent, setRecent] = useState(null);
   const history = useMemo(() => recent && recent.account === account ? recent.items : readPickerHistory(account), [account, recent]);
   const remember = (group, ids) => {
@@ -197,7 +197,9 @@ function InputBox({ account, privateTextOnly = false, privateEmoji = false, priv
   const selectMention = (member) => {
     if (!mention) return;
     const insert = `@${member.username} `;
-    setMessage((value) => value.slice(0, mention.start) + insert + value.slice(mention.end));
+    const next = message.slice(0, mention.start) + insert + message.slice(mention.end);
+    setMessage(next);
+    if (!editing) onPrivateDraft?.(next);
     const cursor = mention.start + insert.length;
     setMention(null);
     pendingCursor.current = cursor;
@@ -251,17 +253,18 @@ function InputBox({ account, privateTextOnly = false, privateEmoji = false, priv
   const typingTimerRef = useRef(null);
   const lastTypingRef = useRef(0);
 
+  const typingDestination = privateTextOnly ? typingRoom : currentRoom;
   const stopTyping = () => {
     clearTimeout(typingTimerRef.current);
+    if (lastTypingRef.current && socket.connected && typingDestination) socket.emit("typing", { room: typingDestination, active: false });
     lastTypingRef.current = 0;
-    if (!privateTextOnly && socket.connected && currentRoom) socket.emit("typing", { room: currentRoom, active: false });
   };
   const signalTyping = () => {
-    if (privateTextOnly || !socket.connected || !currentRoom) return;
+    if (!typingDestination || !socket.connected) return;
     const now = Date.now();
     if (!lastTypingRef.current || now - lastTypingRef.current >= 1500) {
       lastTypingRef.current = now;
-      socket.emit("typing", { room: currentRoom, active: true });
+      socket.emit("typing", { room: typingDestination, active: true });
     }
     clearTimeout(typingTimerRef.current);
     typingTimerRef.current = setTimeout(stopTyping, 3500);
@@ -275,7 +278,7 @@ function InputBox({ account, privateTextOnly = false, privateEmoji = false, priv
       stopTyping();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentRoom]);
+  }, [typingDestination]);
 
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
@@ -972,7 +975,7 @@ function InputBox({ account, privateTextOnly = false, privateEmoji = false, priv
                   onSelect={(e) => updateMention(e.currentTarget.value, e.currentTarget.selectionStart)}
                   onPaste={paste}
                   spellCheck={privateTextOnly ? false : undefined}
-                  onFocus={() => { surface.focusInput(); signalTyping(); }}
+                  onFocus={() => { surface.focusInput(); }}
                   onBlur={() => { surface.blurInput(); stopTyping(); }}
                   onKeyDown={(e) => {
                     if (e.key === "Escape" && mention) { e.preventDefault(); setMention(null); return; }

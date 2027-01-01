@@ -125,6 +125,7 @@ function Messages({
   privateTextOnly = false,
   encryptedChat,
   privateActions = false,
+  onViewingLatest,
   privateAttachment,
   pendingTransfers,
   messages = [],
@@ -182,6 +183,9 @@ function Messages({
   const reactionPressRef = useRef({ timer: null, fired: false, x: 0, y: 0 });
 
   const [atBottom, setAtBottom] = useState(true);
+  useEffect(() => {
+    onViewingLatest?.(atBottom && !search && !hasNewer);
+  },[atBottom,search,hasNewer,onViewingLatest]);
   const [unreadWhileAway, setUnreadWhileAway] = useState(0);
   const [stickyDate, setStickyDate] = useState("");
   const [stickyDateVisible, setStickyDateVisible] = useState(false);
@@ -536,7 +540,11 @@ function Messages({
     };
     screen?.addEventListener("whisper:composer-resize", follow);
     const intent = ["pointerdown", "touchmove", "wheel", "keydown"];
-    intent.forEach(type => el.addEventListener(type, release, { passive: true }));
+    const interrupt = () => {
+      release();
+      if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) atBottomRef.current = false;
+    };
+    intent.forEach(type => el.addEventListener(type, interrupt, { passive: true }));
     const observer = new ResizeObserver(() => {
       if (atBottomRef.current && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) > 1) scrollToEnd(false);
     });
@@ -547,7 +555,7 @@ function Messages({
       release();
       observer.disconnect();
       screen?.removeEventListener("whisper:composer-resize", follow);
-      intent.forEach(type => el.removeEventListener(type, release));
+      intent.forEach(type => el.removeEventListener(type, interrupt));
     };
   }, []);
 
