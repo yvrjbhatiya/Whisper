@@ -27,7 +27,7 @@ function PrivateAttachment({row,runtime,open,downloading,mine,avatar,timestamp,o
   const disabled = downloading || Boolean(row.pendingState);
   const save = <button type="button" disabled={disabled} aria-busy={downloading}
     aria-label={`Save ${name}`} onClick={() => open(row)}
-    className="grid h-9 w-9 shrink-0 place-items-center rounded-full">
+    className="ui-action grid shrink-0 place-items-center rounded-full">
     {downloading ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <FiDownload size={17}/>}
   </button>;
   if (info.thumbnail_file) return <Thumbnail key={row.privateFile.id} row={row} runtime={runtime} online={online} open={open} mine={mine} disabled={disabled} timestamp={timestamp} onGifPreview={onGifPreview}/>;
@@ -100,7 +100,7 @@ function Thumbnail({row,runtime,open,disabled,timestamp,mine,online,onGifPreview
       onGifPreview(image.full,element.current,() => open(row,false,image.full));
     } else open(row,true,image?.full,element.current);
   };
-  return <div className="message-visual" style={{width:Math.max(112,Math.min(Number.isFinite(w) ? w : 300,320,340*ratio)),aspectRatio:ratio}}>
+  return <div className="message-visual" style={{width:row.media.kind === "m.sticker" ? "var(--ui-sticker)" : "var(--ui-media)",aspectRatio:ratio}}>
     <button ref={element} type="button" data-reply-swipe="true" aria-busy={busy}
       aria-label={waiting ? "Download image" : failed && !video ? "Retry image" : "Open preview"}
       onClick={action} disabled={disabled || busy || (!video && !image && !failed && !waiting)}

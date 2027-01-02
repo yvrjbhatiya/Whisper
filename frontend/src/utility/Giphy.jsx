@@ -80,7 +80,7 @@ export function GifMessage({ row, timestamp, onPreview }) {
   const {element,blob,status} = useGifSource(row.text,true);
   const canvas = useRef(null);
   useGifPlayback(blob,canvas);
-  return <div className="relative w-[min(60vw,256px)] max-w-full overflow-hidden rounded-2xl">
+  return <div className="relative w-[var(--ui-media)] max-w-full overflow-hidden rounded-[var(--message-radius)]">
     <button ref={element} type="button" data-reply-swipe="true"
       style={{aspectRatio:row.gifRatio || 1, maxHeight:340}}
       className="relative grid min-h-20 w-full place-items-center text-sm font-semibold"

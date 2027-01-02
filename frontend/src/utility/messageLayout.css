@@ -209,7 +209,7 @@
   pointer-events: none;
 }
 
-.message-bubble--file { width: 17rem; }
+.message-bubble--file { width: min(100%, 272px); }
 .message-file-card {
   margin: 4px 4px 0;
   overflow: hidden;
@@ -222,8 +222,23 @@
   padding: 5px var(--message-inset) 6px;
 }
 
-.message-bubble--voice { width: 282px; }
-.message-voice { padding: 7px; }
+.message-bubble--voice { width: min(100%, 282px); }
+.message-voice { padding: 7px; column-gap: 6px; }
+.message-voice button { width: 48px; height: 48px; }
+.message-voice button > svg { width: var(--ui-icon); height: var(--ui-icon); }
+.message-voice .justify-between { flex-wrap: wrap; }
+.message-file-card button { min-height: var(--ui-target); }
+.message-file-card button > span:first-child { max-width: 36px; }
+.message-file-card button > span:first-child svg { width: var(--ui-icon); height: var(--ui-icon); }
+.message-visual:has(.message-video-duration) { min-height: 100px; }
+.message-visual:has(.message-video-duration) .message-visual-overlay { padding-left: 3.5em; }
+.message-visual-overlay .message-metadata { flex-wrap: wrap; justify-content: flex-end; white-space: normal; }
+.message-single-emoji { max-width: 100%; }
+.message-single-emoji img { max-height: var(--ui-sticker); }
+@media (max-width: 480px) {
+  .message-file-card button { padding-inline: 6px; column-gap: 4px; }
+  .message-file-card { margin-inline: 2px; }
+}
 
 .message-bubble--bare { background: none; }
 .message-bubble--transparent { color: theme('colors.ink.900'); }

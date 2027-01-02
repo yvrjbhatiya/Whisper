@@ -35,7 +35,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
   const dimensions = attachment.width > 0 && attachment.height > 0 ? attachment : aspect?.id === attachment.id ? aspect : attachment;
   const ratio = dimensions.width > 0 && dimensions.height > 0 ? dimensions.width / dimensions.height : 0;
   const frameStyle = timeline && {
-    width: ratio ? Math.max(112, Math.min(dimensions.width, 320, 340 * ratio)) : 300,
+    width: "var(--ui-media)",
     aspectRatio: ratio || (video ? "16 / 9" : "4 / 3"),
   };
   const rememberSize = (width, height) => {
@@ -269,7 +269,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
             {loading ? <span role="status" className="motion-tab text-xs tabular-nums">{percent == null ? "…" : `${percent}%`}</span> : <FiPlay size={19} />}
           </span>
         </button>
-        <button type="button" onClick={saveFile} aria-label={`Download ${attachment.name}`} className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-full bg-black/60 text-white"><FiDownload size={17} /></button>
+        <button type="button" onClick={saveFile} aria-label={`Download ${attachment.name}`} className="ui-action absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-full bg-black/60 text-white"><FiDownload size={17} /></button>
         {Number.isFinite(attachment.duration) && attachment.duration > 0 && <span className="message-video-duration">{formatMediaDuration(attachment.duration)}</span>}
         {overlay}
       </>}
@@ -298,7 +298,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
             </span>
           </span>
         </button>
-        {!mine && <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={saveFile} aria-label={`Download ${attachment.name}`} title="Download file" className="mr-1 grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"><FiDownload size={17} /></button>}
+        {!mine && <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={saveFile} aria-label={`Download ${attachment.name}`} title="Download file" className="ui-action mr-1 grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"><FiDownload size={17} /></button>}
       </div>
       {videoUrl && <video controls playsInline preload="auto" src={videoUrl} className="w-full max-h-72" onLoadedData={saveVideoPoster}
         onError={() => { setVideoUrl(""); notify.error("This video could not play on this device."); }} />}

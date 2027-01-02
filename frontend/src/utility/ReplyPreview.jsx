@@ -44,7 +44,7 @@ export default function ReplyPreview({ reply, original, accountId, mine, onJump 
   const text = deleted ? "Message deleted" : messageLabel(original) || messageLabel(reply) || excerpt;
   const showThumbnail = previewId && thumbnail?.previewId === previewId && thumbnail.accountId === accountId;
   return <div role="button" tabIndex={0} data-reply-swipe="true" onClick={(event) => { event.stopPropagation(); onJump?.(reply.id); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); onJump?.(reply.id); } }} aria-label={`Jump to quoted message: ${text}`} className="message-reply cursor-pointer transition hover:brightness-95">
-    <div className="min-w-0 flex-1 px-2 py-1.5 text-[0.8125rem] leading-snug">
+    <div className="min-w-0 flex-1 px-2 py-1.5 ui-description leading-snug">
       {!deleted && reply.user && <span className={`block truncate font-semibold ${mine ? "text-white" : "text-ink-700 dark:text-iris-300"}`}>{reply.user}</span>}
       <span className="mt-0.5 flex min-w-0 items-start gap-1 opacity-80">{Icon && <Icon className="mt-0.5 shrink-0" size={13} />}<span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">{text}</span></span>
     </div>

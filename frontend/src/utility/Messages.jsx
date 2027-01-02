@@ -838,7 +838,7 @@ function Messages({
                     )}
 
                     <div
-                      style={{ "--message-gutter": `${(hasGroupAvatar ? 34 : 0) + (quickForward ? 40 : 0)}px` }}
+                      style={{ "--message-gutter": `${(hasGroupAvatar ? 34 : 0) + (quickForward ? 50 : 0)}px` }}
                       className={`message-column ${activeReactions.length && !msg.deleted ? "message-column--reacted" : ""} ${mine ? "items-end" : "items-start"}`}
                     >
                       {msg.deleted ? (
@@ -952,7 +952,7 @@ function Messages({
 
                           {msg.stickerId ? (
                             <div className="message-single-emoji">
-                              <div className="grid aspect-square w-[min(38vw,148px)] place-items-center">
+                              <div className="grid aspect-square w-[var(--ui-sticker)] max-w-full place-items-center">
                                 <StickerArt key={msg.stickerId} id={msg.stickerId} />
                               </div>
                               {!caption && <div className="message-emoji-pill">{timestamp}</div>}
@@ -1082,7 +1082,7 @@ function Messages({
                         </MotionPanel>
                       )}</AnimatePresence>
                       {quickForward && (
-                        <button type="button" aria-label="Forward message" title="Forward" onClick={(event) => { event.stopPropagation(); onForwardMessage(msg); }} className={`absolute top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-fog-100 text-ink-600 dark:bg-coal-raised dark:text-neutral-200 ${mine ? "-left-10" : "-right-10"}`}>
+                        <button type="button" aria-label="Forward message" title="Forward" onClick={(event) => { event.stopPropagation(); onForwardMessage(msg); }} className={`ui-action absolute top-1/2 z-10 grid h-[48px] w-[48px] -translate-y-1/2 place-items-center rounded-full bg-fog-100 text-ink-600 dark:bg-coal-raised dark:text-neutral-200 ${mine ? "-left-[50px]" : "-right-[50px]"}`}>
                           <GoShareAndroid size={19} />
                         </button>
                       )}
