@@ -5,7 +5,7 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import HomeFilterPager from "../utility/HomeFilterPager";
 import MotionPanel from "../utility/MotionPanel";
 import { AnimatePresence } from "framer-motion";
-import { animateInteraction, motionAllowed } from "../lib/motion";
+import { animateInteraction, motionAllowed, motionTiming } from "../lib/motion";
 import PrivateConversation from "../utility/MlsRoom";
 import { useState, useLayoutEffect, useEffect, useRef, useCallback, useMemo, memo } from "react";
 import useMlsDirectory, { requireMls } from "../lib/useMlsDirectory";
@@ -333,11 +333,16 @@ function RoomActivity({ currentRoom, userId, direct, peerStatus, activePeerOnlin
     : "";
 
   const status = typingStatus || peerStatus;
-  if (!status) return null;
   const color = typingStatus || activePeerOnline ? "text-iris-600 dark:text-iris-300" : "text-ink-800 dark:text-neutral-400";
   return (
-    <span className={`block truncate text-xs ${color} ${direct ? "ml-0.5 leading-none" : ""} ${direct && (typingStatus || activePeerOnline) ? "font-medium" : ""}`}>
-      {typingStatus ? <span className="motion-typing">{typingStatus}</span> : peerStatus}
+    <span className={`grid min-w-0 text-xs ${direct ? "ml-0.5 leading-none" : ""}`}>
+      <AnimatePresence initial={false}>
+        {status && <MotionPanel as="span" key={typingStatus ? "typing" : "presence"}
+          fromScale={1} duration={motionTiming.icon / 1000}
+          className={`col-start-1 row-start-1 truncate ${color} ${direct && (typingStatus || activePeerOnline) ? "font-medium" : ""}`}>
+          {typingStatus ? <span className="motion-typing">{typingStatus}</span> : peerStatus}
+        </MotionPanel>}
+      </AnimatePresence>
     </span>
   );
 }

@@ -52,26 +52,26 @@ const hasOther = (list, senderId) =>
   (list || []).some((id) => String(id) !== String(senderId));
 
 function Ticks({ msg }) {
-  if (msg.pendingState) {
-    const Icon = msg.pendingState === "failed" ? FiAlertCircle : FiClock;
-    const label = { failed: "Failed", uploading: "Uploading", sending: "Sending" }[msg.pendingState] || "Pending";
-    return <Icon size={14} aria-label={label} />;
-  }
+  const pending = Boolean(msg.pendingState);
+  const failed = msg.pendingState === "failed";
   const read = hasOther(msg.readBy, msg.userId);
   const delivered = read || hasOther(msg.deliveredTo, msg.userId);
-  const label = read ? "Read" : delivered ? "Delivered" : "Sent";
+  const label = pending ? ({ failed: "Failed", uploading: "Uploading", sending: "Sending" }[msg.pendingState] || "Pending")
+    : read ? "Read" : delivered ? "Delivered" : "Sent";
   const color = read ? "text-iris-300" : "text-white/80";
 
   return (
     <span
-      className="inline-flex shrink-0 items-center"
+      className="message-ticks"
       aria-label={label}
       title={label}
     >
-      <FiCheck size={14} strokeWidth={3} className={color} />
-      {delivered && (
-        <FiCheck size={14} strokeWidth={3} className={`-ml-2 ${color}`} />
-      )}
+      <FiClock size={14} opacity={pending && !failed ? 1 : 0} />
+      {failed && <FiAlertCircle size={14} />}
+      <FiCheck size={14} strokeWidth={3} className={color} opacity={pending ? 0 : 1}
+        style={{ transform: delivered ? "translateX(-3px)" : "none" }} />
+      <FiCheck size={14} strokeWidth={3} className={color} opacity={!pending && delivered ? 1 : 0}
+        style={{ transform: "translateX(3px)" }} />
     </span>
   );
 }
@@ -105,20 +105,20 @@ function TimelineBubbleRow({ message, mine, arrivals, children, className }) {
   const ref = useRef(null);
   const previous = useRef(null);
   const reactions = (message.reactions || []).map((item) => item.userIds?.length ? `${item.emoji}:${item.userIds.length}` : "").join("|");
-  const status = mine && (message.pendingState || (hasOther(message.readBy, message.userId) ? "read" : hasOther(message.deliveredTo, message.userId) ? "delivered" : "sent"));
   useLayoutEffect(() => {
     const row = ref.current;
     const before = previous.current;
-    previous.current = { status, reactions, deleted: message.deleted };
-    if (!motionAllowed()) return;
+    previous.current = { reactions, deleted: message.deleted };
     if (!before && arrivals.take(message._id, performance.now())) {
-      animateInteraction(row.querySelector("[data-message-bubble]"), [{ opacity: .55, translate: "0 3px" }, { opacity: 1, translate: "0 0" }], motionTiming.message);
+      animateInteraction(row.querySelector("[data-message-bubble]"), [
+        { opacity: mine ? .62 : .75, translate: mine ? "0 9px" : "0 3px" },
+        { opacity: 1, translate: "0 0" },
+      ], mine ? motionTiming.send : motionTiming.message);
     } else if (before) {
-      if (before.status !== status) animateInteraction(row.querySelector(".message-metadata-position,.message-file-footer,.message-visual-overlay,.message-voice .message-metadata,.message-emoji-pill"), [{ opacity: .45 }, { opacity: 1 }], motionTiming.icon);
       if (message.deleted && !before.deleted) animateInteraction(row.querySelector(".message-deleted"), [{ opacity: .35 }, { opacity: 1 }], motionTiming.message);
       if (before.reactions && reactions && before.reactions !== reactions) animateInteraction(row.querySelector(".message-reactions"), [{ scale: ".94", opacity: .6 }, { scale: "1.025", offset: .7 }, { scale: "1", opacity: 1 }], motionTiming.reaction);
     }
-  }, [arrivals, message._id, message.deleted, reactions, status]);
+  }, [arrivals, message._id, message.deleted, reactions, mine]);
   return <div ref={ref} data-message-id={message._id} className={className}>{children}</div>;
 }
 
@@ -315,13 +315,16 @@ function Messages({
   const arrivals = useMemo(createArrivalQueue, []);
   useLayoutEffect(() => () => arrivals.clear(), [arrivals, currentRoom]);
   useLayoutEffect(() => {
-    if (!arrivalHandler) return undefined;
+    if (!arrivalHandler || needle || hasNewer || loadingPage) {
+      arrivals.clear();
+      return undefined;
+    }
     arrivalHandler.current = (room, id) => {
       if (id && room === currentRoom && !needle && !rowIndices.has(String(id)) && atBottomRef.current && motionAllowed())
         arrivals.mark(id, performance.now());
     };
     return () => { arrivalHandler.current = null; };
-  }, [arrivalHandler, currentRoom, needle, rowIndices, arrivals]);
+  }, [arrivalHandler, currentRoom, needle, rowIndices, arrivals, hasNewer, loadingPage]);
   const voiceIndex = playingVoice ? visibleMessages.findIndex((row) => (row.voice?.id || row.privateFile?.id) === playingVoice) : -1;
   const focusIndex = useMemo(() => focusedKey == null ? -1 :
     visibleMessages.findIndex(row => timelineKey(row) === focusedKey), [visibleMessages, focusedKey]);

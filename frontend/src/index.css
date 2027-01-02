@@ -519,7 +519,11 @@ input, textarea, [contenteditable="true"] {
   pointer-events: none;
 }
 .motion-selection { transition: background-color 110ms ease-out; }
-.message-metadata svg { transition: color 120ms ease-out; }
+.message-ticks { display: inline-grid; place-items: center; width: 20px; height: 14px; }
+.message-ticks svg { grid-area: 1 / 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .message-ticks svg { transition: opacity 110ms ease-out, transform 110ms ease-out, color 110ms ease-out; }
+}
 
 @media (prefers-reduced-motion: no-preference) {
   :where(button:enabled:not([data-message-bubble], [data-chat-selection-row], [style])) {
