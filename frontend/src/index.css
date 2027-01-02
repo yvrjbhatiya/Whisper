@@ -116,18 +116,25 @@ input, textarea, [contenteditable="true"] {
   background: rgba(255, 255, 255, 0.22);
 }
 
-.reaction-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(100, 115, 180, 0.45) transparent;
-  overscroll-behavior-x: contain;
-  touch-action: pan-x;
-  -webkit-overflow-scrolling: touch;
-}
+.reaction-scroll { overscroll-behavior-x: contain; touch-action: pan-x; }
+:is(.reaction-scroll, .overflow-x-auto, .overflow-x-scroll, .composer-panel *) { scrollbar-width: none; }
+:is(.reaction-scroll, .overflow-x-auto, .overflow-x-scroll, .composer-panel *)::-webkit-scrollbar { display: none; }
 
-.reaction-scroll::-webkit-scrollbar { height: 3px; }
-.reaction-scroll::-webkit-scrollbar-thumb { background: rgba(100, 115, 180, 0.45); border-radius: 999px; }
-.dark .reaction-scroll { scrollbar-color: rgba(255, 255, 255, 0.3) transparent; }
-.dark .reaction-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.3); }
+[data-reaction-picker="true"] {
+  display: grid;
+  grid-template-columns: repeat(7,minmax(0,1fr));
+  padding: 4px;
+  max-width: calc(100% - max(8px,var(--safe-left)) - max(8px,var(--safe-right)));
+}
+[data-reaction-picker="true"] .reaction-scroll { display: contents; }
+[data-reaction-picker="true"] > span { display: none; }
+[data-reaction-picker="true"] button {
+  width: 100%;
+  height: var(--ui-target);
+  font-size: min(1.75rem, 10vw, 38px);
+  line-height: 1;
+}
+[data-reaction-picker="true"] svg { width: var(--ui-icon); height: var(--ui-icon); }
 
 :focus-visible {
   outline-offset: 2px;

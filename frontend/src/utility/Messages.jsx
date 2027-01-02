@@ -1132,15 +1132,13 @@ function Messages({
             8,
             Math.min(
               window.innerHeight - 60,
-              below ? rect.bottom + 8 : rect.top - 56,
+              below ? rect.bottom + 8 : rect.top - 64,
             ),
           );
           const menuWidth =
             mode === "reactions"
               ? Math.min(
-                  320,
-                  window.innerWidth - 16,
-                  reactions.length * 46 + 56,
+                  344, window.innerWidth - 16,
                 )
               : mode === "removeReaction"
                 ? 160
@@ -1320,7 +1318,7 @@ function Messages({
                   className="pointer-events-auto absolute flex max-w-[calc(100vw-1rem)] items-center overflow-hidden rounded-full bg-white/95 p-1 text-ink-900 ring-1 ring-fog-200 backdrop-blur transition-colors duration-300 dark:bg-coal-raised/95 dark:text-white dark:ring-white/10"
                   style={{
                     top,
-                    ...(mode === "reactions" ? { left: Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.left)) } : { right }),
+                    ...(mode === "reactions" ? { left: `clamp(max(8px,var(--safe-left)), ${rect.left}px, 100% - ${menuWidth}px - max(8px,var(--safe-right)))` } : { right }),
                     ...(mode === "reactions" ? { width: menuWidth } : {}),
                   }}
                 >
@@ -1342,7 +1340,7 @@ function Messages({
                         className="reaction-scroll flex min-w-0 flex-1 snap-x snap-proximity items-center gap-0.5 overflow-x-auto px-1"
                         aria-label="Recent reactions"
                       >
-                        {reactions.map((emoji) => (
+                        {reactions.slice(0, 6).map((emoji) => (
                           <button
                             key={emoji}
                             type="button"

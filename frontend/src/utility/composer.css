@@ -1,7 +1,7 @@
 .composer {
   --composer-inset: .5rem;
   --composer-bottom: calc(var(--safe-bottom) + .25rem);
-  padding: .25rem var(--composer-inset) var(--composer-bottom);
+  padding: 4px max(var(--safe-right),var(--composer-inset)) var(--composer-bottom) max(var(--safe-left),var(--composer-inset));
   --composer-ease: var(--motion-easeChange, cubic-bezier(.4, 0, .2, 1));
   --composer-open: var(--motion-easeOut, cubic-bezier(.16, 1, .3, 1));
   --composer-close: var(--motion-easeIn, cubic-bezier(.4, 0, 1, 1));
@@ -22,8 +22,8 @@
 
 .composer-row > .composer-icons {
   align-self: flex-end;
-  width: 46px;
-  height: 46px;
+  width: var(--ui-target);
+  height: var(--ui-target);
 }
 
 .composer-clip svg {
@@ -173,7 +173,7 @@
 
 .composer-segments {
   width: 59%;
-  height: 30px;
+  height: var(--ui-target);
 }
 
 .composer-segments button + button {
@@ -235,7 +235,30 @@
 
 .composer-segments { touch-action: pan-y; }
 
-.composer-slot[data-compact="true"] .composer-tabs > button { height: 36px; }
+.composer-tabs > button, .composer-row button, .picker-search-bar button {
+  min-width: var(--ui-target);
+  min-height: var(--ui-target);
+}
+.composer-row { column-gap: 6px; }
+.composer-row button { width: var(--ui-target); height: var(--ui-target); }
+.composer-row button > svg, .composer-tabs svg, .picker-search-bar svg, .media-search-tabs svg {
+  width: var(--ui-icon); height: var(--ui-icon);
+}
+.composer-pill textarea { padding: 10px 4px; line-height: var(--ui-leading); }
+.picker-search-bar, .media-search-tabs { min-height: var(--ui-target); }
+.composer-actions { grid-template-columns: repeat(auto-fit,minmax(min(100%,max(25%,5rem)),1fr)); }
+.composer-actions button { overflow-wrap: anywhere; min-width: 0; }
+.composer-actions svg { width: var(--ui-icon); height: var(--ui-icon); }
+.composer-panel .sticker-picker button { min-height: var(--ui-target); }
+.composer-panel .sticker-picker button.h-10 { width: var(--ui-target); }
+@media (max-width: 480px) {
+  .composer { --composer-inset: 6px; }
+  .composer-row { column-gap: 4px; }
+  .composer-row .composer-pill { column-gap: 0; }
+  .composer-row .composer-pill > div { padding-inline: 2px; gap: 2px; }
+  .composer-row .composer-pill > div:has(.tabular-nums) { height: auto; min-height: 48px; flex-wrap: wrap; }
+  .composer-row .composer-pill .tabular-nums { width: auto; }
+}
 .composer-slot[data-search-open="true"] .composer-panel { border-radius: 0; }
 
 .emoji-results {

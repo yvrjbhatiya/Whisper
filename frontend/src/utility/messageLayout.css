@@ -31,7 +31,7 @@
 
 
 
-.message-column--reacted { padding-bottom: 17px; }
+.message-column--reacted { padding-bottom: max(17px, .875rem); }
 
 .message-bubble {
   position: relative;
@@ -303,6 +303,8 @@
   background: #fff;
 }
 
+.message-reactions > span { font-size: var(--ui-description); }
+.message-reactions { max-width: 100%; gap: 2px; }
 .dark .message-reactions {
   outline-color: theme('colors.coal.input');
   background: theme('colors.coal.raised');
