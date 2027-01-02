@@ -114,6 +114,7 @@ const broadcastPresence = async (userId, online, lastSeen) => {
 const activePushTokens = async (filter) => {
     const candidates = await DeviceToken.find({ sessionId: { $exists: true, $ne: null }, ...filter })
       .select("token platform sessionId userId notificationCredentialHash");
+    if (!candidates.length) return [];
     const active = await Session.find({ _id: { $in: candidates.map((entry) => entry.sessionId) }, revokedAt: null })
       .select("userId").lean();
     const owners = new Map(active.map((session) => [String(session._id), String(session.userId)]));
@@ -126,12 +127,16 @@ const sendPush = async (room, senderId, message, mlsSessions) => {
     const kind = room.isDirect ? "direct" : "room";
     const banned = new Set((room.bannedMembers || []).map(String));
     const recipients = room.members.filter((id) => String(id) !== String(senderId) && !banned.has(String(id)));
-    const users = await User.find({ _id: { $in: recipients }, isDeleted: { $ne: true },
-      ...(room.isDirect && { blockedUsers: { $ne: senderId } }) }).select("notificationSettings mutedRooms");
+    if (!recipients.length) return;
+    const [users,sender,candidates] = await Promise.all([
+      User.find({ _id: { $in: recipients }, isDeleted: { $ne: true },
+        ...(room.isDirect && { blockedUsers: { $ne: senderId } }) }).select("notificationSettings mutedRooms"),
+      room.isDirect ? User.findById(senderId).select("blockedUsers") : null,
+      activePushTokens({ userId: { $in: recipients }, ...(mlsSessions && {platform:"android",sessionId:{$in:mlsSessions}}) }),
+    ]);
     const allowed = new Set(users.filter((user) => canSendPush(user, room)).map((user) => String(user._id)));
-    const tokens = await activePushTokens({ userId: { $in: [...allowed] }, ...(mlsSessions && {platform:"android",sessionId:{$in:mlsSessions}}) });
+    const tokens = candidates.filter(entry=>allowed.has(String(entry.userId)));
     if (!tokens.length) return;
-    const sender = room.isDirect ? await User.findById(senderId).select("blockedUsers") : null;
     const blocked = new Set((sender?.blockedUsers || []).map(String));
     const expired = [];
     for (let offset = 0; offset < tokens.length; offset += 500) {

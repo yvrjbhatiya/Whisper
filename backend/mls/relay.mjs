@@ -41,6 +41,43 @@ export async function mountMls({db,router,io,sendPush}) {
   const setupId = (room,kind,id) => room+":"+kind+":"+id;
   const notify = (members,room,id) => io.to(members.map(userRoom)).emit("mls:hint",{room,id});
 
+  // Only local, enrolled sockets can be reauthenticated here. Other nodes
+  // and older clients retain the normal hint + authenticated delta fetch.
+  function deliver(members,enrolled,{room,id,wire,seq,sender}) {
+    const namespace = io.of?.("/");
+    const direct = [];
+    const hint = {room,id};
+    for (const {sessionId,device} of enrolled) {
+      if (device === sender) continue;
+      for (const sid of namespace?.adapter.rooms.get("session:"+sessionId) || []) {
+        const socket = namespace.sockets.get(sid);
+        if (!socket?.connected || String(socket.data.sessionId) !== sessionId) continue;
+        direct.push(sid);
+        void deliverLocal(socket,sessionId,accountOf(device)).catch(()=>{});
+      }
+    }
+    const recipients = io.to(members.map(userRoom));
+    (direct.length ? recipients.except(direct) : recipients).emit("mls:hint",hint);
+
+    async function deliverLocal(socket,sessionId,owner) {
+      let sent = false;
+      function emit(body) {
+        if (!sent && socket.connected) socket.emit("mls:hint",body);
+        sent = true;
+      }
+      const timer = setTimeout(()=>emit(hint),1500);
+      try {
+        const auth = await controller.getSession(socket.handshake.auth.token,"",true);
+        if (auth?.firebaseAuthenticated && String(auth.session._id) === sessionId &&
+            String(auth.user._id) === owner)
+          emit({...hint,frame:{room,id,wire,seq,sender,_id:cursor(seq)}});
+      } finally {
+        clearTimeout(timer);
+        emit(hint);
+      }
+    }
+  }
+
   async function endpoint(room,user,sessionId,row) {
     const _id = room+":"+sessionId;
     if (!row) {
@@ -171,14 +208,18 @@ export async function mountMls({db,router,io,sendPush}) {
 
   async function liveDevices(room,devices,session) {
     const records = await endpoints.find({room,device:{$in:devices}},{session}).toArray();
-    return records.length === devices.length && await Session.countDocuments({
+    const live = records.length === devices.length && await Session.countDocuments({
       _id:{$in:records.map(r=>r.sessionId)},revokedAt:null}).session(session || null) === devices.length;
+    return live ? records : null;
   }
   async function writable(req,session) {
     const {room,chat,state,members} = req.mls;
     if (!state.established || !permissions.permitsPosting(chat,req.owner)) fail(403);
     if (!((state.partial || req.mls.record.automatic) && state.group ? accountsOf(state.devices).every(id=>members.includes(id)) :
-        same(accountsOf(state.devices),members)) || !await liveDevices(room,state.devices,session)) fail(409);
+        same(accountsOf(state.devices),members))) fail(409);
+    const enrolled = await liveDevices(room,state.devices,session);
+    if (!enrolled) fail(409);
+    return enrolled;
   }
 
   router.put("/:room/media/:id",express.raw({type:"application/octet-stream",limit:3145728,inflate:false}),route(async(req,res)=>{
@@ -313,8 +354,9 @@ export async function mountMls({db,router,io,sendPush}) {
       try { validateFrame("application",wire,room,sender,id,{epoch:state.epoch}); }
       catch { fail(state.epoch > 1 ? 409 : 400); }
     }
+    let enrolled;
     await transact(async session => {
-      if (!change) await writable(req,session);
+      if (!change) enrolled = await writable(req,session);
       else if (!refresh && !await liveDevices(room,[sender],session)) fail(403);
       if (automatic && operation==="revoke" && await liveDevices(room,[target],session)) fail(403);
       if (add && !await liveDevices(room,[target],session)) fail(409);
@@ -340,12 +382,12 @@ export async function mountMls({db,router,io,sendPush}) {
       }
       await events.insertOne(event,{session});
     });
-    notify(members,room,refresh ? undefined : id);
+    if (change) notify(members,room,refresh ? undefined : id);
+    else deliver(members,enrolled,event);
     if (change && add) io.to(userRoom(accountOf(target))).emit("mls:setup",{room});
     if (!change && !quiet && sendPush) {
       const message = {_id:event._id,timestamp:Date.now()};
-      void endpoints.distinct("sessionId",{room,device:{$in:state.devices}})
-        .then(sessions=>sendPush(chat,req.owner,message,sessions)).catch(()=>{});
+      void Promise.resolve().then(()=>sendPush(chat,req.owner,message,enrolled.map(r=>r.sessionId))).catch(()=>{});
     }
     res.json({status:200,id,seq:event.seq});
   }));
