@@ -79,6 +79,15 @@ export async function exerciseTwoWay({createPage,db,pair,room,source,accept,hint
     assert.equal(notifications().length,2);
     for (const {message} of notifications()) assert.deepEqual(Object.keys(message).sort(),["_id","timestamp"]);
     assert.equal(hints.filter(h=>h.event==="mls:hint" && h.body.room===room && h.body.id).length,2);
+    const frames=hints.filter(h=>h.event==="direct-frame" && h.body.room===room);
+    assert.equal(frames.length,2);
+    for (const {recipient,body} of frames) {
+      const event=events.find(item=>item.id===body.id);
+      assert.ok(event);
+      assert.equal(recipient,pair.find(account=>account.user.id!==event.sender).user.id);
+      assert.deepEqual(body.frame,{room,id:event.id,wire:event.wire,seq:event.seq,
+        sender:event.sender,_id:event.seq.toString(16).padStart(24,"0")});
+    }
     inspect("Socket.IO",hints);
     inspect("push callback",pushes);
     // Scan raw BSON, including binary fields and any accidental legacy writes.

@@ -6,7 +6,7 @@ import encodeQR from "qr";
 import { exerciseTwoWay } from "./twoWay.mjs";
 
 const require = createRequire(import.meta.url);
-export async function exerciseBrowser({users,room,url,db,accept,clearSource,automaticGroup,freshPair}) {
+export async function exerciseBrowser({setHintOnly,users,room,url,db,accept,clearSource,automaticGroup,freshPair}) {
   const host = "https://whisper.invalid";
   const {chromium}=require(process.env.PLAYWRIGHT_MODULE);
   const {outputFiles:[worker]}=await build({absWorkingDir:process.cwd(),entryPoints:["./src/lib/mlsMediaWorker.js"],
@@ -59,6 +59,7 @@ export async function exerciseBrowser({users,room,url,db,accept,clearSource,auto
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   const marker=randomUUID();
   let leaked=false;
+  let sample, delayRead=0;
   try {
     const pages=[];
     const createPage=async user=>{
@@ -82,9 +83,17 @@ export async function exerciseBrowser({users,room,url,db,accept,clearSource,auto
         if(!target.pathname.startsWith("/api/mls/v1/")) return route.abort();
         const body=request.postDataBuffer();
         if(body?.includes(marker)) leaked=true;
+        const timing=sample;
+        if (delayRead && target.pathname.endsWith("/events")) await new Promise(resolve=>setTimeout(resolve,delayRead));
+        const start=performance.now();
         const response=await fetch(url+target.pathname.slice("/api/mls/v1".length)+target.search,{
           method:request.method(),headers:{authorization:request.headers().authorization,
             "content-type":request.headers()["content-type"] || "application/json"},body:body||undefined});
+        if(timing && target.pathname.endsWith("/send")) {
+          timing.toRelay=start-timing.start;
+          timing.relay=performance.now()-start;
+        }
+        if(timing && target.pathname.endsWith("/events")) timing.reads++;
         return route.fulfill({status:response.status,body:Buffer.from(await response.arrayBuffer()),
           contentType:response.headers.get("content-type") || "application/json"});
       });
@@ -138,6 +147,78 @@ export async function exerciseBrowser({users,room,url,db,accept,clearSource,auto
     console.log("PASS automatic first use, optional identity comparison and mismatch send block");
     await b.evaluate(token=>window.attach(token),users[1].token);
     await b.waitForFunction(()=>window.socket.connected);
+    if (process.argv.includes("--timing")) {
+      let count=0;
+      for (const [delay,legacy] of [[0,true],[0,false],[80,true],[80,false]]) {
+        delayRead=delay;
+        setHintOnly(legacy);
+        const samples=[];
+        for (let n=0;n<10;n++) {
+          const i=++count;
+          const text=marker+i;
+          await b.evaluate(text=>{
+            window.arrived=new Promise(resolve=>{
+              const off=window.client.subscribe(()=>{
+                if(window.client.snapshot().rows.some(row=>row.authenticated && row.text===text)) {
+                  off();
+                  resolve(true);
+                }
+              });
+            });
+          },text);
+          sample={start:performance.now(),reads:0};
+          assert.equal(await a.evaluate(text=>window.client.send({type:"text",text}),text),true);
+          await b.waitForFunction(()=>window.arrived,null,{timeout:8000});
+          const elapsed=performance.now()-sample.start;
+          assert.equal(await db.collection("mls_events").countDocuments({room}),i);
+          samples.push([sample.toRelay,sample.relay,elapsed,sample.reads]);
+          sample=null;
+        }
+        assert.equal(leaked,false);
+        const median=key=>Math.round(samples.map(row=>row[key]).sort((a,b)=>a-b)[5]);
+        console.log({delay,legacy},"Local 10 DM samples [to relay ms, relay including database ms, authenticated receive ms, event GETs]",JSON.stringify(samples.map(row=>row.map(Math.round))),"upper medians",[0,1,2,3].map(median));
+        assert.equal(median(3),legacy ? 1 : 0);
+      }
+      delayRead=0;
+      // A duplicate live hint must not replay the row. A corrupt next frame
+      // must be ignored and recovered from the authenticated delta endpoint.
+      const last=await db.collection("mls_events").findOne({room,seq:count});
+      await b.evaluate(event=>{
+        window.client.hint(event.id,event);
+        const bad={...event,id:crypto.randomUUID(),wire:"invalid",seq:event.seq+1};
+        window.client.hint(bad.id,bad);
+      },{...last,_id:count.toString(16).padStart(24,"0")});
+      assert.ok(await a.evaluate(text=>window.client.send({type:"text",text}),marker+" recovery"));
+      await b.waitForFunction(text=>window.client.snapshot().rows.at(-1)?.text===text,marker+" recovery");
+      assert.equal(await b.evaluate(()=>window.client.snapshot().rows.length),count+1);
+      console.log("PASS duplicate and malformed live hint recovery");
+      await a.evaluate(token=>window.attach(token),users[0].token);
+      await a.waitForFunction(()=>window.socket.connected);
+      let release, started;
+      const hold=new Promise(resolve=>{release=resolve;});
+      const uploading=new Promise(resolve=>{started=resolve;});
+      await a.route("**/media/*",async route=>{
+        started();
+        await hold;
+        await route.fallback();
+      });
+      try {
+        assert.ok(await a.evaluate(text=>window.client.sendMedia({file:new File([text],"test.txt",{type:"text/plain"}),
+          document:true,id:crypto.randomUUID(),command:{kind:"attachment"}}),marker));
+        await Promise.race([uploading,new Promise((_,reject)=>setTimeout(()=>reject(Error("upload timeout")),5000))]);
+        assert.ok(await a.evaluate(()=>window.client.send({type:"text",text:"after file"})));
+        assert.ok(await b.evaluate(()=>window.client.send({type:"text",text:"during upload"})));
+        await a.waitForFunction(()=>window.client.snapshot().rows.some(row=>row.authenticated && row.text==="during upload"),null,{timeout:5000});
+      } finally { release(); }
+      await b.waitForFunction(()=>window.client.snapshot().rows.at(-1)?.text==="after file");
+      assert.equal(await b.evaluate(async()=>{
+        const file=window.client.snapshot().rows.at(-2);
+        return (await window.client.download(file)).text();
+      }),marker);
+      assert.equal(leaked,false);
+      console.log("PASS receive during stalled upload, exact document recovery and ordered text");
+      return;
+    }
     await a.evaluate(()=>window.dispatchEvent(new Event("offline")));
     const sent=Array.from({length:3},(_,i)=>marker+i);
     for(const text of sent) assert.equal(await a.evaluate(text=>window.client.send({type:"text",text}),text),true);

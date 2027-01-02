@@ -15,6 +15,7 @@ export default function PickerGrip({ surface }) {
       frame.current = 0;
       drag.current = null;
       if (node) {
+        node.style.removeProperty("--drag-dim");
         node.style.removeProperty("--drag-size");
         delete node.dataset.dragging;
       }
@@ -31,6 +32,13 @@ export default function PickerGrip({ surface }) {
     holdTimeline();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = pullStart(event, height);
+    if (surface.mode === "attachments") {
+      const style = getComputedStyle(node);
+      const min = parseFloat(style.getPropertyValue("--panel-size"));
+      const max = parseFloat(style.getPropertyValue("--picker-max"));
+      drag.current.range = Math.max(1, max - min);
+      node.style.setProperty("--drag-dim", tall ? ".32" : "0");
+    }
     node.dataset.dragging = "true";
   };
 
@@ -42,7 +50,12 @@ export default function PickerGrip({ surface }) {
     gesture.size = gesture.height + gesture.y - event.clientY;
     if (!frame.current) frame.current = requestAnimationFrame(() => {
       frame.current = 0;
-      if (drag.current === gesture) slot.current.style.setProperty("--drag-size", gesture.size + "px");
+      if (drag.current !== gesture) return;
+      slot.current.style.setProperty("--drag-size", gesture.size + "px");
+      if (gesture.range) {
+        const progress = (tall ? 1 : 0) + (gesture.size - gesture.height) / gesture.range;
+        slot.current.style.setProperty("--drag-dim", Math.min(1, Math.max(0, progress)) * .32);
+      }
     });
   };
 
@@ -58,6 +71,7 @@ export default function PickerGrip({ surface }) {
     const dismiss = down && !tall;
     delete node.dataset.dragging;
     node.dataset.motion = motionAllowed() ? (dismiss ? "close" : "snap") : "follow";
+    node.style.removeProperty("--drag-dim");
     node.style.removeProperty("--drag-size");
     if (dismiss) close();
     else if (up || down) resizePicker(up);

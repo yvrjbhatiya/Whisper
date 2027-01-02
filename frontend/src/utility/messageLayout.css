@@ -15,10 +15,6 @@
 
 .message-row--grouped { margin-top: 6px; }
 .message-row--spaced { margin-top: 12px; }
-.message-row--selected {
-  background: rgb(var(--iris-500) / .2);
-  box-shadow: 0 0 0 1px rgb(var(--iris-500) / .2);
-}
 .message-bubble--transparent .message-body { margin-top: 3px; }
 
 .message-column {
@@ -69,10 +65,6 @@
   --message-muted: rgb(255 255 255 / .86);
   --message-panel: rgb(0 0 0 / .16);
   --message-reply-line: rgb(var(--iris-300));
-}
-
-.message-bubble--selected {
-  background: linear-gradient(rgb(125 211 252 / .2), rgb(125 211 252 / .2)), var(--message-bg);
 }
 
 .message-body {
@@ -309,3 +301,13 @@
   outline-color: theme('colors.coal.input');
   background: theme('colors.coal.raised');
 }
+
+/* Bubble shape */
+.message-timeline { --message-radius: 14px; }
+.selection-band:not(.message-row--grouped) .message-bubble--in {
+  border-top-left-radius: 4px;
+}
+.selection-band:not(.message-row--grouped) .message-bubble--out {
+  border-top-right-radius: 4px;
+}
+.message-row--grouped { margin-top: 2px; }

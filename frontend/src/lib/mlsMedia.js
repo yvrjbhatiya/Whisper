@@ -96,10 +96,13 @@ export async function prepareMedia(source, mode, signal, processFile) {
   if (!source.size || source.size > maxBytes) throw new Error("Select a file up to 3 MiB.");
   const mime = source.type.split(";")[0].toLowerCase();
   const kind = mediaType(mime, mode);
-  const { thumbnail, ...metadata } = kind === "m.file" ? {} : await previewData(source, kind, signal);
+  // The codec runs in its worker while the browser decodes preview metadata.
+  const [main,{thumbnail,...metadata}] = await Promise.all([
+    processFile(source, undefined, signal),
+    kind === "m.file" ? {} : previewData(source,kind,signal),
+  ]);
   const info = { ...metadata, mimetype: mime || "application/octet-stream", size: source.size };
   const small = thumbnail && await processFile(thumbnail, undefined, signal);
-  const main = await processFile(source, undefined, signal);
   if (small) info.thumbnail_file = JSON.parse(small.descriptor);
   return {
     upload: { file:main.ciphertext, thumbnail:small?.ciphertext },

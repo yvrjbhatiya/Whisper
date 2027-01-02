@@ -176,7 +176,7 @@ function EmojiPanel({ edit, surface, textOnly, history, sendReaction, sendGiphy,
   return <div className="flex h-full flex-col">
     {!search && <div className="composer-tabs mx-auto flex w-full max-w-[540px] shrink-0 items-center justify-between">
       <button type="button" aria-label={prompts[tab]} onClick={() => openSearch(tab)}><FiSearch size={21} /></button>
-      <div className="composer-segments relative flex overflow-hidden rounded-full border border-fog-300 dark:border-white/20"
+      <div className="composer-segments relative flex rounded-full border border-fog-300 dark:border-white/20"
         onPointerDown={event => {
           if (event.isPrimary && event.button === 0 && !textOnly) swipe.current = event.clientX;
         }}
@@ -192,7 +192,9 @@ function EmojiPanel({ edit, surface, textOnly, history, sendReaction, sendGiphy,
           swipe.current = null;
           if (Math.abs(dx) > 24) move(Math.max(0, Math.min(2, tab - Math.sign(dx))));
         }}>
-        <span className="composer-indicator absolute inset-y-0 left-0 w-1/3 bg-iris-500/15" style={{ transform: `translateX(${tab * 100}%)` }} />
+        <span className="pointer-events-none absolute inset-0 overflow-hidden rounded-full">
+          <span className="composer-indicator absolute inset-y-0 left-0 w-1/3 bg-iris-500/15" style={{ transform: `translateX(${tab * 100}%)` }} />
+        </span>
         {tabs.map((name, index) => <button key={name} type="button" aria-label={name} aria-pressed={tab === index}
           disabled={textOnly && index !== 0} onClick={() => move(index)}
           className={`relative flex-1 transition-colors ${tab === index ? "text-ink-900 dark:text-white" : "text-ink-500 dark:text-neutral-400"}`}>
@@ -247,6 +249,7 @@ export default function ComposerPanel({ surface, ...props }) {
     <div
       ref={slot}
       className="composer-slot"
+      data-attachments={panel === "attachments" && active}
       data-picker={panel && !surface.search ? surface.tall ? "tall" : "normal" : undefined}
       data-media-search={Boolean(surface.search && ((props.sendGiphy && surface.tab === 1) || (props.stickerPacks && surface.tab === 2)))}
       data-search-open={Boolean(surface.search)}

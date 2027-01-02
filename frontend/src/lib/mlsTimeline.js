@@ -109,16 +109,25 @@ export function withReceipts(rows, owner, receipts) {
 }
 
 export function privateTimeline({me, peerName, names, report, current, update, preview = () => {}}) {
-  let latestId;
+  let latestId, label, positions;
+  const showLabel = () => preview(label?.userId ? withReceipts([label], me, positions)[0] : label);
   const latest = index => index.pending?.at(-1) || index.ids.at(-1);
   const publishLabel = (id, row) => {
     latestId = id;
     const kind = row?.media?.kind;
     const text = !row || row.hidden ? "" : row.deleted ? "Message deleted" : messageLabel(row) ||
       (kind ? ({"m.image":"Photo","m.video":"Video","m.audio":"Audio"})[kind] || "Document" : row.text);
-    preview(text ? {text:text.slice(0,160),timestamp:row.timestamp} : null);
+    label = text ? {text:text.slice(0,160),timestamp:row.timestamp} : null;
+    if (label && row.userId === me && !row.deleted) {
+      Object.assign(label, {userId:me, seq:row.seq, pendingState:row.pendingState});
+    }
+    showLabel();
   };
   return {
+    updateReceipts(receipts) {
+      positions = receipts;
+      if (label?.userId) showLabel();
+    },
     async prepare(db,body,id,sender,remote = false,seq = 0) {
       const event = JSON.parse(body);
       const mine = sender === me;
@@ -194,6 +203,7 @@ export function privateTimeline({me, peerName, names, report, current, update, p
       if (!record) return db.commit([blocked],[id]);
       const row = {...record.row,pendingState:"failed",pendingError:"Membership changed. Saved on this device."};
       await db.commit([blocked,{...record,row}],[id]);
+      if (latestId === id) publishLabel(id,row);
       update(row,false);
     },
     async confirm(db,id,seq = 0) {
@@ -207,7 +217,7 @@ export function privateTimeline({me, peerName, names, report, current, update, p
         await insertConfirmed(db,index,id,seq,records);
       }
       await db.commit(records,[id,":upload:"+id]);
-      if (latest(index) !== latestId) {
+      if (latestId === id || latest(index) !== latestId) {
         const last = latest(index);
         publishLabel(last, last === id ? row : last && (await db.read(rowKey(last)))?.row);
       }
@@ -227,6 +237,7 @@ export function privateTimeline({me, peerName, names, report, current, update, p
       await clearSource();
       await db.clearTimeline({id:":history",page:0,ids:[],unread:0,hiddenFromHome:true});
       latestId = undefined;
+      label = null;
       preview({hiddenFromHome:true});
       report(0);
     },
@@ -241,7 +252,11 @@ export function privateTimeline({me, peerName, names, report, current, update, p
     async unread(db) {
       const index = await head(db);
       const id = latest(index);
-      if (index.hiddenFromHome) preview({hiddenFromHome:true});
+      positions = (await db.read(":receipts"))?.receipts;
+      if (index.hiddenFromHome) {
+        label = null;
+        preview({hiddenFromHome:true});
+      }
       else publishLabel(id, id && (await db.read(rowKey(id)))?.row);
       report(index.unread);
     },

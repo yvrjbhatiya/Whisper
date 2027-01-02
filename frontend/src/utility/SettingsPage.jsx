@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   FiBell,
@@ -63,6 +63,13 @@ export default function SettingsPage({
   setSection,
 }) {
   const avatarPicker = useAvatarSelection(user, token, onSave);
+  const scrollRef = useRef(null);
+  const menuScroll = useRef(0);
+
+  useLayoutEffect(() => {
+    if (scrollRef.current)
+      scrollRef.current.scrollTop = section ? 0 : menuScroll.current;
+  }, [section]);
   const { run, pending } = useActions();
   const updates = usePreferences("notificationSettings", token, onSave);
   const checking = pending.has("update");
@@ -235,7 +242,7 @@ export default function SettingsPage({
       <span
         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${danger ? "bg-red-500/10 text-red-500" : "bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300"}`}
       >
-        <Icon size={24} />
+        <Icon size={19} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold">{label}</span>
@@ -245,12 +252,18 @@ export default function SettingsPage({
   );
 
   return (
-    <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 page-content settings-page text-ink-900 dark:bg-coal dark:text-white">
+    <div
+      ref={scrollRef}
+      onScroll={(event) => {
+        if (!section) menuScroll.current = event.currentTarget.scrollTop;
+      }}
+      className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 page-content settings-page text-ink-900 dark:bg-coal dark:text-white"
+    >
       <div className="mx-auto w-full max-w-xl page-stack">
         {!section ? (
           <>
-            <div className="rounded-2xl border border-fog-200 bg-white card-pad dark:border-white/10 dark:bg-coal-raised">
-              <div className="identity-row">
+            <div className={card}>
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
                   aria-label="Choose avatar"
@@ -260,11 +273,11 @@ export default function SettingsPage({
                 >
                   <Avatar avatar={avatarPicker.avatar} size="100%" />
                 </button>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <h2 className="break-words font-display text-xl font-bold leading-tight tracking-tight sm:text-2xl">
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate font-display text-lg font-bold">
                     {user.displayName || user.username}
                   </h2>
-                  <p className="break-all text-sm font-medium text-iris-600 dark:text-iris-300">
+                  <p className="truncate text-sm font-medium text-iris-600 dark:text-iris-300">
                     @{user.username}
                   </p>
                 </div>
@@ -273,25 +286,14 @@ export default function SettingsPage({
                   onClick={onProfile}
                   aria-label="Edit profile"
                   title="Edit profile"
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 active:scale-95 dark:bg-white/5 dark:text-iris-300 dark:hover:bg-white/10"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-iris-500/10 text-iris-600 transition hover:bg-iris-500/20 dark:text-iris-300"
                 >
-                  <FiEdit3 size={24} />
+                  <FiEdit3 size={20} />
                 </button>
               </div>
-              <div className="mt-4 rounded-xl bg-fog-50 px-3.5 py-3 dark:bg-white/5 sm:px-4">
-                <p className="text-xs font-medium text-ink-500 dark:text-neutral-400">
-                  Bio
-                </p>
-                {user.bio?.trim() ? (
-                  <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-700 dark:text-neutral-200 italic">
-                    {user.bio}
-                  </p>
-                ) : (
-                  <p className="mt-1 text-sm text-ink-400 dark:text-neutral-500 italic">
-                    No bio added yet.
-                  </p>
-                )}
-              </div>
+              <p className="mt-3 line-clamp-2 whitespace-pre-wrap break-words border-t border-fog-200 pt-3 text-sm text-ink-700 dark:border-white/10 dark:text-neutral-300">
+                {user.bio?.trim() || "No bio added yet."}
+              </p>
             </div>
             <div className="page-stack">
               {settingsGroups.map(({ title, items }) => (
@@ -418,7 +420,7 @@ export default function SettingsPage({
                                     : "h-6 w-6 text-ink-500 dark:text-neutral-400"
                                 }`}
                               >
-                                <Icon size={24} />
+                                <Icon size={groupIndex === 0 ? 22 : 19} />
                               </span>
 
                               <span className="min-w-0 flex-1 space-y-1">
@@ -488,7 +490,7 @@ export default function SettingsPage({
                         <span
                           className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${dark ? "bg-ink-950 text-white" : "bg-fog-100 text-iris-600"}`}
                         >
-                          <Icon size={24} />
+                          <Icon size={19} />
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-semibold">

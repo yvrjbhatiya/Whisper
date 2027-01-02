@@ -24,7 +24,7 @@ html[data-navigation$="back"] { --screen-offset: -12px; }
 
 :root {
   color-scheme: light;
-  --ui-title: 1.25rem;
+  --ui-title: 1.65rem;
   --ui-heading: 1.0625rem;
   --ui-description: .875rem;
   --ui-message: 1rem;
@@ -155,7 +155,7 @@ input, textarea, [contenteditable="true"] {
   --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
   --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
   --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
-  --page-gutter: 1rem;
+  --page-gutter: .75rem;
   --card-pad: 1rem;
   --avatar-size: 4.25rem;
 }
@@ -170,7 +170,7 @@ input, textarea, [contenteditable="true"] {
 
 @media (min-width: 640px) {
   :root {
-    --page-gutter: 1.5rem;
+    --page-gutter: 1rem;
     --card-pad: 1.25rem;
     --avatar-size: 4.75rem;
   }
@@ -544,7 +544,7 @@ input, textarea, [contenteditable="true"] {
 [data-chat-header] button:has(> span > img) { min-height: var(--ui-target); }
 [data-chat-header] [aria-label="Account menu"] { padding-inline: 4px; }
 [data-chat-header] .ui-title { min-width: 0; }
-[data-chat-selection-row="home"] { padding: 10px; column-gap: 10px; }
+
 @media (max-width: 480px) {
   [data-chat-header] { padding-inline: max(6px,var(--safe-left)) max(6px,var(--safe-right)); }
   [data-chat-header] :is(.flex,.grid) { column-gap: 4px; }
@@ -560,7 +560,24 @@ input, textarea, [contenteditable="true"] {
   visibility: hidden;
   pointer-events: none;
 }
-.motion-selection { transition: background-color 110ms ease-out; }
+/* Paint across the scroller gutters without widening the virtual row.
+   Three pixels on each side fill the gap between grouped messages. */
+.selection-band { position: relative; isolation: isolate; }
+.selection-band:is(.message-row--selected, .message-row--highlighted, [aria-pressed="true"])::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: -3px 0;
+  background: rgb(var(--iris-500) / .2);
+  box-shadow: 0 0 0 100vw rgb(var(--iris-500) / .2);
+  clip-path: inset(0 -100vw);
+}
+.selection-band.message-row--highlighted::before { opacity: .75; }
+@media (prefers-reduced-motion: no-preference) {
+  .selection-band::before { animation: selection-in 110ms ease-out; }
+  @keyframes selection-in { from { opacity: 0; } }
+}
 .message-ticks { display: inline-grid; place-items: center; width: 22px; height: 16px; }
 .message-ticks svg { grid-area: 1 / 1; }
 @media (prefers-reduced-motion: no-preference) {

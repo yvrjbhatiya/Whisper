@@ -254,3 +254,23 @@ test("MLS stale outbox items survive a membership change without blocking the ne
   assert.equal(db.read(":blocked:"+id).wire,"previous frame");
   assert.equal((await historyPage(db)).rows[0].text,"waiting");
 });
+
+test("Home tracks outgoing confirmation, live and cached receipts, and clears ticks for incoming messages", async () => {
+  const {db,apply,timeline,labels} = fixture();
+  const id = await apply("me",{type:"text",text:"hello"});
+  assert.equal(labels.at(-1).pendingState,"pending");
+  await timeline.confirm(db,id,1);
+  assert.equal(labels.at(-1).pendingState,undefined);
+  assert.equal(labels.at(-1).userId,"me");
+  timeline.updateReceipts([{user:"peer",delivered:1}]);
+  assert.deepEqual(labels.at(-1).deliveredTo,["peer"]);
+  db.save({id:":receipts",receipts:[{user:"peer",delivered:1,read:1}]});
+  await timeline.unread(db);
+  assert.deepEqual(labels.at(-1).readBy,["peer"]);
+  const tx = await timeline.prepare(db,JSON.stringify({version:1,type:"text",text:"reply"}),randomUUID(),"peer",true,2);
+  db.commit(tx.records,tx.remove);
+  tx.publish();
+  timeline.updateReceipts([{user:"peer",read:2}]);
+  assert.equal(labels.at(-1).text,"reply");
+  assert.equal(labels.at(-1).userId,undefined);
+});

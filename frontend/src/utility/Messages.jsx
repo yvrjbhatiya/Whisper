@@ -51,18 +51,20 @@ const deletedMessageLabel = (message, viewerId, mine) => {
 const hasOther = (list, senderId) =>
   (list || []).some((id) => String(id) !== String(senderId));
 
-function Ticks({ msg }) {
+export function Ticks({ msg, home = false }) {
   const pending = Boolean(msg.pendingState);
   const failed = msg.pendingState === "failed";
   const read = hasOther(msg.readBy, msg.userId);
   const delivered = read || hasOther(msg.deliveredTo, msg.userId);
   const label = pending ? ({ failed: "Failed", uploading: "Uploading", sending: "Sending" }[msg.pendingState] || "Pending")
     : read ? "Read" : delivered ? "Delivered" : "Sent";
-  const color = read ? "text-iris-300" : "text-white/80";
+  const color = home
+    ? read ? "text-iris-600 dark:text-iris-300" : "text-ink-500 dark:text-neutral-400"
+    : read ? "text-iris-300" : "text-white/80";
 
   return (
     <span
-      className="message-ticks"
+      className="message-ticks shrink-0"
       aria-label={label}
       title={label}
     >
@@ -211,6 +213,11 @@ function Messages({
   const onVoicePlayback = useCallback((id, active) => {
     setPlayingVoice((previous) => active ? id : previous === id ? null : previous);
   }, []);
+  const finishSelection = useCallback(() => {
+    setSelectedMessageIds(previous => previous.length ? [] : previous);
+    setSelected(null);
+    setHighlightedMessage(null);
+  }, []);
   const selectedMessages = useMemo(() => selectedMessageIds.length ? messages.filter((message) => selectedMessageIds.includes(String(message._id))) : [], [messages, selectedMessageIds]);
   useEffect(() => {
     if (!selectedMessages.length) { onSelectionChange?.(null); return undefined; }
@@ -224,10 +231,10 @@ function Messages({
   useEffect(() => {
     if (!selectionActionsRef) return undefined;
     const perform = (action) => {
-      if (action === "close") { setSelectedMessageIds([]); setSelected(null); return; }
+      if (action === "close") return finishSelection();
       if (!selectedMessageIds.length) return;
       const targets = messages.filter((message) => selectedMessageIds.includes(String(message._id)) && !message.deleted && !message.pendingState);
-      if (!targets.length) { setSelectedMessageIds([]); return; }
+      if (!targets.length) return finishSelection();
       const target = targets[0];
       if (action === "reply" && targets.length === 1) onReply?.(target);
       if (action === "copy") {
@@ -241,12 +248,11 @@ function Messages({
         if (mine && ((privateActions && captionable(target)) || (!target.attachment?.id && !target.voice?.id && !target.stickerId && target.media?.kind !== "m.sticker"))) onStartEdit?.(target);
       }
       if (action === "delete") setDeleteTarget(targets.length === 1 ? target : { bulk: true, messages: targets });
-      setSelectedMessageIds([]);
-      setSelected(null);
+      finishSelection();
     };
     selectionActionsRef.current = perform;
     return () => { if (selectionActionsRef.current === perform) selectionActionsRef.current = null; };
-  }, [selectedMessageIds, messages, userId, user, onReply, onCopy, onForwardMessage, onStartEdit, selectionActionsRef, privateActions]);
+  }, [selectedMessageIds, messages, userId, user, onReply, onCopy, onForwardMessage, onStartEdit, selectionActionsRef, privateActions, finishSelection]);
   const reactionStorageKey = `whisperRecentReactions:${userId || "guest"}`;
   const reactions = [
     ...recentReactions,
@@ -277,6 +283,10 @@ function Messages({
     }
   }, [reactionStorageKey]);
 
+  const reactAndClose = (messageId, emoji, operation) => {
+    finishSelection();
+    onReact?.(messageId, emoji, operation);
+  };
   const chooseReaction = (messageId, emoji) => {
     if (!emoji || emoji.length > 64) return;
     const next = [
@@ -289,8 +299,7 @@ function Messages({
     } catch {
       /* empty */
     }
-    onReact?.(messageId, emoji);
-    setSelected(null);
+    reactAndClose(messageId, emoji);
   };
   const needle = search.trim().toLowerCase();
   const visibleMessages = useMemo(() => needle
@@ -396,19 +405,17 @@ function Messages({
     [],
   );
 
+  const selecting = Boolean(selected || selectedMessageIds.length);
   useEffect(() => {
-    if (!selected) return undefined;
-    const close = () => setSelected(null);
-    window.__whisperCloseMessageSelection = close;
-    const closeOnEscape = (event) => {
-      if (event.key === "Escape") setSelected(null);
-    };
+    if (!selecting) return undefined;
+    window.__whisperCloseMessageSelection = finishSelection;
+    const closeOnEscape = event => { if (event.key === "Escape") finishSelection(); };
     document.addEventListener("keydown", closeOnEscape);
     return () => {
-      if (window.__whisperCloseMessageSelection === close) delete window.__whisperCloseMessageSelection;
+      if (window.__whisperCloseMessageSelection === finishSelection) delete window.__whisperCloseMessageSelection;
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [selected]);
+  }, [selecting, finishSelection]);
 
   useEffect(() => {
     if (selected?.mode !== "reactions") return undefined;
@@ -420,17 +427,6 @@ function Messages({
     return () => document.removeEventListener("pointerdown", closePickerOutside, true);
   }, [selected?.mode]);
 
-  useEffect(() => {
-    if (!selectedMessageIds.length) return undefined;
-    const close = () => { setSelectedMessageIds([]); setSelected(null); };
-    window.__whisperCloseMessageSelection = close;
-    const closeOnEscape = (event) => { if (event.key === "Escape") close(); };
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      if (window.__whisperCloseMessageSelection === close) delete window.__whisperCloseMessageSelection;
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [selectedMessageIds.length]);
 
   useEffect(() => {
     if (!deleteTarget) return undefined;
@@ -789,7 +785,7 @@ function Messages({
               return positioned(
                 <TimelineBubbleRow
                   message={msg} mine={mine} arrivals={arrivals}
-                  className={`w-full rounded-xl transition-colors duration-500 ${highlightedMessage === String(msg._id) ? "bg-iris-500/15" : ""}`}
+                  className="w-full"
                 >
                   {showDay && (
                     <div className="my-4 flex w-full items-center gap-3 sm:gap-4">
@@ -813,9 +809,9 @@ function Messages({
                         : [...previous, id]);
                       setSelected(null);
                     }}
-                    className={`motion-selection group flex w-full items-start gap-1.5 ${
+                    className={`selection-band group flex w-full items-start gap-1.5 ${
                       mine ? "justify-end" : "justify-start"
-                    } ${selectedMessageIds.includes(String(msg._id)) ? "message-row--selected" : ""} ${startsDay ? "" : groupedWithPrev ? "message-row--grouped" : "message-row--spaced"}`}
+                    } ${selectedMessageIds.includes(String(msg._id)) ? "message-row--selected" : highlightedMessage === String(msg._id) ? "message-row--highlighted" : ""} ${startsDay ? "" : groupedWithPrev ? "message-row--grouped" : "message-row--spaced"}`}
                   >
                     {hasGroupAvatar && (
                       <div className="w-[28px] shrink-0">
@@ -924,7 +920,7 @@ function Messages({
                             }
                           }}
                           title={privateTextOnly ? undefined : "Hold to react and select messages"}
-                          className={`${bubbleClass} ${sizeVariant} ${hasReply ? "message-bubble--reply" : ""} ${transparentMedia ? "message-bubble--bare message-bubble--transparent" : bareEmoji ? "message-bubble--bare" : ""} ${selectedMessageIds.includes(String(msg._id)) ? "message-bubble--selected" : ""}`}
+                          className={`${bubbleClass} ${sizeVariant} ${hasReply ? "message-bubble--reply" : ""} ${transparentMedia ? "message-bubble--bare message-bubble--transparent" : bareEmoji ? "message-bubble--bare" : ""}`}
                         >
                           {sender}
                           {msg.forwarded && (
@@ -981,8 +977,8 @@ function Messages({
                                 mine={mine}
                                 timeline
                                 imageOverlay={visualMedia && !msg.text ? timestamp : null}
-                                onForward={() => onForwardMessage?.(msg)}
-                                onCopy={() => onCopy(msg)}
+                                onForward={() => { finishSelection(); onForwardMessage?.(msg); }}
+                                onCopy={() => { finishSelection(); onCopy(msg); }}
                                 onRequestDelete={() => setDeleteTarget(msg)}
                               />
                               {msg.text && <MessageBody timestamp={visualMedia ? timestamp : null}>
@@ -1082,7 +1078,7 @@ function Messages({
                         </MotionPanel>
                       )}</AnimatePresence>
                       {quickForward && (
-                        <button type="button" aria-label="Forward message" title="Forward" onClick={(event) => { event.stopPropagation(); onForwardMessage(msg); }} className={`ui-action absolute top-1/2 z-10 grid h-[48px] w-[48px] -translate-y-1/2 place-items-center rounded-full bg-fog-100 text-ink-600 dark:bg-coal-raised dark:text-neutral-200 ${mine ? "-left-[50px]" : "-right-[50px]"}`}>
+                        <button type="button" aria-label="Forward message" title="Forward" onClick={(event) => { event.stopPropagation(); finishSelection(); onForwardMessage(msg); }} className={`ui-action absolute top-1/2 z-10 grid h-[48px] w-[48px] -translate-y-1/2 place-items-center rounded-full bg-fog-100 text-ink-600 dark:bg-coal-raised dark:text-neutral-200 ${mine ? "-left-[50px]" : "-right-[50px]"}`}>
                           <GoShareAndroid size={19} />
                         </button>
                       )}
@@ -1110,8 +1106,8 @@ function Messages({
         </button>
 
       {gifPreview && <GifPreview preview={gifPreview} message={gifMessage} onClose={closeGif}
-        onForward={gifActions && onForwardMessage && (() => onForwardMessage(gifMessage))}
-        onReply={gifActions && onReply && (() => onReply(gifMessage))}
+        onForward={gifActions && onForwardMessage && (() => { finishSelection(); onForwardMessage(gifMessage); })}
+        onReply={gifActions && onReply && (() => { finishSelection(); onReply(gifMessage); })}
         onReact={gifActions && onReact && (emoji => chooseReaction(gifMessage._id,emoji))}
         onMore={() => setSelected({msg:gifMessage,rect:gifPreview.thumbnail.getBoundingClientRect(),mode:"picker"})}
       />}
@@ -1252,8 +1248,7 @@ function Messages({
                             key={`${row.id}:${row.emoji}`}
                             type="button"
                             onClick={() => {
-                              onReact?.(target._id, row.emoji, "remove");
-                              setSelected(null);
+                              reactAndClose(target._id, row.emoji, "remove");
                             }}
                             className="flex w-full items-center gap-3 rounded-xl px-3 py-2 hover:bg-fog-100 dark:hover:bg-white/10"
                           >
@@ -1326,8 +1321,7 @@ function Messages({
                     <button
                       type="button"
                       onClick={() => {
-                        onReact?.(target._id, selected.emoji, "remove");
-                        setSelected(null);
+                        reactAndClose(target._id, selected.emoji, "remove");
                       }}
                       className="flex min-h-10 items-center gap-2 rounded-full px-3 text-sm font-semibold text-red-600 hover:bg-red-500/10 dark:text-red-400"
                     >

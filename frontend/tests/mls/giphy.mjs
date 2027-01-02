@@ -104,8 +104,14 @@ export async function checkGiphy(a, b, marker, owner, peer) {
   await bubble.press("Space");
   await a.locator(".message-row--selected").waitFor();
   assert.equal((await bubble.boundingBox()).height,height);
-  assert.match(await a.locator(".message-row--selected").evaluate(el=>getComputedStyle(el).boxShadow),/1px/);
+  const band = await a.locator(".message-row--selected").evaluate(el=>{
+    const css=getComputedStyle(el,"::before");
+    return [css.top,css.bottom,css.borderRadius,css.boxShadow.includes(innerWidth+"px")];
+  });
+  assert.deepEqual(band,["-3px","-3px","0px",true]);
   await click(a,"Edit caption");
+  await a.getByLabel("Close selection").waitFor({state:"detached"});
+  assert.equal(await a.locator(".message-row--selected").count(),0);
   assert.equal(await compose.inputValue(),"");
   await compose.fill(marker+" caption");
   await click(a,"Save edit");
@@ -206,7 +212,14 @@ export async function checkGiphy(a, b, marker, owner, peer) {
     }
     return false;
   }),false);
-  if (await b.getByLabel("Close selection").isVisible()) await click(b,"Close selection");
+  const replyBubble=b.locator("[data-message-bubble]").filter({hasText:marker+" reply"}).first();
+  await replyBubble.click({button:"right"});
+  await b.getByLabel("Close selection").waitFor();
+  await b.locator('[data-reaction-picker] button[aria-label^="React "]').first().click();
+  await b.getByLabel("Close selection").waitFor({state:"detached"});
+  await b.locator("[data-reaction-picker]").waitFor({state:"detached"});
+  assert.equal(await b.locator(".message-row--selected").count(),0);
+  await replyBubble.locator("xpath=ancestor::*[contains(@class,'message-column')][1]").locator(".message-reactions").waitFor();
   await click(b,"Back to chats");
   await b.locator("[data-room]").filter({hasText:"GIF"}).first().waitFor();
   await click(b,"Account menu");
@@ -215,19 +228,21 @@ export async function checkGiphy(a, b, marker, owner, peer) {
   assert.equal(await b.getByText(/Turn off GIPHY|Load GIFs automatically|^GIFs$/).count(),0);
   await click(b,"Back");
   await click(b,"Help center");
-  const help = b.getByRole("searchbox",{name:"Search help"});
-  await help.fill("GIPHY");
+  await b.getByText("Getting started",{exact:true}).waitFor();
+  assert.equal(await b.getByRole("searchbox").count(),0);
+  assert.equal(await b.locator("details summary").count(),14);
   await b.locator("summary").filter({hasText:"What does GIPHY see?"}).click();
-  await b.getByText(/GIFs load automatically when visible/).waitFor();
-  await help.fill("25 people");
-  assert.equal(await b.locator("summary").filter({hasText:"How do I create a group"}).count(),1);
-  await help.fill("no-match-xyz");
-  await b.getByText(/No answers found/).waitFor();
-  await help.fill("");
-  await b.getByText("Do I need to verify a code?",{exact:true}).waitFor();
+  await b.getByText("GIPHY receives your IP address when a GIF loads.",{exact:true}).waitFor();
+  await b.getByText("It receives your search words when you search for GIFs.",{exact:true}).waitFor();
+  await b.locator("summary").filter({hasText:"How do I create or join a group?"}).click();
+  await b.getByText(/Private groups support up to 25 people/).waitFor();
+  await b.locator("summary").filter({hasText:"A security code changed"}).click();
+  await b.getByText(/Encryption to compare codes/).waitFor();
+  await b.locator("summary").filter({hasText:"Which messages are encrypted?"}).click();
+  await b.getByText(/Older messages may still be readable by the server/).waitFor();
   assert.equal(await b.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await click(b,"Back");
   await click(b,"Back");
-  console.log("PASS Storage without GIF controls, searchable Help center and empty results");
+  console.log("PASS Storage without GIF controls and 14 expandable Help center answers without search");
   console.log("PASS GIPHY autoplay and pause/resume, trending, debounce, pagination, offline/empty/429, MLS send, private receiving, unchanged media URL, fullscreen without refetch, back, reactions, reply, forward and chat list");
 }

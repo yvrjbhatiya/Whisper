@@ -1,5 +1,18 @@
 # Whisper upgrade roadmap
 
+## Delivery measurements and checks (local only)
+
+Run `node tests/mls/release.mjs --browser --timing` from frontend with the disposable MongoDB, Firebase emulator and browser prerequisites used by the release fixture. It compares metadata hints with direct ciphertext over the same socket, ten synthetic DMs per case. Send to authenticated timeline update, upper median in ms on one run:
+
+| Extra event GET delay | Hint then fetch | Direct |
+| --- | ---: | ---: |
+| None | 151 | 150 |
+| 80 ms | 205 | 82 |
+
+The simulated delay applies only to the delta request. Host load varied across runs. These figures exclude physical display, real FCM and hosted infrastructure. The fixture also checks duplicate and malformed hints, receipt of a reply during a blocked upload and exact document recovery. An active room checks for missed messages every three seconds while its socket is down and network access is available. Existing background suspension and secure resume checks remain.
+
+No new flags, schema change or hosting changes. Both client and backend updates are needed for direct delivery. Check both phones with live FCM and production-like network delays before release.
+
 ## Android 2.2.0 (40) · release preparation
 
 Build 40 uses the existing production app ID, Firebase project and Render origin. The backend supports the previous recipient's public identity lookup during rollout. A build 39 style request and a build 40 style request were exercised with the local relay. Actual mixed APKs still need testing. Update all participants before using larger groups or new introductions. Keep the existing update advertisement until the signed APK has been tested, uploaded and its downloaded SHA-256 verified. Use `backend/releases/whisper-2.2.0.apk` and the corresponding `/downloads/whisper-2.2.0.apk` path.

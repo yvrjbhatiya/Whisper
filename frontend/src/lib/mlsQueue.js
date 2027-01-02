@@ -72,8 +72,14 @@ export async function openMlsQueue(prefix, roomId) {
     )),
     async load() {
       const ranges = [IDBKeyRange.upperBound(":",true), IDBKeyRange.lowerBound(";")];
-      const ids = await Promise.all(ranges.map(range => transaction("readonly", store => store.getAllKeys(range))));
-      const jobs = await Promise.all(ids.flat().map(read));
+      // Fetch both ranges in one snapshot. Keep the key check in decode()
+      // and never fetch :upload: blobs or history when scanning the outbox.
+      const reads = [];
+      await transaction("readonly", store => {
+        for (const range of ranges) reads.push([store.getAllKeys(range),store.getAll(range)]);
+      });
+      const jobs = await Promise.all(reads.flatMap(([keys,records]) =>
+        keys.result.map((id,index) => decode(records.result[index],id))));
       return jobs.filter(Boolean).sort((a,b) => a.time - b.time);
     },
     saveDraft: (text, destination) => serialize(() => text ?

@@ -88,7 +88,7 @@ export const EmojiGrid = memo(function EmojiGrid({ edit, ids }) {
       {groups.map(([key, label, Icon]) => <button key={key} type="button" aria-label={label} aria-pressed={key === active}
         className="grid h-9 flex-1 place-items-center rounded-full aria-pressed:bg-iris-500/15 aria-pressed:text-iris-600 dark:aria-pressed:text-iris-300"
         onClick={() => list.scrollToIndex(Math.max(0, rows.findIndex(row => row.key === key)), { align: "start" })}>
-        <Icon size={21} />
+        <Icon size={18} />
       </button>)}
     </div>
   </div>;

@@ -1,5 +1,11 @@
 # Whisper private messaging security
 
+## Local delivery update (unpublished)
+
+After a committed application send, the relay can include the original MLS ciphertext and routing fields in a Socket.IO hint. Only local sockets for enrolled recipient sessions qualify. The relay rechecks the Firebase token with revocation checking and matches the account and session before sending the frame. Other nodes, timeouts and membership events use metadata hints. Never include the frame in push payloads. The receiver accepts only the next sequence through the same locked MLS validation and durable commit as a delta fetch. Gaps, malformed frames and unsupported cases use authenticated sync. The server still sees routing metadata, message timing and ciphertext sizes.
+
+The upload queue stores ciphertext before transfer. Two uploads per room may overlap, but message submission stays ordered. An interrupted upload may leave encrypted bytes without a corresponding message. The sender can reuse up to two local image selections in memory during transfer. No new plaintext cache or key storage is added.
+
 ## Automatic MLS enrollment · local candidate, no deployment
 
 This supersedes the older approval rules below for clients using the automatic directory. The server is trusted to give correct account keys, session bindings, eligibility and revocations. Signing in now authorizes future access. A compromised account, directory, client or app update could admit an attacker. A code comparison is optional and local. Even an explicit comparison mismatch warns without stopping sends in this mode. It is not evidence of a successful comparison. MLS signature, epoch, replay, credential, membership and room binding failures still stop processing. A legitimate replacement uses a new endpoint and a signed roster change. An unexplained key substitution under an existing endpoint ID is rejected.

@@ -19,7 +19,20 @@ export function mediaTransport({base,scope,signal,authorize,progress,getUpload})
   };
   const cache = (id,value) => cachedCiphertext(scope,id,value).catch(() => null);
   const pending = new Map();
-  let tail = Promise.resolve();
+  // Bound network buffers. sessionCodec still serializes the shared worker.
+  const waiting = [];
+  let active = 0;
+  async function downloadSlot(run) {
+    if (active >= 2) await new Promise(resolve=>waiting.push(resolve));
+    else active++;
+    try {
+      signal.throwIfAborted();
+      return await run();
+    } finally {
+      if (waiting.length) waiting.shift()();
+      else active--;
+    }
+  }
   async function check(file,ciphertext) {
     if (!validId(file?.id) || !ciphertext?.size || ciphertext.size > max || typeof file.hashes?.sha256 !== "string")
       throw new Error("Invalid attachment");
@@ -33,7 +46,7 @@ export function mediaTransport({base,scope,signal,authorize,progress,getUpload})
     delete descriptor.id;
     return (await codec(ciphertext,JSON.stringify(descriptor),signal)).bytes;
   }
-  async function put(job,file,blob,connection) {
+  async function put(file,blob,connection,report) {
     await check(file,blob);
     const token = await authorize();
     signal.throwIfAborted();
@@ -47,7 +60,7 @@ export function mediaTransport({base,scope,signal,authorize,progress,getUpload})
       const abort = () => xhr.abort();
       signal.addEventListener("abort",abort,{once:true});
       connection.addEventListener("abort",abort,{once:true});
-      xhr.upload.onprogress = event => progress(job,Math.round(event.loaded*100/blob.size));
+      xhr.upload.onprogress = event => report(event.loaded);
       xhr.onloadend = () => {
         signal.removeEventListener("abort",abort);
         connection.removeEventListener("abort",abort);
@@ -99,8 +112,20 @@ export function mediaTransport({base,scope,signal,authorize,progress,getUpload})
   return {
     seal:(file,mode) => sealMedia(file,mode,signal,codec),
     async upload(id,files,data,connection = signal) {
-      if (files.thumbnail) await put(id,files.thumbnail,data.thumbnail,connection);
-      await put(id,files.file,data.file,connection);
+      const parts = files.thumbnail ? ["thumbnail","file"] : ["file"];
+      const total = parts.reduce((n,key)=>n+data[key].size,0);
+      const loaded = {file:0,thumbnail:0};
+      let last = -1;
+      const results = await Promise.allSettled(parts.map(key=>put(files[key],data[key],connection,bytes=>{
+        loaded[key] = Math.max(loaded[key],bytes);
+        const percent = Math.min(99,Math.round((loaded.file+loaded.thumbnail)*100/total));
+        if (percent === last) return;
+        last = percent;
+        progress(id,percent);
+      })));
+      const failed = results.find(result=>result.status==="rejected");
+      if (failed) throw failed.reason;
+      progress(id,100);
     },
     async download(row,small = false,archive,localOnly = false) {
       const info = row.media.info;
@@ -108,7 +133,7 @@ export function mediaTransport({base,scope,signal,authorize,progress,getUpload})
       const {size,mimetype} = small ? info.thumbnail_info : info;
       const key = JSON.stringify([file,size,mimetype,archive,localOnly]);
       if (!pending.has(key)) {
-        const job = tail.then(async () => {
+        const job = downloadSlot(async () => {
           const queued = !archive && row.pendingState && await getUpload?.(row._id);
           const bytes = queued ? await decode(file,small ? queued.thumbnail : queued.file)
             : await read(file,size,archive,localOnly);
@@ -120,7 +145,6 @@ export function mediaTransport({base,scope,signal,authorize,progress,getUpload})
           } finally { bytes.fill(0); }
         }).finally(() => pending.delete(key));
         pending.set(key,job);
-        tail = job.catch(() => {});
       }
       return pending.get(key);
     },

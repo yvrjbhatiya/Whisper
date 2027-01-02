@@ -10,7 +10,11 @@ The toolbar has a search button, a segmented Emoji/GIF/Stickers switch and backs
 
 Dragging the centered handle down on either picker moves the picker and composer together. A short pull snaps back. A longer pull or quick downward flick dismisses the picker without reopening the keyboard. Tapping the attachment icon a second time restores the message keyboard only if it was visible when the attachment panel opened.
 
-The attachment sheet offers Gallery, Camera, Video, Audio, Document, GIF, Stickers and Emoji. A four-column mobile strip reuses up to eight JPEG, WebP or PNG photos accepted by the send queue in this mounted conversation, with an 8 MB combined limit. The strip starts empty and releases the file references when the composer unmounts. The system picker supplies new files. No permission to read the whole photo library is requested. Selecting a thumbnail opens the normal media preview before sending.
+The attachment sheet offers Gallery, Camera, Video, Audio, Document, GIF, Stickers and Emoji. On Android, Show recent photos requests image and video access. The system picker remains available without that grant. With access, tap Gallery or swipe up to expand the four-column grid. Recents opens a list of visible albums and Videos. The folder button opens the system picker for additional sources and multi-selection. Android Back dismisses the album menu first, then collapses the sheet.
+
+Android queries MediaStore for supported photos and videos in pages of 48, ordered by date added and ID. Album counts and covers are queried when the menu opens. Only visible and nearby thumbnails are requested. Selecting an item reads the original into the existing preview flow. HD preserves original JPEG bytes under the 3 MB limit. Normal JPEG selection can compress larger photos. Permission and media state refresh when the app returns to the foreground.
+
+On the web the compact strip reuses up to eight photos accepted by the send queue in the mounted conversation, with an 8 MB combined limit. The system picker supplies new files.
 
 The CSS and motion components use 200 ms to open, 165 ms to close, 135 ms for tab and panel content, 140 ms for the tab indicator, 110 ms for icons, 90 ms for presses and 135 ms for multiline sizing. Keyboard handoffs follow resize and IME events. The reduced-motion preference bypasses the animations.
 

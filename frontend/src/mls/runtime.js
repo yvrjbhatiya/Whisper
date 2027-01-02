@@ -87,15 +87,25 @@ function runtime(directory,report,deny,token,entry) {
   }
   function watch() {
     if (fixture || ended || !current || document.hidden || !directory.authorized || watchdog) return;
+    // Poll faster only while the active room has lost its realtime channel.
+    const missingSocket = directory.socketConnected === false;
     watchdog = setTimeout(() => {
       watchdog = null;
       if (!current || ended || document.hidden || !directory.authorized) return;
-      if (snapshot.state === "ready" && navigator.onLine) session?.catchUpIfIdle(12000);
+      if (snapshot.state === "ready" && navigator.onLine) session?.catchUpIfIdle(missingSocket ? 2000 : 12000);
       watch();
-    },15000);
+    },missingSocket ? 3000 : 15000);
+  }
+  function socketState() {
+    if (!current) return;
+    clearTimeout(watchdog);
+    watchdog = null;
+    watch();
   }
   const arrivalHandler = {current:null};
   let latestHint;
+  // Reuse the local selection while its encrypted copy is uploading.
+  const previews = new Map();
   const arrival = id => {
     if (!current && !document.hidden && !ended && directory.authorized) latestHint = id;
     if (current && snapshot.state === "ready" && !document.hidden) arrivalHandler.current?.(entry.name,id);
@@ -115,6 +125,7 @@ function runtime(directory,report,deny,token,entry) {
     patch({online:false});
   }
   function suspend() {
+    previews.clear();
     latestHint = undefined;
     viewRevision++;
     stopWatch();
@@ -124,6 +135,7 @@ function runtime(directory,report,deny,token,entry) {
     patch({state:"opening",rows:[],draft:"",code:null,online:false,pins:null,verifiedSession:null,verificationFailed:false,candidates:[],required:null,warning:""});
   }
   directory.events.addEventListener("suspend",suspend);
+  directory.events.addEventListener("socket-state",socketState);
 
   function connect() {
     if (opening) return opening;
@@ -135,6 +147,7 @@ function runtime(directory,report,deny,token,entry) {
       report:count => { if (!signal.aborted) report(entry.name,count); },
       preview:label => { if (!signal.aborted) report(entry.name,undefined,label); },
       update(row,append) {
+        if (!row.pendingState || row.hidden || row.deleted) previews.delete(row._id);
         if (append && !signal.aborted && latestHint === row._id) {
           latestHint = undefined;
           const label = messageLabel(row);
@@ -167,7 +180,11 @@ function runtime(directory,report,deny,token,entry) {
         introduction:room=>{
           if (!signal.aborted) directory.runtime.room(room)?.setup();
         },
-        receipts(receipts) { if (!signal.aborted) patch({receipts}); },
+        receipts(receipts) {
+          if (signal.aborted) return;
+          timeline.updateReceipts(receipts);
+          patch({receipts});
+        },
         progress(id,percent) {
           if (signal.aborted || !current) return;
           const i = snapshot.rows.findIndex(row => row._id === id && row.pendingState);
@@ -352,9 +369,10 @@ function runtime(directory,report,deny,token,entry) {
       groups.refresh(session);
       return true;
     },
-    hint(id) {
+    hint(id,frame) {
       if (id && session?.sentHere(id)) return;
       if (id) arrival(id);
+      if (frame && frame.id === id && session?.receive?.(frame)) return;
       session?.wake();
     },
     snapshot:() => snapshot,
@@ -380,6 +398,7 @@ function runtime(directory,report,deny,token,entry) {
         viewRevision++;
         displaying = null;
         current = false;
+        previews.clear();
         stopWatch();
         patch({rows:[],state:"opening",draft:"",code:null});
       };
@@ -408,6 +427,7 @@ function runtime(directory,report,deny,token,entry) {
     },
     end() {
       ended = true;
+      directory.events.removeEventListener("socket-state",socketState);
       suspend();
       listeners.clear();
       directory.events.removeEventListener("suspend",suspend);
@@ -502,7 +522,9 @@ function runtime(directory,report,deny,token,entry) {
     async download(row,small,localOnly = false) {
       if (!session || !current || snapshot.state !== "ready") throw new Error("Unavailable");
       const client = session;
-      const blob = await client.download(row,small,undefined,localOnly);
+      const preview = previews.get(row._id);
+      const blob = !small && row.pendingState && preview?.id === row.privateFile?.id
+        ? preview.file : await client.download(row,small,undefined,localOnly);
       if (session !== client || !current || !snapshot.rows.some(item => item._id === row._id &&
           item.privateFile?.id === row.privateFile?.id)) throw new Error("Media closed");
       return blob;
@@ -517,10 +539,15 @@ function runtime(directory,report,deny,token,entry) {
         if (session !== client || !canSend()) return false;
         const action = {type:"media",version:1,text:command.text?.trim() || file.name,caption:command.text?.trim() || undefined,
           media:sealed.media,file:sealed.file,reply,forwarded};
+        if (sealed.media.kind === "m.image" || sealed.media.kind === "m.sticker") {
+          if (previews.size >= 2) previews.delete(previews.keys().next().value);
+          previews.set(id,{id:sealed.file.id,file});
+        }
         arrival(id);
         await client.send(JSON.stringify(action),id,sealed.upload);
         return true;
       } catch {
+        previews.delete(id);
         if (session === client) patch({warning:"Could not encrypt or save the file. Choose a supported file up to 3 MiB."});
         return false;
       }

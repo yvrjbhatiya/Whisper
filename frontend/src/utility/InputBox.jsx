@@ -779,7 +779,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
     } finally { uploadInProgressRef.current = false; }
   };
 
-  const prepareFiles = async (files, caption = "", voice = null, preserveOriginal = false) => {
+  const prepareFiles = async (files, caption = "", voice = null, kind = "media") => {
     if (fileTransfer || editing || recording || preparingFiles) return;
     const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "application/pdf", "text/plain"];
     const selected = (files || []).filter(Boolean);
@@ -791,9 +791,9 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
     const room = roomRef.current;
     setPreparingFiles(true);
     try {
-      const prepared = await compressSelectedFiles(selected, preserveOriginal);
+      const prepared = await compressSelectedFiles(selected, kind === "document" || kind === "original");
       if (roomRef.current !== room) return;
-      const items = prepared.map((item) => ({ ...item, document:preserveOriginal, id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` }));
+      const items = prepared.map((item) => ({ ...item, document:kind === "document", id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` }));
       setFileTransfer({ file: items[0].file, items, room, id: items[0].id, caption, voice, status: "ready" });
     } catch (error) {
       notify.error(error?.message || "Couldn't prepare these files. Please try again.", { title: "File not ready" });
@@ -835,7 +835,6 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
     if (!selected.length) return;
     if (kind === "camera") return sendCameraFile(selected[0]);
     if (kind === "audio") return selectAudio(selected[0]);
-    const preserveOriginal = kind === "document";
     if (fileTransfer && fileTransfer.status !== "sending") {
       const current = fileTransfer.items || [{ file: fileTransfer.file, id: fileTransfer.id }];
       const allowed = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "application/pdf", "text/plain"];
@@ -845,8 +844,8 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
       else {
         setPreparingFiles(true);
         try {
-          const prepared = await compressSelectedFiles(selected, preserveOriginal);
-          const items = [...current, ...prepared.map((item) => ({ ...item, document:preserveOriginal, id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` }))];
+          const prepared = await compressSelectedFiles(selected, kind === "document" || kind === "original");
+          const items = [...current, ...prepared.map((item) => ({ ...item, document:kind === "document", id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` }))];
           setFileTransfer((previous) => previous?.id === fileTransfer.id && previous.status !== "sending"
             ? { ...previous, items } : previous);
         } catch (error) {
@@ -855,7 +854,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
           setPreparingFiles(false);
         }
       }
-    } else prepareFiles(selected, "", null, preserveOriginal);
+    } else prepareFiles(selected, "", null, kind);
   };
 
   const sendFile = (event) => {
@@ -1101,7 +1100,8 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
         <ComposerPanel surface={surface} textOnly={textOnly || Boolean(editing || fileTransfer)} edit={editAtCursor}
           history={history} stickerPacks={Boolean(onSendSticker)} sendReaction={sendReaction} sendGiphy={sendGiphy}
           photos={recentPhotos.current} room={currentRoom}
-          selectPhoto={(file) => { surface.close(); void prepareSelection([file], "media"); }}
+          uploadLimit={MAX_UPLOAD_BYTES}
+          selectPhoto={(file, original) => { surface.close(); void prepareSelection([file], original ? "original" : "media"); }}
           choose={(name, keepPanel) => !textOnly && chooseFile({
             Gallery: galleryRef, Camera: cameraRef, Video: videoRef, GIF: gifRef, Document: documentRef, Audio: audioRef,
           }[name], name === "Camera", keepPanel)} />

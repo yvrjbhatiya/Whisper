@@ -12,7 +12,7 @@
 }
 
 .composer-pill {
-  padding: 2px;
+  padding: 0;
 }
 
 .composer-pill textarea,
@@ -22,6 +22,7 @@
 
 .composer-row > .composer-icons {
   align-self: flex-end;
+  margin-bottom: 1px;
   width: var(--ui-target);
   height: var(--ui-target);
 }
@@ -51,6 +52,27 @@
 
 .composer-slot[data-expanded="true"][data-dragging="true"] {
   height: clamp(var(--drag-min, 4px), var(--drag-size, var(--panel-size)), max(var(--panel-size), var(--picker-max)));
+}
+
+.composer-slot[data-attachments="true"]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: black;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 40;
+}
+
+.composer-slot[data-attachments="true"][data-picker="tall"]::before { opacity: .32; }
+.composer-slot[data-attachments="true"][data-dragging="true"]::before {
+  opacity: var(--drag-dim, 0);
+}
+.composer-slot[data-attachments="true"] .composer-panel { z-index: 41; }
+@media (prefers-reduced-motion: no-preference) {
+  .composer-slot[data-attachments="true"]:not([data-dragging="true"])::before {
+    transition: opacity var(--motion-snap, 245ms) var(--composer-open);
+  }
 }
 
 .composer-slot[data-picker="tall"] { --drag-min: var(--panel-size); }
@@ -173,7 +195,12 @@
 
 .composer-segments {
   width: 59%;
-  height: var(--ui-target);
+  height: 34px;
+}
+.composer-segments button::after {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
 }
 
 .composer-segments button + button {
@@ -241,10 +268,15 @@
 }
 .composer-row { column-gap: 6px; }
 .composer-row button { width: var(--ui-target); height: var(--ui-target); }
-.composer-row button > svg, .composer-tabs svg, .picker-search-bar svg, .media-search-tabs svg {
-  width: var(--ui-icon); height: var(--ui-icon);
+.composer-row button > svg { width: 22px; height: 22px; }
+.composer-tabs svg, .picker-search-bar svg, .media-search-tabs svg {
+  width: 19px; height: 19px;
 }
-.composer-pill textarea { padding: 10px 4px; line-height: var(--ui-leading); }
+.composer-pill textarea {
+  min-height: var(--ui-target);
+  padding: max(4px, calc((var(--ui-target) - var(--ui-leading)) / 2)) 4px;
+  line-height: var(--ui-leading);
+}
 .picker-search-bar, .media-search-tabs { min-height: var(--ui-target); }
 .composer-actions { grid-template-columns: repeat(auto-fit,minmax(min(100%,max(25%,5rem)),1fr)); }
 .composer-actions button { overflow-wrap: anywhere; min-width: 0; }

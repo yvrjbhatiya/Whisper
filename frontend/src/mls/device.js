@@ -8,6 +8,7 @@ import {
 } from "ts-mls";
 import { accountOf, changeRoster, reconcileRoster, validDevice, maxDevices, maxMembers, devicesPerAccount } from "./roster.js";
 import { InvalidAction } from "../lib/mlsTimeline.js";
+import { uploadWindow } from "./uploadWindow.js";
 import { mediaTransport } from "./media.js";
 import { io } from "socket.io-client";
 import { openMlsQueue } from "../lib/mlsQueue.js";
@@ -474,21 +475,25 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     } finally { bytes.fill(0); }
   }
 
+  let uploads;
   async function drain() {
     if (!connected || (fixture && !socket.connected)) return;
     const jobs = await db.load();
     if (!jobs.length) return;
     const {saved} = await load();
-    for (const {id,wire,files,epoch,quiet} of jobs) {
+    for (const [index,{id,wire,files,epoch,quiet}] of jobs.entries()) {
       if (!automatic && (Object.keys(saved.trust?.mismatch || {}).length || Object.keys(trust.mismatch || {}).length)) return;
-      if (files && epoch === saved.epoch)
-        await media.upload(id,files,await db.upload(id),network.signal);
+      if (files && epoch === saved.epoch) {
+        uploads.prepare(jobs.slice(index),saved.epoch,network.signal);
+        if (!uploads.ready(id)) return;
+      }
       let ack = await submit({id,wire,...(quiet && {quiet:true})});
       if (adapter && ack.status === 409 && epoch < saved.epoch) {
         // Submit the exact original first. Only a definite rejection can
         // trigger re-encryption, with the same id and unchanged membership.
         const replacement = await locked(() => reissueAfterRefresh(id,epoch));
         if (!replacement) {
+          uploads.forget(id);
           await locked(() => adapter.stale(db,id));
           continue;
         }
@@ -499,6 +504,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       if (ack.status !== 200 || ack.id !== id || !Number.isSafeInteger(ack.seq) || ack.seq < 1) throw new Error("Pending send retained");
       if (adapter) await locked(() => adapter.confirm(db,id,ack.seq));
       else await db.finish(id);
+      uploads?.forget(id);
     }
   }
 
@@ -566,8 +572,8 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     reportVerified(pins,saved.epoch+1);
   }
 
-  async function accept(event) {
-    const {saved,state,ctx} = await load();
+  async function accept(event,record) {
+    const {saved,state,ctx} = await load(record);
     if (!Number.isSafeInteger(event.seq) || event.seq < 1 || event._id !== event.seq.toString(16).padStart(24,"0") ||
         event._id <= saved.cursor || saved.rotation || event.room !== room || event.sender === me || (!saved.pins[event.sender] && !(automatic && event.operation==="external")))
       throw new Error("Incorrect routing");
@@ -728,6 +734,17 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
   if (adapter) {
     let running, again, retry, rotationPending, backoff = 1000, ready = false, pull = false;
     let lastPull = -Infinity;
+    const incoming = [];
+    const acceptLive = async frame => {
+      const saved = await db.read(":state");
+      if (!saved || saved.rotation || verificationFailed) return false;
+      const cursor = parseInt(saved.cursor || "0",16);
+      if (frame.seq <= cursor) return true;
+      // Own sends can leave cursor gaps too. Never skip ahead on a hint.
+      if (frame.seq !== cursor+1 || !connected) return false;
+      await accept(frame,saved);
+      return true;
+    };
     const wake = (receive = true) => {
       pull ||= receive;
       if (!ready || !connected || signal.aborted) return;
@@ -740,7 +757,15 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
         do {
           again = false;
           if (rotationPending) { await locked(finishRotation); rotationPending = false; }
+          const hadLive = incoming.length > 0;
+          while (incoming.length && !pull && !verificationFailed) {
+            const frame = incoming.shift();
+            try { if (!await locked(()=>acceptLive(frame))) pull = true; }
+            catch { pull = true; }
+          }
+          if (hadLive && !pull && !verificationFailed) void reportReceipt();
           if (pull || verificationFailed) {
+            incoming.length = 0;
             pull = false;
             const action = await sync();
             if (action && !verificationFailed) {
@@ -788,9 +813,15 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
         if (again && !retry && connected && !signal.aborted) wake(false);
       });
     };
+    uploads = uploadWindow(async ({id,files},connection) => {
+      connection.throwIfAborted();
+      await media.upload(id,files,await db.upload(id),connection);
+    },()=>wake(false));
     const offline = () => {
+      uploads.clear();
       connected = false;
       network.abort();
+      incoming.length = 0;
       clearTimeout(retry);
       retry = null;
       backoff = 1000;
@@ -819,6 +850,16 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     },{once:true});
     return {
       reportReceipt,
+      receive(frame) {
+        if (fixture || !ready || !connected || signal.aborted || !receiptsSupported ||
+            incoming.length >= 32 || frame.room !== room || frame.sender === me ||
+            !Number.isSafeInteger(frame.seq) || frame.seq < 1 || !validId(frame.id) ||
+            typeof frame.wire !== "string" || frame.wire.length > 32768 ||
+            Object.hasOwn(frame,"target") || Object.hasOwn(frame,"operation")) return false;
+        incoming.push(frame);
+        wake(false);
+        return true;
+      },
       sentHere:id => recentSends.has(id),
       online() {
         if (connected) return;

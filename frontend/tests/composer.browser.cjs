@@ -23,14 +23,31 @@ function mockAndroid(navigation) {
   });
   if (photoData) {
     window.access = "none";
-    window.Capacitor.PluginHeaders.push({name:"RecentPhotos",methods:["allow","list","thumbnail"].map(name=>({name,rtype:"promise"}))});
+    window.pages = [];
+    window.Capacitor.PluginHeaders.push({name:"RecentPhotos",methods:["allow","list","albums","thumbnail"].map(name=>({name,rtype:"promise"}))});
     window.Capacitor.convertFileSrc=uri=>uri.replace("content:/",location.origin+"/_capacitor_content_");
     const original = window.Capacitor.nativePromise;
     window.Capacitor.nativePromise=async (plugin,method,options)=>{
       if(plugin!=="RecentPhotos") return original(plugin,method,options);
       if(method==="allow") return {access:window.access};
-      if(method==="list") return {access:window.access,photos:window.access==="none" ? [] :
-        Array.from({length:8},(_,i)=>({id:String(42+i),type:"image/png",size:atob(photoData).length,name:i+".png"}))};
+      const item = i => ({id:String(42+i),type:"image/png",size:atob(photoData).length,name:i+".png"});
+      const video = {...item(500),type:"video/mp4",duration:76000,name:"clip.mp4",size:4000000};
+      if(method==="albums") return {albums:[
+        {id:"recent",name:"Recents",count:127,cover:item(0)},
+        {id:"-23",name:"Camera",count:125,cover:item(1)},
+        {id:"videos",name:"Videos",count:1,cover:video},
+      ]};
+      if(method==="list") {
+        if(window.access==="none") return {access:"none",photos:[]};
+        const {album,cursor} = options;
+        window.pages.push([album,cursor]);
+        const start = Number(cursor);
+        if(album==="videos") return {access:window.access,photos:[video],next:""};
+        const total = album==="-23" ? 125 : 127;
+        const length = Math.min(total-start,48);
+        return {access:window.access,photos:Array.from({length},(_,i)=>item(i+start+(album==="-23"?1:0))),
+          next:start+length<total ? String(start+length) : ""};
+      }
       if(method==="thumbnail") return {data:photoData};
     };
   }
@@ -757,8 +774,17 @@ async function exerciseSizing(browser) {
           const targetWidth = Math.min(48,(innerWidth-24)/7);
           if (buttons.length !== 7 || buttons.some(r=>Math.abs(r.y-buttons[0].y)>1 || r.height<47.9 || r.width<targetWidth-.1 || r.left<0 || r.right>innerWidth+1) || bar.scrollWidth>bar.clientWidth+1)
             problems.add("reaction row "+JSON.stringify(buttons.map(r=>[r.x,r.y,r.width,r.height].map(Math.round))));
-          document.body.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));
+          const row = bubble.closest(".message-row--selected");
+          if (!row || list.scrollWidth > list.clientWidth+1) problems.add("selection layout");
+          else {
+            const band = getComputedStyle(row,"::before");
+            if (band.top !== "-3px" || band.bottom !== "-3px" || band.borderRadius !== "0px" ||
+                band.pointerEvents !== "none" || band.boxShadow === "none") problems.add("selection band");
+          }
+          bar?.querySelector('button[aria-label^="React "]')?.click();
           await settle();
+          if (document.querySelector(".message-row--selected, [data-reaction-picker]") ||
+              window.__whisperCloseMessageSelection) problems.add("reaction left selection active");
           return [...problems];
         },scale);
         if (result.length) issues.push({width,height,scale,result});
@@ -923,15 +949,63 @@ async function exercisePhotos(browser) {
   await button("Close media preview").click();
   await button("Open attachments").click();
   await photo.locator("img").waitFor();
+  await button("Gallery").click();
+  await button("Collapse attachments").waitFor();
+  await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector(".composer-slot"),"::before").opacity)>.25);
+  await button("Recents").click();
+  await button("Recents 127 items").waitFor();
+  assert.equal(await button("Recents 127 items").getAttribute("aria-pressed"),"true");
+  await page.evaluate(()=>window.__whisperCloseComposerPicker());
+  await button("Camera 125 items").waitFor({state:"detached"});
+  await button("Recents").click();
+  await button("Camera 125 items").click();
+  await button("Camera").waitFor();
+  await button("Select recent photo 1.png").waitFor();
+  assert.equal(await photo.count(),0);
+  const grid = page.locator('[aria-label="Device media"]');
+  for (const cursor of ["48","96"]) {
+    await grid.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+    await page.waitForFunction(value=>window.pages.some(([id,c])=>id==="-23"&&c===value),cursor);
+  }
+  await grid.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+  await button("Select recent photo 125.png").locator("img").waitFor();
+  const last = await button("Select recent photo 125.png").boundingBox();
+  assert.ok(last.y + last.height <= (await button("Browse device files").boundingBox()).y);
+  assert.ok(await grid.locator("button").count()<60);
+  assert.deepEqual(await page.evaluate(()=>window.pages.filter(([id])=>id==="-23").map(([,c])=>c)),["","48","96"]);
+  await button("Camera").click();
+  await button("Videos 1 item").click();
+  await grid.getByText("1:16").waitFor();
+  await button("Select recent video clip.mp4").click();
+  await page.getByText("Choose a file under 3 MB.").waitFor();
+  assert.equal(originals,1);
+  await button("Keep original JPEG quality").click();
+  assert.equal(await button("Keep original JPEG quality").getAttribute("aria-pressed"),"true");
+  await button("Close gallery").click();
+  await button("Open attachments").click();
+  await photo.locator("img").waitFor();
+  await photo.evaluate(node=>{
+    const touch = (type, y) => {
+      const event = new Event(type, { bubbles:true });
+      event.touches = event.changedTouches = [{clientY:y}];
+      node.dispatchEvent(event);
+    };
+    touch("touchstart", 320);
+    touch("touchend", 190);
+  });
+  await button("Recents").waitFor();
+  await button("Recents").click();
+  await button("Camera 125 items").waitFor();
   await page.evaluate(()=>{
     window.access="none";
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await button("Show recent photos").waitFor();
   assert.equal(await photo.count(),0);
+  assert.equal(await button("Camera 125 items").count(),0);
   assert.deepEqual(errors,[]);
   await page.close();
-  console.log("PASS simulated Android photo access denial, limited gallery, four columns, one original, preview, cancel and revoked permission");
+  console.log("PASS simulated Android photo access denial, limited gallery, album switching, paging to the last item, video duration, HD, Back, dimming, four columns, one original, preview, cancel and revoked permission");
 }
 
 async function exerciseNotice(browser) {

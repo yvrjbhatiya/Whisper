@@ -48,12 +48,16 @@ try {
     isPrivate:true,isDirect:count===2,members:ids.slice(0,count)})));
   assert.equal(backend("./services/roomPermissions").canSendToRoom(chats[0],ids[0]),false);
   const app=backend("express")(), hints=[], pushes=[];
+  let hintOnly=false;
   await mountMls({db,router:app,sendPush:(chat,sender,message,sessions)=>{
     pushes.push({room:chat.roomName,sender,message,sessions});
-  },io:{to:targets=>({emit:(event,body)=>{
-    hints.push({event,body});
-    transport?.to(targets).emit(event,body);
-  }})}});
+  },io:{of:name=>hintOnly ? undefined : transport?.of(name),to:targets=>({
+    except(excluded){this.excluded=excluded;return this;},
+    emit(event,body){
+      hints.push({event,body});
+      transport?.to(targets).except(this.excluded || []).emit(event,body);
+    },
+  })}});
   server=app.listen(0,"127.0.0.1");
   await once(server,"listening");
   const call=(i,path,body)=>fetch("http://127.0.0.1:"+server.address().port+"/"+path,{
@@ -223,9 +227,16 @@ try {
       const account=accounts.find(user=>user.token && user.token===socket.handshake.auth.token);
       if(!account) return next(new Error("Authentication required"));
       socket.data.id=account.user.id;
+      socket.data.sessionId=account.dir.session;
       next();
     });
-    transport.on("connection",socket=>socket.join(userRoom(socket.data.id)));
+    transport.on("connection",socket=>{
+      socket.join([userRoom(socket.data.id),"session:"+socket.data.sessionId]);
+      socket.onAnyOutgoing((event,body)=>{
+        if (event==="mls:hint" && body?.frame)
+          hints.push({event:"direct-frame",recipient:socket.data.id,body});
+      });
+    });
     const chat=await Room.create({roomName:"synthetic-browser",members:ids.slice(0,2),isPrivate:true,isDirect:true,
       requestStatus:"pending",requestedBy:ids[0]});
     app.set("io",transport);
@@ -279,7 +290,7 @@ try {
           app,params:{action:"accept",roomName:direct.roomName},user:{_id:members.find(id=>id!==String(direct.requestedBy))},
         },{json:data=>assert.equal(data.status,"accepted")})};
     };
-    await exerciseBrowser({users:accounts,automaticGroup,freshPair,room:"mls:"+chat._id,url:"http://127.0.0.1:"+server.address().port,db,accept,clearSource:()=>deleteForMe(chat)});
+    await exerciseBrowser({setHintOnly:value=>{hintOnly=value;},users:accounts,automaticGroup,freshPair,room:"mls:"+chat._id,url:"http://127.0.0.1:"+server.address().port,db,accept,clearSource:()=>deleteForMe(chat)});
   }
   for(const collection of ["mls_rooms","mls_events","mls_setup","mls_media"]){
     const records=await db.collection(collection).find({},{promoteBuffers:true}).toArray();

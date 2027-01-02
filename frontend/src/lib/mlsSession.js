@@ -93,6 +93,10 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
         if (directory !== next) return;
         if (label !== undefined) setLabels?.(previous => Object.hasOwn(previous,room) &&
           previous[room]?.hiddenFromHome === label?.hiddenFromHome && previous[room]?.text === label?.text &&
+          previous[room]?.userId === label?.userId && previous[room]?.seq === label?.seq &&
+          previous[room]?.pendingState === label?.pendingState &&
+          previous[room]?.readBy?.length === label?.readBy?.length &&
+          previous[room]?.deliveredTo?.length === label?.deliveredTo?.length &&
           previous[room]?.timestamp === label?.timestamp ? previous : {...previous,[room]:label});
         else setCounts(previous => previous[room] === count ? previous : {...previous, [room]:count});
       }, () => { if (directory === next) invalidate(); });

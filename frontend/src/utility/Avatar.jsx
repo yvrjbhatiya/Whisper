@@ -21,7 +21,7 @@ export function AvatarTile({ choice, size, className = "" }) {
   );
 }
 
-function Avatar({ avatar, size = 32, className }) {
+function Avatar({ avatar, size = 30, className }) {
   return <AvatarTile choice={getAvatar(avatar)} size={size} className={className} />;
 }
 

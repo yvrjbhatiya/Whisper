@@ -23,6 +23,7 @@ function savedHeight(width) {
 
 export default function useComposerSurface(composer, input, mobile, enabled = true) {
   const slot = useRef(null);
+  const pickerBack = useRef(null);
   const [surface, setSurface] = useState({ mode: "none", panel: null, motion: "follow" });
   const current = useRef(surface);
   const restoreKeyboard = useRef(false);
@@ -300,7 +301,7 @@ export default function useComposerSurface(composer, input, mobile, enabled = tr
   useLayoutEffect(() => {
     if (surface.mode === "none") return;
     const back = () => {
-      if (exitSearch()) return true;
+      if (pickerBack.current?.() || exitSearch()) return true;
       if (current.current.tall) {
         resizePicker(false);
         return true;
@@ -330,5 +331,5 @@ export default function useComposerSurface(composer, input, mobile, enabled = tr
     };
   }, [surface.mode, close, composer, exitSearch, resizePicker]);
 
-  return { ...surface, slot, close, openPanel, toggleAttachments, switchTab, openSearch, exitSearch, focusInput, blurInput, showKeyboard, resizePicker, holdTimeline };
+  return { ...surface, slot, pickerBack, close, openPanel, toggleAttachments, switchTab, openSearch, exitSearch, focusInput, blurInput, showKeyboard, resizePicker, holdTimeline };
 }
