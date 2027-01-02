@@ -235,7 +235,7 @@ export default function SettingsPage({
       <span
         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${danger ? "bg-red-500/10 text-red-500" : "bg-fog-100 text-iris-600 dark:bg-white/5 dark:text-iris-300"}`}
       >
-        <Icon size={19} />
+        <Icon size={24} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold">{label}</span>
@@ -245,7 +245,7 @@ export default function SettingsPage({
   );
 
   return (
-    <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 page-content text-ink-900 dark:bg-coal dark:text-white">
+    <div className="scroll-thin min-h-0 min-w-0 flex-1 overflow-y-auto bg-fog-50 page-content settings-page text-ink-900 dark:bg-coal dark:text-white">
       <div className="mx-auto w-full max-w-xl page-stack">
         {!section ? (
           <>
@@ -273,9 +273,9 @@ export default function SettingsPage({
                   onClick={onProfile}
                   aria-label="Edit profile"
                   title="Edit profile"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 active:scale-95 dark:bg-white/5 dark:text-iris-300 dark:hover:bg-white/10"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-fog-100 text-iris-600 transition hover:bg-fog-200 active:scale-95 dark:bg-white/5 dark:text-iris-300 dark:hover:bg-white/10"
                 >
-                  <FiEdit3 size={17} />
+                  <FiEdit3 size={24} />
                 </button>
               </div>
               <div className="mt-4 rounded-xl bg-fog-50 px-3.5 py-3 dark:bg-white/5 sm:px-4">
@@ -418,7 +418,7 @@ export default function SettingsPage({
                                     : "h-6 w-6 text-ink-500 dark:text-neutral-400"
                                 }`}
                               >
-                                <Icon size={groupIndex === 0 ? 22 : 19} />
+                                <Icon size={24} />
                               </span>
 
                               <span className="min-w-0 flex-1 space-y-1">
@@ -488,7 +488,7 @@ export default function SettingsPage({
                         <span
                           className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${dark ? "bg-ink-950 text-white" : "bg-fog-100 text-iris-600"}`}
                         >
-                          <Icon size={19} />
+                          <Icon size={24} />
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-semibold">
