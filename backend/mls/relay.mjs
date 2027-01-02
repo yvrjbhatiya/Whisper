@@ -10,7 +10,7 @@ import controller from "../controllers/userController.js";
 import permissions from "../services/roomPermissions.js";
 import { rateLimiter } from "../services/redisEphemeral.js";
 import { userRoom } from "../config/socketRooms.js";
-import { accountsOf, accountOf, changeRoster } from "./roster.mjs";
+import { accountsOf, accountOf, changeRoster, reconcileRoster } from "./roster.mjs";
 import { validateFrame, validId } from "./wire.mjs";
 import { mountArchives } from "./archive.mjs";
 
@@ -79,7 +79,7 @@ export async function mountMls({db,router,io,sendPush}) {
     const roomIds = chats.map(chat => "mls:"+chat._id);
     const [users,states,records] = await Promise.all([
       User.find({_id:{$in:ids},isDeleted:{$ne:true}}).select("username blockedUsers").lean(),
-      rooms.find({_id:{$in:roomIds}},{projection:{admin:1,group:1,initial:1,devices:1,revoked:1,established:1}}).toArray(),
+      rooms.find({_id:{$in:roomIds}},{projection:{admin:1,group:1,initial:1,devices:1,revoked:1,established:1,partial:1}}).toArray(),
       endpoints.find({_id:{$in:roomIds.map(room => room+":"+req.sessionId)}}).toArray(),
     ]);
     const byRoom = new Map(states.map(state => [state._id,state]));
@@ -97,7 +97,7 @@ export async function mountMls({db,router,io,sendPush}) {
       if (!members.includes(admin)) continue;
       const peers = members.filter(id => id !== admin);
       const prior = byRoom.get(room);
-      const targets = automatic && req.owner===admin ? peers.filter(id=>
+      const targets = automatic && req.owner===admin && (!prior || !prior.established || peers.some(id=>!prior.devices.some(device=>accountOf(device)===id))) ? peers.filter(id=>
         !prior || (!prior.established && prior.initial.includes(id)) ||
         (!prior.initial.includes(id) && !prior.devices.some(d=>accountOf(d)===id) && !prior.revoked.includes(id))) : [];
       const assigned = await reserve.assign(room,targets);
@@ -117,7 +117,7 @@ export async function mountMls({db,router,io,sendPush}) {
       }
       const known = [...new Set([...state.initial,...state.devices.map(accountOf),...members])];
       const peer = state.initial.find(user => user !== req.owner);
-      rows.push({room,...(automatic && {automatic:true,reserve:assignedRef}),source:chat.roomName,device,admin,participants:state.initial,known,peer,
+      rows.push({room,...(automatic && {automatic:true,reserve:assignedRef,partial:state.established ? !!state.partial : true}),source:chat.roomName,device,admin,participants:state.initial,known,peer,
         canSend:permissions.permitsPosting(chat,req.owner),
         ...(state.group && {members}),
         group:state.group,creator:device === admin,title:chat.isDirect ? names.get(peer) : chat.displayName || chat.roomName,
@@ -161,7 +161,8 @@ export async function mountMls({db,router,io,sendPush}) {
   async function writable(req,session) {
     const {room,chat,state,members} = req.mls;
     if (!state.established || !permissions.permitsPosting(chat,req.owner)) fail(403);
-    if (!same(accountsOf(state.devices),members) || !await liveDevices(room,state.devices,session)) fail(409);
+    if (!(state.partial && state.group ? accountsOf(state.devices).every(id=>members.includes(id)) :
+        same(accountsOf(state.devices),members)) || !await liveDevices(room,state.devices,session)) fail(409);
   }
 
   router.put("/:room/media/:id",express.raw({type:"application/octet-stream",limit:3145728,inflate:false}),route(async(req,res)=>{
@@ -237,18 +238,19 @@ export async function mountMls({db,router,io,sendPush}) {
             return false;
           }
           if (!(await rooms.updateOne({_id:room,epoch:1,established:{$ne:true}},
-            {$set:{established:true}},{session})).matchedCount) fail(409);
+            {$set:{established:true,partial:state.group && req.query.automatic==="1"}},{session})).matchedCount) fail(409);
           await consumePackages(setup,session,room,state.initial.slice(1),wire,key._id,sender);
           await setup.insertOne({...key,wire},{session});
           return true;
         });
         if (!created) return res.sendStatus(200);
       }
-      if (!state.established || (state.group && !state.devices.includes(sender)))
-        io.to(members.filter(id => id !== sender).map(userRoom)).emit("mls:setup",{room});
+      if (!state.established || !state.devices.includes(sender))
+        io.to(members.map(userRoom)).emit("mls:setup",{room});
       return res.sendStatus(200);
     }
     const change = kind === "change", add = operation === "add";
+    const automatic = change && req.query.automatic==="1";
     const refresh = change && operation === "refresh";
     if (refresh && target !== sender) fail(403);
     const quiet = kind === "send" && chat.isDirect && req.body.quiet === true;
@@ -267,9 +269,11 @@ export async function mountMls({db,router,io,sendPush}) {
       if (req.body.cursor !== cursor(last?.seq)) fail(409);
       let next,removed;
       if (refresh) { next=state.devices; removed=[]; }
-      else try { ({next,removed}=changeRoster({devices:state.devices,actor:sender,target,operation,admin:state.admin,group:state.group})); }
+      else try { ({next,removed}=(automatic ? reconcileRoster : changeRoster)({devices:state.devices,actor:sender,target,operation,admin:state.admin,group:state.group})); }
       catch { fail(409); }
       validate(operation,wire,room,sender,id,{epoch:state.epoch});
+      if (automatic && operation==="remove" && members.includes(accountOf(target))) fail(403);
+      if (automatic) event.automatic=true;
       const admissions = new Map(state.admissions), joins = new Map(state.memberSince);
       if (add) {
         validate("welcome",welcome,room,sender);
@@ -291,6 +295,8 @@ export async function mountMls({db,router,io,sendPush}) {
     await transact(async session => {
       if (!change) await writable(req,session);
       else if (!refresh && !await liveDevices(room,[sender],session)) fail(403);
+      if (automatic && operation==="revoke" && await liveDevices(room,[target],session)) fail(403);
+      if (add && !await liveDevices(room,[target],session)) fail(409);
       if (refresh && (!same(accountsOf(state.devices),members) || !await liveDevices(room,state.devices,session) ||
           await endpoints.countDocuments({room,device:{$in:state.devices},refreshV1:true},{session}) !== state.devices.length)) fail(409);
       const match = {_id:chat._id,updatedAt:chat.updatedAt,members:chat.members};
@@ -323,11 +329,47 @@ export async function mountMls({db,router,io,sendPush}) {
     res.json({status:200,id,seq:event.seq});
   }));
 
+  async function nextAction(req) {
+    const {room,state,members}=req.mls;
+    const {devices,admin,group,revoked,epoch}=state;
+    const actor=req.sender;
+    const records=await endpoints.find({room},{projection:{device:1,sessionId:1}}).toArray();
+    const active=new Set((await Session.find({_id:{$in:records.map(e=>e.sessionId)},revokedAt:null})
+      .select("_id").lean()).map(s=>String(s._id)));
+    const live=records.filter(e=>active.has(e.sessionId)).map(e=>e.device);
+    const action=(operation,target)=>{
+      try { reconcileRoster({devices,actor,target,operation,group,admin}); }
+      catch { return null; }
+      return {operation,target,epoch};
+    };
+    for (const target of devices) {
+      if (!members.includes(accountOf(target))) return action("remove",target);
+      if (!live.includes(target)) {
+        const drop=action("revoke",target);
+        if (drop) return drop;
+      }
+    }
+    const pending=live.filter(id=>!devices.includes(id) && !revoked.includes(id) && members.includes(accountOf(id)));
+    if (!pending.length) return null;
+    const bundles=await setup.find({room,device:{$in:pending},wire:{$exists:true},usedBy:{$exists:false}}).toArray();
+    for (const row of bundles) {
+      const add=action("add",row.device);
+      if (add && row.pin && row.last>Math.floor(Date.now()/1000)) return {...add,pin:row.pin};
+    }
+  }
+
   router.get("/:room/:kind",route(async(req,res)=>{
     const {room,state,members,admissions} = req.mls;
     const {sender} = req;
     const {kind} = req.params;
-    if (kind === "admission") return res.json(admissions.get(sender) || {pending:true});
+    if (kind === "admission") {
+      const admission=admissions.get(sender);
+      if (!admission || req.query.automatic!=="1") return res.json(admission || {pending:true});
+      const keys=await setup.find({room,device:{$in:admission.devices}}).toArray();
+      const pins={};
+      for (const k of keys) pins[k.device]=k.pin || (await describePackage(k.wire,k.device)).pin;
+      return res.json({...admission,pins});
+    }
     if (kind === "events") {
       const after = req.query.after ?? "";
       if (typeof after !== "string" || (after && !/^[a-f0-9]{24}$/.test(after))) fail(400);
@@ -351,11 +393,12 @@ export async function mountMls({db,router,io,sendPush}) {
         await endpoints.updateOne({_id:req.mls.record._id},{$set:{refreshV1:supports}});
       const refresh = supports && same(accountsOf(state.devices),members) &&
         await endpoints.countDocuments({room,device:{$in:state.devices},refreshV1:true}) === state.devices.length;
-      return res.json({page,receipts,...(refresh && {refresh:true})});
+      const action = req.query.automatic==="1" && rows.length<40 && await nextAction(req);
+      return res.json({page,receipts,...(refresh && {refresh:true}),...(action && {action})});
     }
     const eligible = target => {
       if (state.revoked.includes(target) || !members.includes(accountOf(target))) return false;
-      try { changeRoster({devices:state.devices,actor:sender,target,operation:"add",admin:state.admin,group:state.group}); return true; }
+      try { (req.query.automatic==="1" ? reconcileRoster : changeRoster)({devices:state.devices,actor:sender,target,operation:"add",admin:state.admin,group:state.group}); return true; }
       catch { return false; }
     };
     if (kind === "identities") {
@@ -387,7 +430,7 @@ export async function mountMls({db,router,io,sendPush}) {
         (!state.devices.includes(who) && !eligible(who))) fail(403);
     // Compatibility for original build 39 recipients only. A historical
     // identity is never available to the creator or usable for another Add.
-    if (kind==="package" && sender!==state.admin && state.initial.includes(who)) {
+    if (kind==="package" && sender!==state.admin && state.initial.includes(who) && state.devices.includes(who)) {
       if (!state.initial.includes(sender) || !members.includes(who) || !members.includes(sender)) fail(403);
       const own = await setup.findOne({room,device:sender},{projection:{identityV1:1}});
       if (!own || own.identityV1) fail(403);

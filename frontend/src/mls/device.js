@@ -5,7 +5,7 @@ import {
   processKeyPackage, processMessage, protocolVersions, wireformats, zeroOutUint8Array,
   privateKeyPackageEncoder, privateKeyPackageDecoder, defaultProposalTypes,
 } from "ts-mls";
-import { accountOf, changeRoster, validDevice, maxDevices, maxMembers, devicesPerAccount } from "./roster.js";
+import { accountOf, changeRoster, reconcileRoster, validDevice, maxDevices, maxMembers, devicesPerAccount } from "./roster.js";
 import { InvalidAction } from "../lib/mlsTimeline.js";
 import { mediaTransport } from "./media.js";
 import { io } from "socket.io-client";
@@ -39,6 +39,8 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
   const participants = directory?.initial || [me,peer];
   const known = directory?.known || participants;
   const admin = directory?.admin;
+  const automatic = !fixture && directory?.automatic===true;
+  const autoQuery = automatic ? "?automatic=1" : "";
   const joining = !participants.includes(me);
   let admission;
   const permitted = id => validDevice(id) && known.includes(accountOf(id));
@@ -83,9 +85,9 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     const response = await fetch(base + "/" + path, {
       method:wire ? "PUT" : "GET", cache:"no-store", credentials:"omit", redirect:"error",
       signal:networkSignal(path.startsWith("events?") ? 10000 : 30000), headers:{Authorization:"Bearer " + bearer, "Content-Type":"application/json"},
-      body:wire ? JSON.stringify(path === "change" || path === "receipt" ? wire : {wire}) : undefined,
+      body:wire ? JSON.stringify(path.startsWith("change") || path === "receipt" ? wire : {wire}) : undefined,
     });
-    if (path === "change" && response.status === 409) return 409;
+    if (path.startsWith("change") && response.status === 409) return 409;
     if (!response.ok) {
       if ([401,403].includes(response.status)) adapter?.denied();
       throw Object.assign(new Error("Request refused " + response.status),{status:response.status});
@@ -209,7 +211,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
 
   async function publishWelcome(saved) {
     if (!saved.welcome) return;
-    await request("welcome",saved.welcome);
+    await request("welcome"+autoQuery,saved.welcome);
     delete saved.welcome;
     await db.save(saved);
   }
@@ -302,12 +304,12 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     }
   }
 
-  function transition(pins,actor,target,operation,wire) {
+  function transition(pins,actor,target,operation,wire,managed=false) {
     if (operation==="refresh") {
       if (actor!==target || !pins[actor] || wire) throw new Error("Invalid key update");
       return {removed:[],pins};
     }
-    const {removed} = changeRoster({devices:Object.keys(pins),actor,target,operation,admin,group});
+    const {removed} = (managed ? reconcileRoster : changeRoster)({devices:Object.keys(pins),actor,target,operation,admin,group});
     const next = {...pins};
     for (const id of removed) delete next[id];
     let packageToAdd;
@@ -320,16 +322,16 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     return {removed,pins:next,packageToAdd};
   }
 
-  async function changeMembership(operation,target,code) {
+  async function changeMembership(operation,target,code,managed=false) {
     requireOnline();
     const {saved,state} = await load();
-    if (verificationFailed || Object.keys(saved.trust?.mismatch || {}).length) throw new Error("Identity mismatch");
-    if (saved.rotation || (await db.load()).length) throw new Error("Pending operation");
+    if (verificationFailed || !automatic && Object.keys(saved.trust?.mismatch || {}).length) throw new Error("Identity mismatch");
+    if (saved.rotation || (!managed && (await db.load()).length)) throw new Error("Pending operation");
     const addition = operation === "add";
     const refresh = operation === "refresh";
     if (refresh && (fixture || target!==me)) throw new Error("Invalid refresh");
-    const bundle = addition && (await request("package?member="+encodeURIComponent(target))).wire;
-    const {removed,pins,packageToAdd} = transition(saved.pins,me,target,operation,bundle);
+    const bundle = addition && (await request("package?member="+encodeURIComponent(target)+(managed ? "&automatic=1" : ""))).wire;
+    const {removed,pins,packageToAdd} = transition(saved.pins,me,target,operation,bundle,managed);
     const ctx = context({...saved.pins,...pins});
     const extraProposals = [];
     if (addition) {
@@ -350,7 +352,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     validateFrame(operation,wire,room,me,id,{epoch:saved.epoch});
     const payload = {id,wire,target,operation,cursor:saved.cursor};
     if (addition) payload.welcome = pack(result.welcome);
-    saved.rotation = {payload,pins,next:encodeState(result.newState),rejected:encodeState(result.newStateOnReject)};
+    saved.rotation = {payload,pins,managed,next:encodeState(result.newState),rejected:encodeState(result.newStateOnReject)};
     await db.save(saved);
     reportVerified(saved.pins, saved.epoch, true);
     result.consumed.forEach(zeroOutUint8Array);
@@ -359,8 +361,8 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
   async function finishRotation() {
     const saved = await db.read(":state");
     if (!saved.rotation) return;
-    const {payload,pins,next,rejected} = saved.rotation;
-    const status = await request("change",payload);
+    const {payload,pins,next,rejected,managed} = saved.rotation;
+    const status = await request("change"+(saved.rotation.managed ? "?automatic=1" : ""),payload);
     delete saved.rotation;
     if (status === 409) {
       saved.state = rejected;
@@ -370,7 +372,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       // Another device can win the epoch or lose its session mid-sync.
       // Process its changes first and defer our refresh to a later sync.
       if (payload.operation === "refresh") refreshRetryAt = Date.now() + 60000;
-      else adapter.conflict();
+      else if (!managed) adapter.conflict();
       return;
     }
     verify(decodeState(next),context(pins),saved.epoch + 1);
@@ -410,7 +412,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     }
     const {saved,ctx,state} = await load();
     if (saved.rotation) throw new Error("Membership change in progress");
-    if (Object.keys(saved.trust?.mismatch || {}).length) throw new Error("Identity mismatch");
+    if (!automatic && Object.keys(saved.trust?.mismatch || {}).length) throw new Error("Identity mismatch");
     if (introduction && !directReady(saved)) throw new Error("Untrusted contact");
     const bytes = utf8(body);
     const start = performance.now();
@@ -474,7 +476,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     if (!jobs.length) return;
     const {saved} = await load();
     for (const {id,wire,files,epoch,quiet} of jobs) {
-      if (Object.keys(saved.trust?.mismatch || {}).length || Object.keys(trust.mismatch || {}).length) return;
+      if (!automatic && (Object.keys(saved.trust?.mismatch || {}).length || Object.keys(trust.mismatch || {}).length)) return;
       if (files && epoch === saved.epoch)
         await media.upload(id,files,await db.upload(id),network.signal);
       let ack = await submit({id,wire,...(quiet && {quiet:true})});
@@ -506,7 +508,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       {epoch:saved.epoch});
     const start = performance.now();
     if (membership) {
-      const {removed,pins} = transition(saved.pins,event.sender,event.target,event.operation,event.package);
+      const {removed,pins} = transition(saved.pins,event.sender,event.target,event.operation,event.package,automatic && event.automatic===true);
       if (!pins[me]) throw new Error("This device has been removed");
       const result = await processMessage({context:context({...saved.pins,...pins}),state,message,callback:change => {
         if (change.kind !== "commit" || identity(getLeafNodeAt(state,change.senderLeafIndex)) !== event.sender) return "reject";
@@ -609,7 +611,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
   async function sync() {
     for (;;) {
       const {cursor,refreshedAt} = await db.read(":state");
-      const response = await request("events?after=" + cursor + (fixture ? "" : "&receipts=1&refresh=1"));
+      const response = await request("events?after=" + cursor + (fixture ? "" : "&receipts=1&refresh=1"+(automatic ? "&automatic=1" : "")));
       nextRefresh = !fixture && response.refresh===true ? (refreshedAt || 0)+refreshInterval : Infinity;
       const page = Array.isArray(response) ? response : response.page;
       for (const event of page) {
@@ -640,6 +642,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       }
       if (page.length < 40) {
         void reportReceipt();
+        if (automatic && response.action) return response.action;
         return;
       }
     }
@@ -662,7 +665,17 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
           if (rotationPending) { await locked(finishRotation); rotationPending = false; }
           if (pull || verificationFailed) {
             pull = false;
-            await sync();
+            const action = await sync();
+            if (action && !verificationFailed) {
+              await locked(async()=>{
+                const saved=await db.read(":state");
+                if (saved.rotation || action.epoch!==saved.epoch) return;
+                await changeMembership(action.operation,action.target,action.pin,true);
+                rotationPending=true;
+              });
+              again=pull=true;
+              continue;
+            }
             lastPull = performance.now();
           }
           if (verificationFailed) throw new Error("Missing verified event");
@@ -670,7 +683,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
           if (Date.now() >= Math.max(nextRefresh,refreshRetryAt) && connected && !again && !rotationPending) {
             await locked(async()=>{
               const saved=await db.read(":state");
-              if (saved.rotation || saved.trust?.changed || Object.keys(saved.trust?.mismatch || {}).length ||
+              if (saved.rotation || (!automatic && (saved.trust?.changed || Object.keys(saved.trust?.mismatch || {}).length)) ||
                   Date.now() < (saved.refreshedAt || 0)+refreshInterval || (await db.load()).length) return;
               // Phase in older rooms on their first upgraded sync.
               if (!saved.refreshedAt) {
@@ -775,11 +788,15 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       },
       async register() {
         const own = await locked(async () => { keys = null; return enroll(); });
-        await request("package",own.wire);
+        await request(automatic ? "package?identities=1" : "package",own.wire);
         return own.pin;
       },
       async setup() {
-        if (!await locked(firstUse)) return false;
+        if (automatic && joining) {
+          await this.register();
+          if (!await this.admission()) return false;
+          await locked(()=>establish(admission.pins,false,undefined,{}));
+        } else if (!await locked(firstUse)) return false;
         ready = true;
         wake();
         return true;
@@ -809,7 +826,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
           await db.save({...saved,trust:next});
           trust = next;
           reportVerified(saved.pins,saved.epoch);
-          if (matches) wake();
+          if (matches || automatic) wake();
           return matches;
         });
       },
@@ -845,7 +862,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       candidates:async () => (await request("candidates")).candidates.filter(permitted),
       async admission() {
         if (!joining) throw new Error("Unexpected admission");
-        const value = await request("admission");
+        const value = await request("admission"+autoQuery);
         if (value.pending) return null;
         if (!Number.isSafeInteger(value.epoch) || value.epoch < 2 || !/^[a-f0-9]{24}$/.test(value.cursor) ||
             !Array.isArray(value.devices) || !value.devices.every(permitted) || value.devices.length > maxDevices ||

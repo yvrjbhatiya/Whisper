@@ -27,7 +27,7 @@ function parse(data, owner) {
   if (data.members && (!Array.isArray(data.members) || data.members.length > maxMembers ||
       new Set(data.members).size !== data.members.length || !data.members.every(id=>known.includes(id)) ||
       !data.members.includes(owner) || !data.members.includes(admin))) throw new Error("Invalid group members");
-  const group = data.group ? {admin,names,members:data.members,others:initial.filter(id => id !== device)} : null;
+  const group = data.group ? {admin,names,partial:data.partial===true,members:data.members,others:initial.filter(id => id !== device)} : null;
   return {owner:data.owner, session:data.session, rows:[{
     name:data.room, source:data.source, session:data.session, fixture, autoSetup:!fixture || data.autoSetup === true,
     canSend:fixture || data.canSend === true,
@@ -53,7 +53,7 @@ export function startSession(options) {
       const all = method => Promise.allSettled(Array.from(clients.values(),client=>client[method]()));
       return {
         room:name=>clients.get(name),
-        memberAdded:(...args)=>memberAdded(directory,...args),
+        memberAdded:(...args)=>options.automatic ? directory.changed() : memberAdded(directory,...args),
         resume:()=>all("resume"), pause:()=>all("pause"), resumeOffline:()=>all("resumeOffline"), end:()=>all("end"),
       };
     }});
@@ -77,8 +77,8 @@ function runtime(directory,report,deny,token,entry) {
   let session, controller, opening, current = false, ended = false, status = "";
   let watchdog, displaying, setupTimer, viewRevision = 0;
   const active = client => Boolean(client && session === client && !ended && directory.authorized && !document.hidden);
-  const groups = groupSetup(directory,entry,()=>snapshot,active);
-  const automatic = entry.autoSetup && (!entry.roster.joining || Boolean(groups.join));
+  const groups = entry.roster.automatic ? {refresh:client=>client?.wake(),stop:()=>{}} : groupSetup(directory,entry,()=>snapshot,active);
+  const automatic = entry.autoSetup && (entry.roster.automatic || !entry.roster.joining || Boolean(groups.join));
   let setupDelay = 1200, viewingLatest = true;
   function stopWatch() {
     clearTimeout(setupTimer);
@@ -186,7 +186,7 @@ function runtime(directory,report,deny,token,entry) {
         members:(pins,verifiedSession) => {
           if (!signal.aborted) patch({members:Object.keys(pins),pins,verifiedSession,
             ...(snapshot.verifiedSession?.epoch !== verifiedSession.epoch && {candidates:[],warning:""})});
-          if (!signal.aborted && !verifiedSession.rotating) groups.refresh(session);
+          if (!entry.roster.automatic && !signal.aborted && !verifiedSession.rotating) groups.refresh(session);
         },
         unsupported:() => patch({warning:"An unsupported encrypted message was retained on this device."}),
         conflict:() => patch({warning:"A new message arrived. Check the member list and retry this change."}),
@@ -279,10 +279,10 @@ function runtime(directory,report,deny,token,entry) {
         await setup(link);
         if (!valid()) return;
         if (!link.saved) {
-          if (snapshot.state !== "setup") {
+          if (snapshot.state !== "setup" || !snapshot.online) {
             const draft = await client.local(db=>db.read(":draft"));
             if (!valid()) return;
-            patch({state:"setup",error:"",code:link.code,draft:draft?.text || ""});
+            patch({state:"setup",online:true,error:"",code:link.code,draft:draft?.text || ""});
           }
           if (directory.authorized && !document.hidden) {
             setupTimer = setTimeout(() => { if (valid() && !document.hidden) void display(); },setupDelay);
@@ -292,7 +292,11 @@ function runtime(directory,report,deny,token,entry) {
         }
       }
       if (!link.saved) {
-        if (!directory.authorized) { patch({state:"offline"}); return; }
+        if (!directory.authorized || (!fixture && !entry.roster.automatic && entry.roster.joining)) {
+          const draft=await client.local(db=>db.read(":draft"));
+          if (valid()) patch({state:"setup",online:false,draft:draft?.text || "",error:directory.authorized ? "Waiting for the updated secure chat service." : ""});
+          return;
+        }
         const code = await client.register();
         if (valid()) patch({state:"verify",code,error:""});
         return;
@@ -306,6 +310,14 @@ function runtime(directory,report,deny,token,entry) {
       });
       if (valid()) void client.reportReceipt();
     } catch (error) {
+      if (revision === viewRevision && current && !ended && (opening === attempt || !opening) && entry.roster.automatic &&
+          (!error.status || error.status===429 || error.status>=500)) {
+        patch({state:"setup",online:false,error:"Could not connect to secure chat. Retrying automatically."});
+        clearTimeout(setupTimer);
+        setupTimer=setTimeout(()=>{ if (current && !ended && !document.hidden) void display(); },setupDelay);
+        setupDelay=Math.min(30000,setupDelay*2);
+        return;
+      }
       if (revision === viewRevision && current && !ended && (opening === attempt || !opening))
         patch({state:"error",error:error.status === 409
           ? "Device identity or membership changed. Setup stopped. Check the devices and use a trusted device to link a replacement."
@@ -323,7 +335,7 @@ function runtime(directory,report,deny,token,entry) {
       if (link.saved && active(link.client)) return link.client.groupCodes(room,pins,approve);
       return null;
     },
-    canInvite:id=>Boolean(entry.creator && entry.group?.members?.includes(id) &&
+    canInvite:id=>Boolean(!entry.roster.automatic && entry.creator && entry.group?.members?.includes(id) &&
       !entry.roster.initial.includes(id) && directChannel(directory,id)),
     async approveContact(id) {
       if (!entry.group || !entry.creator || !entry.group.members?.includes(id) ||
@@ -386,9 +398,9 @@ function runtime(directory,report,deny,token,entry) {
       if (catchUp) session?.wake();
       // The creator may have published the Welcome while we were offline.
       // That room is no longer pending on the server, but our enrollment is.
-      if (groups.join || (automatic && !fixture && !link.saved && !link.settingUp &&
+      if ((entry.roster.automatic && !link.saved) || groups.join || (automatic && !fixture && !link.saved && !link.settingUp &&
           await link.client.local(db=>db.read(":enrollment")))) setupHint();
-      else groups.refresh(session);
+      else if (!entry.roster.automatic) groups.refresh(session);
       watch();
       if (!snapshot.online) patch({online:true});
       if (current && ["opening","offline","error","setup"].includes(snapshot.state)) void display();

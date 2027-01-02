@@ -27,3 +27,24 @@ export function changeRoster({devices,actor,target,operation,admin,group}) {
   if (accountsOf(next).length < 2) throw new Error("Cannot empty the conversation");
   return {next,removed};
 }
+
+// Additional authority is limited to reconciling authenticated directory
+// changes. The relay must check current membership and revocation first.
+export function reconcileRoster({devices,actor,target,operation,group,admin}) {
+  if (!devices.includes(actor) || actor===target || !validDevice(target)) throw new Error("Invalid endpoint");
+  const account = accountOf(target);
+  const peers = devices.filter(d=>accountOf(d)===account);
+  if (operation==="add") {
+    if (devices.includes(target) || (!group && !peers.length) ||
+        devices.length>=maxDevices || peers.length>=devicesPerAccount ||
+        (!peers.length && accountsOf(devices).length>=maxMembers)) throw new Error("Invalid addition");
+    return {next:[...devices,target],removed:[]};
+  }
+  if (!devices.includes(target) || !(operation==="revoke" && peers.length>1 ||
+      operation==="remove" && group && account!==admin && account!==accountOf(actor)))
+    throw new Error("Invalid removal");
+  const removed = operation==="remove" ? peers : [target];
+  const next=devices.filter(id=>!removed.includes(id));
+  if (accountsOf(next).length<2) throw new Error("Missing participant");
+  return {next,removed};
+}

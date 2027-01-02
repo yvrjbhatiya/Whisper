@@ -91,6 +91,11 @@ export async function exerciseBrowser({users,room,url,db,accept,clearSource,auto
       await page.goto(host);
       return page;
     };
+    if (process.argv.includes("--automatic")) {
+      const {exerciseAutomatic}=await import("./automatic.mjs");
+      await exerciseAutomatic({createPage,users,db});
+      return;
+    }
     if (!process.argv.includes("--groups-only")) {
     await exerciseTwoWay({createPage,db,...await freshPair()});
     if (process.argv.includes("--two-way-only")) return;
