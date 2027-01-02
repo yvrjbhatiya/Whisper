@@ -182,6 +182,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
   const [recording, setRecording] = useState(false);
   const [locked, setLocked] = useState(false);
   const lockRef = useRef(false);
+  const stoppedRecording = useRef(null);
   const [seconds, setSeconds] = useState(0);
   const [slide, setSlide] = useState(0);
   const [fileTransfer, setFileTransfer] = useState(() => picker?.previous() || null);
@@ -379,6 +380,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
   }, [currentRoom, active, sendDisabled]);
 
   const releaseMic = () => {
+    stoppedRecording.current = null;
     micGesture.current = null;
     lockRef.current = false;
     setLocked(false);
@@ -406,6 +408,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
     if (!recorder) return;
     cancelledRef.current = !send;
     holdingRef.current = false;
+    if (stoppedRecording.current) return stoppedRecording.current();
     try {
       if (recorder.state !== "inactive") recorder.stop();
     } catch {
@@ -413,7 +416,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
     }
   };
 
-  const startRecording = async (pointerId, target) => {
+  const startRecording = async () => {
     if (recorderRef.current || fileTransfer || uploadInProgressRef.current) return;
     const generation = ++recordingGenerationRef.current;
     const recordingRoom = roomRef.current;
@@ -497,7 +500,8 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
     const chunks = [];
 
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-    recorder.onstop = async () => {
+    let reachedLimit = false;
+    const complete = async () => {
       if (recorderRef.current !== recorder) return;
       const elapsed = Math.min(MAX_RECORD_SECONDS * 1000, Date.now() - startedAtRef.current);
       const type = recorder.mimeType || mimeType || "audio/webm";
@@ -523,6 +527,17 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
         prepareFile(file, "", { duration: Math.round(elapsed / 1000) });
       }
     };
+    recorder.onstop = () => {
+      if (recorderRef.current !== recorder) return;
+      if (reachedLimit && cancelledRef.current) {
+        // The user can decide later, without leaving the microphone open.
+        stoppedRecording.current = complete;
+        stream.getTracks().forEach(track => track.stop());
+        streamRef.current = null;
+        return;
+      }
+      void complete();
+    };
 
     startedAtRef.current = Date.now();
     try { recorder.start(250); }
@@ -542,23 +557,19 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
       clearInterval(timerRef.current);
       if (!lockRef.current) return finishRecording(true);
       // Hands-free recording must never send at the time limit.
-      try { recorder.pause(); }
+      reachedLimit = true;
+      try { recorder.stop(); }
       catch { discardRecording(); notify.error("Recording stopped at the time limit."); }
     }, 200);
-
-    try {
-      target.setPointerCapture(pointerId);
-    } catch {
-      /* empty */
-    }
   };
 
   const onMicDown = (e) => {
     if (!e.isPrimary || e.button !== 0 || lockRef.current || holdingRef.current || recorderRef.current) return;
     e.preventDefault();
     micGesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    e.currentTarget.setPointerCapture(e.pointerId);
-    startRecording(e.pointerId, e.currentTarget);
+    try { e.currentTarget.setPointerCapture(e.pointerId); }
+    catch { micGesture.current = null; return; }
+    startRecording();
   };
 
   const onMicMove = (e) => {
@@ -1077,7 +1088,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
               recording ? "scale-[1.04] bg-red-500" : "bg-gradient-to-br from-iris-500 to-iris-700 active:scale-95"
             }`}
           >
-            {recording && <span className="absolute inset-0 animate-ping rounded-full bg-red-500/30" aria-hidden="true" />}
+            {recording && seconds < MAX_RECORD_SECONDS && <span className="absolute inset-0 animate-ping rounded-full bg-red-500/30" aria-hidden="true" />}
             {recording && !locked && <span className="motion-tab pointer-events-none absolute bottom-full mb-2 grid justify-items-center rounded-full bg-white px-3 py-2 text-iris-600 shadow dark:bg-coal-raised dark:text-iris-300" aria-hidden="true">↑<FiLock size={16}/></span>}
             {locked ? <FiLock size={20}/> : <MdMic size={24} className="relative" />}
             {editing ? <FiCheck size={21} /> : <FiSend size={21} className="-ml-px mt-px" />}

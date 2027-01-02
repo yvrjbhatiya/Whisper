@@ -19,6 +19,9 @@ The CSS and motion components use 200 ms to open, 165 ms to close, 135 ms for ta
 Run from `frontend` with Node.js and the repository dependencies installed.
 
 - `node --test tests/composerLayout.test.js` checks panel sizing, selection replacement and emoji deletion.
+- After a build, `node tests/composer.browser.cjs --opening --bundled-gestures --recording` checks direct and group entry, search, virtualized arrivals, receipt width, reduced motion and simulated voice capture. The recording fixture uses synthetic data and does not request a microphone.
+- On Android, hold the microphone and slide left to cancel or up to lock. Lifting after lock must leave Send and Discard available. At two minutes the locked recording should release the microphone and wait for a choice. Backgrounding or leaving the room must discard it without sending.
+- Test a long conversation on a low-end phone with gesture and three-button navigation. Check rapid Back, reading older messages during arrivals, switching keyboards and pickers, interrupting a thumbnail preview, and repeating with reduced motion. Capture device frame times separately from browser profiling.
 - `node tests/composer.browser.cjs` starts a local Vite fixture. Set `PLAYWRIGHT_MODULE` to the absolute path of an installed playwright-core package and `CHROMIUM_PATH` to the Chromium or Edge executable. The fixture uses 6,000 messages and stub send callbacks. It exercises the actual React composer and timeline, with simulated viewport changes and a mock Capacitor Keyboard bridge at 390 px.
 - For an Android debug build, run `npm run build`, `npx cap copy android`, then `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest` from `android`. The JVM test is the starter arithmetic test.
 

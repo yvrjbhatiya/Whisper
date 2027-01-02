@@ -3,6 +3,13 @@ import { animateInteraction, motionAllowed, motionTiming } from "./motion";
 
 let pending, chatMotion;
 
+function trackMotion(animation) {
+  chatMotion = animation;
+  if (animation) animation.onfinish = () => {
+    if (chatMotion === animation) chatMotion = undefined;
+  };
+}
+
 export function finishNavigation() {
   chatMotion?.cancel();
   chatMotion = undefined;
@@ -20,10 +27,10 @@ export function navigateScreen(direction, change) {
     flushSync(change);
     const bar = document.querySelector("[data-home-search-bar]");
     const opening = direction === "search";
-    chatMotion = animateInteraction(bar, [
+    trackMotion(animateInteraction(bar, [
       { opacity: .65, transform: opening ? "translateY(6px) scaleX(.96)" : "translateY(-6px) scaleX(1.02)" },
       { opacity: 1, transform: "none" },
-    ], motionTiming.menu);
+    ], motionTiming.menu));
     return;
   }
   // Keep the live timeline visible as local history becomes ready. A view
@@ -36,10 +43,7 @@ export function navigateScreen(direction, change) {
       { opacity: .72, transform: direction === "chat" ? "translateX(12px)" : "translateX(-12px)" },
       { opacity: 1, transform: "translateX(0)" },
     ], { duration: motionTiming.chat, easing: motionTiming.easeOut });
-    chatMotion = slide;
-    if (slide) slide.onfinish = () => {
-      if (chatMotion === slide) chatMotion = undefined;
-    };
+    trackMotion(slide);
     return;
   }
   if (!document.startViewTransition || !motionAllowed()) {

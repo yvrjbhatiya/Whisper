@@ -669,6 +669,21 @@ async function exerciseHistory(browser, origin) {
   await update({burst:6206});
   await row(6206).waitFor({timeout:4000});
   assert.deepEqual(await page.evaluate(() => window.arrivals),["m6101","m6206"]);
+  await update({burst:6207});
+  const ticks = row(6207).locator(".message-ticks").last();
+  await ticks.waitFor({state:"attached"});
+  const widths = [];
+  for (const tick of ["Sending","Sent","Delivered","Read"]) {
+    await update({tick});
+    await row(6207).locator('.message-ticks[aria-label="'+tick+'"]').last().waitFor({state:"attached"});
+    widths.push(await ticks.evaluate(element=>element.offsetWidth));
+  }
+  assert.ok(widths[0] > 0 && widths.every(width=>width===widths[0]));
+  assert.deepEqual(await page.evaluate(() => window.arrivals),["m6101","m6206","m6207"]);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await update({burst:6208});
+  await row(6208).waitFor({timeout:4000});
+  assert.deepEqual(await page.evaluate(() => window.arrivals),["m6101","m6206","m6207"]);
   await page.close();
   console.log("No replay on history, pagination, receipts, virtual remount or simulated background. Live arrivals resumed.");
 }
@@ -732,14 +747,33 @@ async function exerciseRecording(browser) {
   await page.getByLabel("Discard voice recording").click();
   assert.deepEqual(await page.evaluate(()=>[window.stops,!!window.lastPickerFile]),[2,false]);
   await gesture(0,-95);
+  await page.evaluate(() => {
+    Object.defineProperty(document,"hidden",{value:true,configurable:true});
+    document.dispatchEvent(new Event("visibilitychange"));
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  assert.deepEqual(await page.evaluate(()=>[window.stops,!!window.lastPickerFile]),[3,false]);
+  await gesture(0,-95);
+  await page.evaluate(() => {
+    const now = Date.now;
+    window.restoreClock = () => { Date.now = now; };
+    Date.now = () => now() + 121000;
+  });
+  await page.waitForFunction(()=>window.stops===4);
+  await page.evaluate(()=>window.restoreClock());
+  await page.getByText("2:00",{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>!!window.lastPickerFile),false);
+  await page.getByLabel("Discard voice recording").click();
+  await gesture(0,-95);
   await page.getByText("0:01",{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>!!window.lastPickerFile),false);
   await page.getByLabel("Send voice recording").click();
   await page.waitForFunction(()=>window.lastPickerFile?.kind==="voice");
-  assert.equal(await page.evaluate(()=>window.stops),3);
+  assert.equal(await page.evaluate(()=>window.stops),5);
   assert.deepEqual(errors,[]);
   await page.close();
-  console.log("PASS synthetic voice cancel, lock, discard and explicit send");
+  console.log("PASS synthetic voice cancel, lock, discard, background, time limit and explicit send");
 }
 
 async function exerciseOpening(browser) {
@@ -765,6 +799,12 @@ async function exerciseOpening(browser) {
     console.log(name,JSON.stringify(frames.slice(0,8)));
     assert.ok(frames.length);
     assert.ok(frames.every(([,gap,y,visible])=>Math.abs(gap)<=1 && y && Math.abs(y-frames[0][2])<=1 && visible!=="true"));
+    await page.getByRole("button",{name:"Search messages",exact:true}).click();
+    const search = page.getByLabel("Search loaded messages");
+    await search.fill("Message 40");
+    assert.equal(await search.evaluate(node=>document.activeElement===node),true);
+    await page.evaluate(()=>window.__whisperClosePrivateMenu());
+    await search.waitFor({state:"detached"});
     await page.getByRole("button",{name:"Back to chats"}).click();
     await page.getByText("Group",{exact:true}).waitFor();
     await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished)));

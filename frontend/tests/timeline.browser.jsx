@@ -118,6 +118,12 @@ function Fixture() {
         setRows((previous) => [...previous, item]);
       } else if (detail === "receipt") {
         setRows((previous) => previous.map((row) => row._id === "m6101" ? { ...row, readBy: ["peer"] } : row));
+      } else if (detail?.tick) {
+        setRows(previous => previous.map(row => row._id === "m6207"
+          ? {...row, pendingState: detail.tick === "Sending" ? "sending" : undefined,
+            deliveredTo: ["Delivered","Read"].includes(detail.tick) ? ["peer"] : [],
+            readBy: detail.tick === "Read" ? ["peer"] : []}
+          : row));
       } else setTarget(detail);
     };
     window.addEventListener("timeline-fixture", update);
