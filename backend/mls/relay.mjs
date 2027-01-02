@@ -1,3 +1,4 @@
+import {reservePackages} from "./reserve.mjs";
 import express from "express";
 import {describePackage,checkLifetime,consumePackages} from "./keyPackages.mjs";
 import limits from "./limits.js";
@@ -30,6 +31,7 @@ export async function mountMls({db,router,io,sendPush}) {
     events.createIndex({room:1,id:1},{unique:true}),
     events.createIndex({room:1,seq:1},{unique:true}),
     setup.createIndex({room:1,device:1}),
+    setup.createIndex({room:1,owner:1,last:1}),
     setup.createIndex({initKey:1},{unique:true,sparse:true}),
     media.createIndex({room:1,sender:1}),
   ]);
@@ -43,7 +45,7 @@ export async function mountMls({db,router,io,sendPush}) {
     if (!row) {
       try {
         await endpoints.insertOne({_id,room,sessionId,device:user});
-        return user;
+        return {device:user};
       } catch (error) {
         if (error.code !== 11000) throw error;
         row = await endpoints.findOneAndUpdate({_id},{$setOnInsert:{room,sessionId,device:user+"."+randomUUID()}},
@@ -51,7 +53,7 @@ export async function mountMls({db,router,io,sendPush}) {
       }
     }
     if (accountOf(row.device) !== user) fail(403);
-    return row.device;
+    return row;
   }
 
   router.use(rateLimiter("mls-ip",1200),route(async (req,res,next) => {
@@ -66,7 +68,11 @@ export async function mountMls({db,router,io,sendPush}) {
     next();
   }),rateLimiter("mls",480));
 
+  const reserve = reservePackages({setup,endpoints,transact});
+  router.put("/reserve",express.json({limit:"32kb"}),route(reserve.upload));
+
   router.get("/directory",route(async (req,res) => {
+    const automatic = req.query.automatic==="1";
     const chats = await Room.find({members:req.owner,$or:[{isPrivate:true},{isDirect:true}]})
       .select("roomName displayName owner admins adminsOnlyMessages mutedMembers members bannedMembers requestStatus isPrivate isDirect").sort({_id:1}).lean();
     const ids = [...new Set(chats.flatMap(chat => chat.members.map(String)))];
@@ -86,16 +92,23 @@ export async function mountMls({db,router,io,sendPush}) {
       const members = chat.members.map(String).filter(id => allowed(chat,id));
       if (members.length < 2 || members.length > limits.maxMembers || members.some(id => !names.has(id) ||
           members.some(other => blocked.get(id).has(other)))) continue;
-      const admin = chat.isDirect ? members[0] : String(chat.owner);
-      if (!members.includes(admin)) continue;
       const room = "mls:"+chat._id;
-      const initial = [admin,...members.filter(id => id !== admin)];
+      let admin = chat.isDirect ? byRoom.get(room)?.admin || (automatic ? req.owner : members[0]) : String(chat.owner);
+      if (!members.includes(admin)) continue;
+      const peers = members.filter(id => id !== admin);
+      const prior = byRoom.get(room);
+      const targets = automatic && req.owner===admin ? peers.filter(id=>
+        !prior || (!prior.established && prior.initial.includes(id)) ||
+        (!prior.initial.includes(id) && !prior.devices.some(d=>accountOf(d)===id) && !prior.revoked.includes(id))) : [];
+      const assigned = await reserve.assign(room,targets);
+      const initial = [admin,...(assigned.length ? assigned : peers)];
       const state = byRoom.get(room) || await rooms.findOneAndUpdate({_id:room},{$setOnInsert:{
         initial,admin,group:!chat.isDirect,devices:initial,seq:0,epoch:1,revoked:[],admissions:[],
         memberSince:initial.map(user => [user,1]),
       }},{upsert:true,returnDocument:"after",includeResultMetadata:false});
+      if (chat.isDirect) admin = state.admin;
       if (state.admin !== admin || state.group !== !chat.isDirect) continue;
-      const device = await endpoint(room,req.owner,req.sessionId,bySession.get(room+":"+req.sessionId));
+      const {device,reserve:assignedRef} = await endpoint(room,req.owner,req.sessionId,bySession.get(room+":"+req.sessionId));
       if (state.revoked.includes(device)) continue;
       if (!state.established && state.initial.includes(device) && state.initial.every(id=>members.includes(id))) {
         // canReadRoom above excludes pending, declined and cancelled requests.
@@ -104,13 +117,13 @@ export async function mountMls({db,router,io,sendPush}) {
       }
       const known = [...new Set([...state.initial,...state.devices.map(accountOf),...members])];
       const peer = state.initial.find(user => user !== req.owner);
-      rows.push({room,source:chat.roomName,device,admin,participants:state.initial,known,peer,
+      rows.push({room,...(automatic && {automatic:true,reserve:assignedRef}),source:chat.roomName,device,admin,participants:state.initial,known,peer,
         canSend:permissions.permitsPosting(chat,req.owner),
         ...(state.group && {members}),
         group:state.group,creator:device === admin,title:chat.isDirect ? names.get(peer) : chat.displayName || chat.roomName,
         names:Object.fromEntries(known.map(id => [id,members.includes(id) ? names.get(id) : "Former member"]))});
     }
-    res.json({version:1,owner:req.owner,session:req.sessionId,rows,pendingSetup});
+    res.json({version:1,...(automatic && {reserveCount:await reserve.count(req.sessionId)}),owner:req.owner,session:req.sessionId,rows,pendingSetup});
   }));
 
   router.use("/:room",route(async (req,res,next) => {
@@ -204,7 +217,7 @@ export async function mountMls({db,router,io,sendPush}) {
       if (!state.established && !state.initial.every(id=>members.includes(id))) fail(409);
       if (kind === "package") {
         const info = await describePackage(wire,sender);
-        const prior = await setup.findOne(key);
+        const prior = await setup.findOne({room,device:sender});
         if (prior) {
           if (prior.ref ? prior.ref !== info.ref : prior.wire !== wire) fail(409);
           return res.sendStatus(200);
@@ -261,7 +274,7 @@ export async function mountMls({db,router,io,sendPush}) {
       if (add) {
         validate("welcome",welcome,room,sender);
         const user = accountOf(target);
-        const record = await setup.findOne({_id:setupId(room,"package",target)});
+        const record = await setup.findOne({room,device:target});
         if (!members.includes(user) || state.revoked.includes(target) || !record?.wire || record.usedBy || !await liveDevices(room,[target])) fail(409);
         event.package = record.wire;
         if (!joins.has(user)) joins.set(user,state.epoch+1);
@@ -359,7 +372,7 @@ export async function mountMls({db,router,io,sendPush}) {
       if (state.established) return res.json({packages:{}});
       const peers = state.initial.filter(id=>id !== sender && state.devices.includes(id) &&
         members.includes(id) && !state.revoked.includes(id));
-      const rows = await setup.find({usedBy:{$exists:false},_id:{$in:peers.map(id=>setupId(room,"package",id))}},
+      const rows = await setup.find({usedBy:{$exists:false},room,device:{$in:peers}},
         {projection:{device:1,wire:1}}).toArray();
       return res.json({packages:Object.fromEntries(rows.map(row=>[row.device,row.wire]))});
     }
@@ -376,15 +389,15 @@ export async function mountMls({db,router,io,sendPush}) {
     // identity is never available to the creator or usable for another Add.
     if (kind==="package" && sender!==state.admin && state.initial.includes(who)) {
       if (!state.initial.includes(sender) || !members.includes(who) || !members.includes(sender)) fail(403);
-      const own = await setup.findOne({_id:setupId(room,"package",sender)},{projection:{identityV1:1}});
+      const own = await setup.findOne({room,device:sender},{projection:{identityV1:1}});
       if (!own || own.identityV1) fail(403);
-      const record = await setup.findOne({_id:setupId(room,"package",who)});
+      const record = await setup.findOne({room,device:who});
       const publicWire = record?.usedBy ? record.publicIdentity : record?.wire;
       if (!publicWire) fail(404);
       return res.json({wire:publicWire});
     }
     if (kind==="package" && !state.established && sender!==state.admin) fail(403);
-    const entry = await setup.findOne({_id:setupId(room,kind,who)});
+    const entry = await setup.findOne(kind==="package" ? {room,device:who} : {_id:setupId(room,kind,who)});
     if (!entry?.wire || entry.usedBy || (kind==="package" && state.established && state.devices.includes(who))) fail(404);
     res.json({wire:entry.wire});
   }));

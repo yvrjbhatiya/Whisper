@@ -1,3 +1,4 @@
+import {refill,takePackage} from "./reserve.js";
 import { startSession as directorySession } from "../lib/mlsSession.js";
 import { currentSessionToken } from "../lib/sessionToken.js";
 import { conversationEncryption, hasVerifiedSession } from "../lib/encryptionStatus.js";
@@ -22,7 +23,7 @@ function parse(data, owner) {
       !validDevice(device) || accountOf(device) !== owner || admin !== initial[0] ||
       data.creator !== (device === admin)) throw new Error("Invalid roster");
   const names = !fixture ? data.names : Object.fromEntries(known.map((id,i) => [id,["Alice","Bob","Charlie","Diana","Evan","Finn","Gia","Hana"][i]]));
-  const roster = {initial,known,device,admin,names,joining:!initial.includes(device)};
+  const roster = {automatic:!fixture && data.automatic===true,reserve:data.reserve,initial,known,device,admin,names,joining:!initial.includes(device)};
   if (data.members && (!Array.isArray(data.members) || data.members.length > maxMembers ||
       new Set(data.members).size !== data.members.length || !data.members.every(id=>known.includes(id)) ||
       !data.members.includes(owner) || !data.members.includes(admin))) throw new Error("Invalid group members");
@@ -36,8 +37,17 @@ function parse(data, owner) {
 
 export function startSession(options) {
   if (fixture && import.meta.env.VITE_STAGE_AUTH_EMULATOR !== "true") return;
-  return directorySession({...options, parse:fixture ? parse : parseRooms,
-    path:fixture ? "/probe/directory" : "/api/mls/v1/directory",storage:"mls-directory",
+  const provision = !fixture && options.automatic && ((data,access,token)=>refill({
+    owner:data.owner,session:data.session,count:data.reserveCount,access,
+    async publish(packages) {
+      const response = await fetch(API_URL+"/api/mls/v1/reserve",{method:"PUT",redirect:"error",credentials:"omit",
+        headers:{Authorization:"Bearer "+await currentSessionToken(token),"Content-Type":"application/json"},
+        signal:AbortSignal.timeout(15000),body:JSON.stringify({packages})});
+      if (!response.ok) throw new Error("Key package refill unavailable");
+    },
+  }));
+  return directorySession({...options, provision, parse:fixture ? parse : parseRooms,
+    path:fixture ? "/probe/directory" : "/api/mls/v1/directory"+(provision ? "?automatic=1" : ""),storage:"mls-directory",
     createRuntime:(directory,report,deny) => {
       const clients = new Map(directory.rows.map(entry => [entry.name,runtime(directory,report,deny,options.currentToken,entry)]));
       const all = method => Promise.allSettled(Array.from(clients.values(),client=>client[method]()));
@@ -151,6 +161,7 @@ function runtime(directory,report,deny,token,entry) {
       origin:fixture ? (nativeStage ? "http://127.0.0.1:5000" : location.origin) : API_URL,
       getToken:() => currentSessionToken(token.current),
       adapter:{...timeline,arrival,
+        takePackage:entry.roster.reserve && (save=>takePackage(directory.access,directory.session,entry.name,entry.roster.reserve,save)),
         checkIdentity:fixture ? undefined : pins=>directory.checkIdentity(entry,pins),
         introduction:room=>{
           if (!signal.aborted) directory.runtime.room(room)?.setup();

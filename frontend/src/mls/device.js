@@ -151,6 +151,8 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
 
   async function enroll() {
     if (keys || await db.read(":state")) throw new Error("Device already exists");
+    if (adapter?.takePackage && !await db.read(":enrollment"))
+      await adapter.takePackage(value=>db.save(value));
     const cached = await db.read(":enrollment");
     if (cached) {
       keys = {publicPackage:readFrame(cached.wire,wireformats.mls_key_package).keyPackage,

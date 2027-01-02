@@ -18,7 +18,7 @@ export default function useMlsDirectory(owner, token, locked) {
     let close;
     loadRuntime().then(module => {
       if (!active) return;
-      close = module.startSession({ owner, locked, currentToken, apiRead, setDirectory, setCounts, setLabels });
+      close = module.startSession({ automatic:true, owner, locked, currentToken, apiRead, setDirectory, setCounts, setLabels });
     }).catch(() => { if (active) setDirectory({unavailable:true}); });
     return () => { active = false; close?.(); };
   }, [owner, locked, revision]);

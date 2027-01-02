@@ -11,7 +11,7 @@ async function tokenId(token) {
 }
 
 export function startSession({ owner, locked, currentToken, parse, apiRead, setDirectory, setCounts,
-  createRuntime, path, storage, setLabels }) {
+  createRuntime, path, storage, setLabels, provision }) {
   if (!mlsOriginAllowed()) { setDirectory({unavailable:true}); return; }
   let directory, key, stopped = false, suspended = false, revision = 0, timer, verifiedAt = 0;
   let expiry, inFlight, failures = 0, vaultRetries = 0;
@@ -66,6 +66,7 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
       setCounts(keep);
       setLabels?.(keep);
       key = signature;
+      next.access = access;
       next.events = new EventTarget();
       next.checkIdentity = (entry,pins) => access(store => {
         if (stopped || directory !== next) throw new Error("Inactive directory");
@@ -178,6 +179,9 @@ export function startSession({ owner, locked, currentToken, parse, apiRead, setD
       failures = 0;
       try { activate(result.data, true); }
       catch { invalidate(); return; }
+      if (provision) void provision(result.data,access,token).catch(()=> {
+        if (valid()) scheduleRecovery();
+      });
       verifiedAt = Date.now();
       boundAccess();
       timer = setTimeout(check, validity);
