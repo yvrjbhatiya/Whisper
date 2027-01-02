@@ -1,5 +1,8 @@
-import ZoomableImage from "./ZoomableImage";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import ZoomableImage, { PreviewVideo } from "./ZoomableImage";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence } from "framer-motion";
+import MotionPanel from "./MotionPanel";
+import { motionAllowed, motionTiming } from "../lib/motion";
 import { createPortal } from "react-dom";
 import { FiArrowLeft, FiDownload, FiSmile } from "react-icons/fi";
 import { GoShareAndroid } from "react-icons/go";
@@ -79,11 +82,19 @@ export function GifPreview({ preview, message, onClose, onForward, onReply, onRe
 }
 
 export default function PrivatePreview({ preview, onClose, onSave }) {
-  const url = usePreviewUrl(preview,onClose);
-  return <div role="dialog" aria-label="Verified media" className="motion-media absolute inset-0 z-50 flex flex-col justify-center bg-black/90 text-white">
+  // Animate voluntary dismissal only. Visibility loss and removal close immediately.
+  const [open, setOpen] = useState(true);
+  const dismiss = useCallback(() => {
+    if (motionAllowed() && !preview.blob.type.startsWith("audio/")) setOpen(false);
+    else onClose();
+  }, [onClose, preview]);
+  const url = usePreviewUrl(preview,dismiss);
+  return <AnimatePresence onExitComplete={onClose}>{open &&
+    <MotionPanel role="dialog" aria-label="Verified media" fromScale={1} duration={motionTiming.media / 1000}
+      className="absolute inset-0 z-50 flex flex-col justify-center bg-black/90 text-white">
     <button className="absolute left-4 top-4 z-10 p-3" aria-label={"Save "+preview.name} onClick={onSave}>Save</button>
-    <button className="absolute right-4 top-4 z-10 p-3" onClick={onClose}>Close preview</button>
-    {url && (preview.blob.type.startsWith("image/") ? <ZoomableImage src={url} alt={preview.name} onDismiss={onClose} /> :
-      preview.blob.type.startsWith("video/") ? <video className="max-h-[80vh] max-w-full" src={url} controls /> : <audio className="mx-auto max-w-full" src={url} controls />)}
-  </div>;
+    <button className="absolute right-4 top-4 z-10 p-3" onClick={dismiss}>Close preview</button>
+    {url && (preview.blob.type.startsWith("image/") ? <ZoomableImage thumbnail={preview.thumbnail} src={url} alt={preview.name} onDismiss={dismiss} /> :
+      preview.blob.type.startsWith("video/") ? <PreviewVideo thumbnail={preview.thumbnail} className="mx-auto max-h-[80vh] max-w-full" src={url} /> : <audio className="mx-auto max-w-full" src={url} controls />)}
+  </MotionPanel>}</AnimatePresence>;
 }

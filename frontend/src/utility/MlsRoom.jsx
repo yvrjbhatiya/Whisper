@@ -96,7 +96,7 @@ function Thumbnail({row,runtime,open,disabled,timestamp,mine,online,onGifPreview
       setAttempt(value => value+1);
     } else if (mimetype === "image/gif" && image?.full && onGifPreview) {
       onGifPreview(image.full,element.current,() => open(row,false,image.full));
-    } else open(row,true,image?.full);
+    } else open(row,true,image?.full,element.current);
   };
   return <div className="message-visual" style={{width:Math.max(112,Math.min(Number.isFinite(w) ? w : 300,320,340*ratio)),aspectRatio:ratio}}>
     <button ref={element} type="button" data-reply-swipe="true" aria-busy={busy}
@@ -344,7 +344,7 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
   useEffect(() => {
     if (preview && !view.rows.some(row => row.privateFile?.id === preview.id)) setPreview(null);
   },[preview,view.rows]);
-  function download(row,show,available) {
+  function download(row,show,available,thumbnail) {
     const id = row.privateFile.id;
     const allowed = () => alive.current && !document.hidden && currentRows.current.some(item => item.privateFile?.id === id);
     return transfers.run(id, async () => {
@@ -354,7 +354,7 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
         const blob = available || await runtime.download(row);
         if (!allowed()) return;
         if (show && row.media.playable) {
-          if (latestPreview.current === id) setPreview({name:row.media.name,blob,id});
+          if (latestPreview.current === id) setPreview({name:row.media.name,blob,id,thumbnail});
         } else saveFile(row,blob);
       } catch { if (allowed()) setNotice("File unavailable or integrity check failed. Reconnect and retry."); }
     });
@@ -481,7 +481,7 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
       onDeleteMessage={target => runtime.send({type:"delete",target})}
       onHideMessage={row => runtime.hide(row._id).catch(() => setNotice("Could not hide this message."))}
       hasOlder={view.older >= 0} loadingPage={view.loading} onLoadOlder={runtime.older}/>}
-    {preview && <PrivatePreview preview={preview} onClose={closePreview} onSave={() => saveFile({media:preview},preview.blob)} />}
+    {preview && <PrivatePreview key={preview.id} preview={preview} onClose={closePreview} onSave={() => saveFile({media:preview},preview.blob)} />}
     {forward && <div role="dialog" aria-label="Forward securely" className="motion-dialog flex items-center gap-2 p-3 text-sm">
       {button("Cancel forwarding",<FiX/>,() => setForward(null))}
       <span className="flex-1">Forward {forward.length === 1 && messageLabel(forward[0]) ? messageLabel(forward[0])+" " : ""}to this {entry.autoSetup ? "encrypted" : "verified"} chat?</span>

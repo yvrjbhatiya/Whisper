@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createArrivalQueue, pullDistance, pullStart, shouldDismiss, springOffsets } from "../src/lib/motion.js";
+import { createArrivalQueue, pullDistance, pullStart, shouldDismiss, springOffsets, thumbnailTransform } from "../src/lib/motion.js";
+
+test("media returns to a visible thumbnail and fades for detached or overscanned rows", () => {
+  const box = { left:0, top:60, bottom:600, right:360 };
+  const target = { left:0, top:200, width:360, height:240 };
+  const thumb = { left:180, top:100, right:360, bottom:220, width:180, height:120 };
+  assert.equal(thumbnailTransform(thumb,target,box), "translate(90px,-160px) scale(0.5)");
+  assert.equal(thumbnailTransform(null,target,box), null);
+  assert.equal(thumbnailTransform({...thumb,top:600,bottom:720},target,box), null);
+  assert.equal(thumbnailTransform({...thumb,top:-60,bottom:60},target,box), null);
+  assert.equal(thumbnailTransform(thumb,{...target,width:0},box), null);
+});
 
 test("only a recently signalled arrival can animate, once per row", () => {
   const arrivals = createArrivalQueue();

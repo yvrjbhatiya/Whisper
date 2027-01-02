@@ -8,7 +8,8 @@ import { notify } from "../lib/notify";
 import { attachmentLease, cacheAttachment, downloadAttachment, loadCachedAttachment, removeCachedAttachment } from "../lib/attachmentCache";
 import { authenticatedFetch } from "../lib/api";
 import { useConfirm } from "../lib/confirmation";
-import ZoomableImage from "./ZoomableImage";
+import ZoomableImage, { PreviewVideo } from "./ZoomableImage";
+import { animateInteraction, motionTiming } from "../lib/motion";
 import { formatMediaDuration } from "../lib/messageLayout";
 
 const SaveImage = registerPlugin("SaveImage");
@@ -47,6 +48,13 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
   const requested = image && (requestedId === String(attachment.id) || (visible && (automatic || smallPreview)));
   const [loading, setLoading] = useState(false);
   const [percent, setPercent] = useState(null);
+  const completed = useRef(null);
+  const wasLoading = useRef(false);
+  useEffect(() => {
+    if (wasLoading.current && !loading && !failed && percent === 100)
+      animateInteraction(completed.current, [{ opacity: .72 }, { opacity: 1 }], motionTiming.icon);
+    wasLoading.current = loading;
+  }, [loading, failed, percent]);
   const [attempt, setAttempt] = useState(0);
   const tokenRef = useRef(token);
   tokenRef.current = token;
@@ -104,6 +112,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
       if (!live.current) { tab?.close(); return; }
       if (video) {
         setVideoUrl(URL.createObjectURL(blob));
+        if (timeline && !document.hidden) setPreview(true);
         return;
       }
       if (Capacitor.getPlatform() === "android") {
@@ -225,7 +234,7 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
     {overlay}
   </button>;
   if (image) return <>
-    <div className={timeline ? "message-visual" : `relative w-fit max-w-full overflow-hidden ${specialRound ? "rounded-xl" : "rounded-md"}`} style={frameStyle || { maxWidth: "min(100%, 300px)" }}>
+    <div ref={completed} className={timeline ? "message-visual" : `relative w-fit max-w-full overflow-hidden ${specialRound ? "rounded-xl" : "rounded-md"}`} style={frameStyle || { maxWidth: "min(100%, 300px)" }}>
       <button type="button" data-reply-swipe="true" aria-label="Open image preview" className={timeline ? "absolute inset-0 block w-full" : `block max-w-full overflow-hidden ${specialRound ? "rounded-xl" : "rounded-md"}`} onClick={(event) => { event.stopPropagation(); previewOrigin.current = event.currentTarget;
         setPreview(true); }}>
         <img src={url} alt={attachment.name} loading="lazy" decoding="async" onLoad={({ currentTarget }) => rememberSize(currentTarget.naturalWidth, currentTarget.naturalHeight)} className={timeline ? "block h-full w-full object-contain" : compact ? "h-24 w-full object-cover sm:h-28" : "block h-auto max-h-[340px] max-w-full w-auto object-contain"} />
@@ -239,8 +248,18 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
     </MotionPanel>}</AnimatePresence>
   </>;
   if (timeline && video) return (
-    <div className="message-visual" style={frameStyle}>
-      {videoUrl ? <video controls playsInline preload="metadata" src={videoUrl} poster={poster || undefined} aria-label={attachment.name} className="absolute inset-0 h-full w-full bg-black object-contain" onClick={(event) => event.stopPropagation()} onLoadedData={(event) => {
+    <div ref={previewOrigin} className="message-visual" style={frameStyle}>
+      <AnimatePresence>{preview && videoUrl && <MotionPanel portal duration={motionTiming.media / 1000}
+        role="dialog" aria-modal="true" aria-label="Video preview" fromScale={1}
+        className="fixed inset-0 z-[90] grid place-items-center bg-black/95 text-white"
+        onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
+        <button type="button" className="absolute right-3 top-[calc(var(--safe-top)+1rem)] z-10 p-3"
+          aria-label="Close video preview" onClick={() => setPreview(false)}><FiX size={22}/></button>
+        <PreviewVideo src={videoUrl} thumbnail={previewOrigin.current} poster={poster || undefined}
+          className="max-h-[80vh] max-w-full" aria-label={attachment.name} onLoadedData={saveVideoPoster}
+          onError={() => { setPreview(false); setVideoUrl(""); notify.error("This video could not play on this device."); }} />
+      </MotionPanel>}</AnimatePresence>
+      {videoUrl && !preview ? <video controls playsInline preload="metadata" src={videoUrl} poster={poster || undefined} aria-label={attachment.name} className="absolute inset-0 h-full w-full bg-black object-contain" onClick={(event) => event.stopPropagation()} onLoadedData={(event) => {
         rememberSize(event.currentTarget.videoWidth, event.currentTarget.videoHeight);
         saveVideoPoster(event);
       }} onError={() => { setVideoUrl(""); notify.error("This video could not play on this device."); }} /> : <>
@@ -265,12 +284,13 @@ function AttachmentMessage({ attachment, token, accountId, mine, onForward, onCo
       {timeline && poster && !video && <img src={poster} alt="" loading="lazy" decoding="async" className="block aspect-[2/1] w-full object-contain" />}
       <div className="flex w-full min-w-0 items-center">
         <button type="button" data-reply-swipe="true" onClick={openFile} disabled={loading} className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left disabled:cursor-wait" aria-label={loading ? `Loading ${attachment.name}` : `Open ${attachment.name}`}>
-          <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-black/10 dark:bg-white/10">
+          <span ref={completed} className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-black/10 dark:bg-white/10">
             {loading ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current/30 border-t-current" /> : video && poster ? <img src={poster} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <FileIcon size={18} />}
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium leading-snug" title={attachment.name}>{attachment.name}</span>
-            <span className="mt-0.5 block truncate text-xs leading-snug opacity-75">
+            <span className="relative mt-0.5 block truncate text-xs leading-snug opacity-75">
+              {loading && percent != null && <span aria-hidden="true" className="transfer-progress" style={{ transform: `scaleX(${percent/100})` }}/>}
               {loading && percent != null ? `Downloading ${percent}%` : <>
                 {Number.isFinite(attachment.pageCount) && attachment.pageCount > 0 && `${attachment.pageCount} ${attachment.pageCount === 1 ? "page" : "pages"} · `}
                 {attachment.size ? `${attachment.size < 1048576 ? `${Math.max(1, Math.round(attachment.size / 1024))} KB` : `${(attachment.size / 1048576).toFixed(1)} MB`} · ` : ""}{fileType}

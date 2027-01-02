@@ -157,6 +157,16 @@
 }
 
 .message-upload { padding-block: 4px; }
+.transfer-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: currentColor;
+  transform-origin: left;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .transfer-progress { transition: transform var(--motion-icon, 110ms) linear; }
+}
 .message-sender + .message-body,
 .message-forwarded + .message-body { padding-top: 3px; }
 .message-bubble--media > .message-sender { padding-bottom: 4px; }

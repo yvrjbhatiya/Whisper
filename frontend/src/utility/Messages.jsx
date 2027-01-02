@@ -108,17 +108,20 @@ function TimelineBubbleRow({ message, mine, arrivals, children, className }) {
   useLayoutEffect(() => {
     const row = ref.current;
     const before = previous.current;
-    previous.current = { reactions, deleted: message.deleted };
+    previous.current = { reactions, deleted: message.deleted, uploading: message.pendingState === "uploading" };
     if (!before && arrivals.take(message._id, performance.now())) {
       animateInteraction(row.querySelector("[data-message-bubble]"), [
         { opacity: mine ? .62 : .75, translate: mine ? "0 9px" : "0 3px" },
         { opacity: 1, translate: "0 0" },
       ], mine ? motionTiming.send : motionTiming.message);
     } else if (before) {
+      if (before.uploading && !message.pendingState) {
+        animateInteraction(row.querySelector(".message-file-card, .message-visual"), [{opacity:.8},{opacity:1}], motionTiming.icon);
+      }
       if (message.deleted && !before.deleted) animateInteraction(row.querySelector(".message-deleted"), [{ opacity: .35 }, { opacity: 1 }], motionTiming.message);
       if (before.reactions && reactions && before.reactions !== reactions) animateInteraction(row.querySelector(".message-reactions"), [{ scale: ".94", opacity: .6 }, { scale: "1.025", offset: .7 }, { scale: "1", opacity: 1 }], motionTiming.reaction);
     }
-  }, [arrivals, message._id, message.deleted, reactions, mine]);
+  }, [arrivals, message._id, message.deleted, message.pendingState, reactions, mine]);
   return <div ref={ref} data-message-id={message._id} className={className}>{children}</div>;
 }
 
@@ -936,7 +939,11 @@ function Messages({
                               {onDiscardPending && <button type="button" className="underline" onClick={(event) => { event.stopPropagation(); onDiscardPending(msg); }}>Dismiss</button>}
                             </span>
                           )}
-                          {msg.pendingState === "uploading" && <span className="message-upload text-xs" role="status">{msg.uploadProgress === 100 ? "Confirming…" : `Uploading${msg.uploadProgress == null ? "…" : ` ${msg.uploadProgress}%`}`}</span>}
+                          {msg.pendingState === "uploading" && <span className="message-upload relative block text-xs tabular-nums" role="status">
+                            {msg.uploadProgress === 100 ? "Confirming…" : `Uploading${msg.uploadProgress == null ? "…" : ` ${msg.uploadProgress}%`}`}
+                            {Number.isFinite(msg.uploadProgress) && <span aria-hidden="true" className="transfer-progress"
+                              style={{ transform: `scaleX(${Math.min(100,Math.max(0,msg.uploadProgress))/100})` }}/>}
+                          </span>}
 
                           {msg.replyTo?.id && (
                             <ReplyPreview reply={msg.replyTo} original={replyOriginal} accountId={userId} mine={mine} onJump={() => jumpToMessage(msg.replyTo.id)} />

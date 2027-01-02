@@ -7,6 +7,17 @@ export const motionTiming = {
 export const curves = { enter: [.16, 1, .3, 1], exit: [.4, 0, 1, 1], change: [.4, 0, .2, 1] };
 export const settleSpring = { type: "spring", stiffness: 500, damping: 44, restDelta: .35 };
 
+// A virtual row can still be mounted in overscan, outside the visible timeline.
+export function thumbnailTransform(from, to, bounds) {
+  if (!from?.width || !from.height || !to?.width || !to.height ||
+      from.bottom <= bounds.top || from.top >= bounds.bottom ||
+      from.right <= bounds.left || from.left >= bounds.right) return null;
+  const dx = from.left + from.width / 2 - to.left - to.width / 2;
+  const dy = from.top + from.height / 2 - to.top - to.height / 2;
+  const scale = Math.min(from.width / to.width, from.height / to.height);
+  return `translate(${dx}px,${dy}px) scale(${scale})`;
+}
+
 export function pullStart(event, height) {
   return { id: event.pointerId, x: event.clientX, y: event.clientY, last: event.clientY,
     time: event.timeStamp, speed: 0, height };

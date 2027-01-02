@@ -2,8 +2,51 @@ import useGifPlayback from "./useGifPlayback";
 import { useLayoutEffect, useRef, useState } from "react";
 import { animate, motion as Motion, useIsPresent, useMotionValue } from "framer-motion";
 import { isSystemEdge } from "../lib/filterSwipe";
-import { motionAllowed, motionTiming, pullDistance, pullStart, settleSpring, shouldDismiss } from "../lib/motion";
+import { motionAllowed, motionTiming, pullDistance, pullStart, settleSpring, shouldDismiss, thumbnailTransform } from "../lib/motion";
 import { FiMinus, FiPlus, FiRotateCcw } from "react-icons/fi";
+
+function useThumbnailMotion(stage, media, thumbnail, magnification) {
+  const present = useIsPresent();
+  const active = useRef(null);
+  const interrupted = useRef(null);
+  useLayoutEffect(() => {
+    const node = stage.current;
+    const target = media.current;
+    if (!present && target instanceof HTMLVideoElement) target.pause();
+    if (!node || !target || !motionAllowed() || !thumbnail?.isConnected ||
+        (magnification && magnification.get() !== 1)) return;
+    const run = () => {
+      if (!thumbnail.isConnected || !motionAllowed()) return;
+      const clip = thumbnail.closest(".message-timeline")?.getBoundingClientRect() ||
+        { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+      const transform = thumbnailTransform(thumbnail.getBoundingClientRect(), target.getBoundingClientRect(), clip);
+      if (!transform) return;
+      const small = { transform };
+      const full = { transform: interrupted.current || "none" };
+      interrupted.current = null;
+      active.current = node.animate(present ? [small, full] : [full, small], {
+        duration: motionTiming.media, easing: present ? motionTiming.easeOut : motionTiming.easeIn,
+        fill: present ? "none" : "forwards",
+      });
+    };
+    const pending = target instanceof HTMLVideoElement ? !target.videoWidth : target.complete === false;
+    const event = target instanceof HTMLVideoElement ? "loadedmetadata" : "load";
+    if (present && pending) target.addEventListener(event, run, { once: true });
+    else if (!pending) run();
+    return () => {
+      target.removeEventListener(event, run);
+      if (active.current?.playState === "running") interrupted.current = getComputedStyle(node).transform;
+      active.current?.cancel();
+    };
+  }, [present, stage, media, thumbnail, magnification]);
+  return present;
+}
+
+export function PreviewVideo({ thumbnail, ...props }) {
+  const video = useRef(null);
+  useThumbnailMotion(video, video, thumbnail);
+  return <video ref={video} controls playsInline {...props} />;
+}
 
 export default function ZoomableImage({ src, alt, gif, thumbnail, onDismiss, immersive = false }) {
   const [zoom, setZoom] = useState(1);
@@ -12,24 +55,8 @@ export default function ZoomableImage({ src, alt, gif, thumbnail, onDismiss, imm
   const magnification = useMotionValue(1);
   const stage = useRef(null);
   const photo = useRef(null);
-  const present = useIsPresent();
   const playback = useGifPlayback(gif,photo,true);
-  useLayoutEffect(() => {
-    const node = stage.current;
-    if (!node || !motionAllowed()) return;
-    const from = thumbnail?.isConnected && thumbnail.getBoundingClientRect();
-    const to = photo.current?.getBoundingClientRect();
-    if (!from?.width || !to?.width || !to.height || magnification.get() !== 1) return;
-    const dx = from.left + from.width / 2 - to.left - to.width / 2;
-    const dy = from.top + from.height / 2 - to.top - to.height / 2;
-    const ratio = Math.min(from.width / to.width, from.height / to.height);
-    const small = { transform: `translate(${dx}px,${dy}px) scale(${ratio})` };
-    const full = { transform: "none" };
-    const animation = node.animate(present ? [small, full] : [full, small], {
-      duration: motionTiming.media, easing: present ? motionTiming.easeOut : motionTiming.easeIn, fill: present ? "none" : "forwards",
-    });
-    return () => animation.cancel();
-  }, [present, thumbnail, magnification]);
+  const present = useThumbnailMotion(stage, photo, thumbnail, magnification);
   const pointers = useRef(new Map());
   const gesture = useRef(null);
   const scale = (value) => Math.min(4, Math.max(1, value));
