@@ -172,7 +172,9 @@ function VoiceMessage({ id, duration = 0, token, accountId, mine, avatar, metada
       <div className="min-w-0 flex-1">
         <div className="relative flex h-8 items-center">
           <div aria-hidden="true" className="flex h-7 w-full items-center justify-between gap-px overflow-hidden">
-            {(waveform || Array(36).fill(5)).map((height, index) => <span key={index} className={`min-w-0 flex-1 rounded-full ${index / 36 < progress ? (mine ? "bg-white" : "bg-iris-600 dark:bg-iris-300") : (mine ? "bg-white/40" : "bg-ink-400/60 dark:bg-white/35")}`} style={{ height }} />)}
+            {(waveform || Array(36).fill(5)).map((height, index) => <span key={index}
+              className={`min-w-0 flex-1 rounded-full ${playing ? "motion-safe:transition-colors motion-safe:duration-150" : ""} ${index / 36 < progress ? (mine ? "bg-white" : "bg-iris-600 dark:bg-iris-300") : (mine ? "bg-white/40" : "bg-ink-400/60 dark:bg-white/35")}`}
+              style={{ height }} />)}
           </div>
           <input type="range" min="0" max="100" value={Math.round(progress * 100)} onChange={seek} onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} aria-label="Seek voice message" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
         </div>

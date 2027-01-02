@@ -2,7 +2,7 @@ import { AnimatePresence } from "framer-motion";
 import MotionPanel from "./MotionPanel";
 import { motionAllowed, motionTiming } from "../lib/motion";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FiSend, FiCheck, FiEdit2, FiX, FiTrash2, FiCornerUpLeft, FiPaperclip, FiClipboard, FiLink, FiCamera, FiFileText, FiCrop, FiType, FiPlus } from "react-icons/fi";
+import { FiLock, FiSend, FiCheck, FiEdit2, FiX, FiTrash2, FiCornerUpLeft, FiPaperclip, FiClipboard, FiLink, FiCamera, FiFileText, FiCrop, FiType, FiPlus } from "react-icons/fi";
 import { MdMic } from "react-icons/md";
 import { RiEmojiStickerLine } from "react-icons/ri";
 import { BsKeyboard } from "react-icons/bs";
@@ -180,6 +180,8 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
   const removingCaption = captionEdit && Boolean(editValue);
   const beforeEdit = useRef(null);
   const [recording, setRecording] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const lockRef = useRef(false);
   const [seconds, setSeconds] = useState(0);
   const [slide, setSlide] = useState(0);
   const [fileTransfer, setFileTransfer] = useState(() => picker?.previous() || null);
@@ -289,7 +291,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
   const streamRef = useRef(null);
   const holdingRef = useRef(false);
   const recordingGenerationRef = useRef(0);
-  const startXRef = useRef(0);
+  const micGesture = useRef(null);
   const startedAtRef = useRef(0);
   const cancelledRef = useRef(false);
   const timerRef = useRef(null);
@@ -360,15 +362,26 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
 
   useEffect(() => {
     const generationRef = recordingGenerationRef;
+    const interrupt = () => {
+      if (document.hidden && (recorderRef.current || holdingRef.current)) {
+        generationRef.current++;
+        discardRecording();
+      }
+    };
+    document.addEventListener("visibilitychange", interrupt);
     return () => {
+      document.removeEventListener("visibilitychange", interrupt);
       generationRef.current++;
       holdingRef.current = false;
       if (recorderRef.current) discardRecording();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentRoom]);
+  }, [currentRoom, active, sendDisabled]);
 
   const releaseMic = () => {
+    micGesture.current = null;
+    lockRef.current = false;
+    setLocked(false);
     clearInterval(timerRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
@@ -412,7 +425,8 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
       });
     }
     holdingRef.current = true;
-    cancelledRef.current = false;
+    // Only an intentional release or explicit Send can authorize an upload.
+    cancelledRef.current = true;
     setSlide(0);
 
     if (Capacitor.getPlatform() === "android") {
@@ -485,7 +499,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     recorder.onstop = async () => {
       if (recorderRef.current !== recorder) return;
-      const elapsed = Date.now() - startedAtRef.current;
+      const elapsed = Math.min(MAX_RECORD_SECONDS * 1000, Date.now() - startedAtRef.current);
       const type = recorder.mimeType || mimeType || "audio/webm";
       const cancelled = cancelledRef.current || generation !== recordingGenerationRef.current || roomRef.current !== recordingRoom;
       const room = recordingRoom;
@@ -511,7 +525,11 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
     };
 
     startedAtRef.current = Date.now();
-    recorder.start(250);
+    try { recorder.start(250); }
+    catch {
+      discardRecording();
+      return notify.error("Could not start voice recording.");
+    }
     setSeconds(0);
     setRecording(true);
     surface.close();
@@ -519,8 +537,13 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
 
     timerRef.current = setInterval(() => {
       const elapsed = (Date.now() - startedAtRef.current) / 1000;
-      setSeconds(elapsed);
-      if (elapsed >= MAX_RECORD_SECONDS) finishRecording(true);
+      setSeconds(Math.min(MAX_RECORD_SECONDS, Math.floor(elapsed)));
+      if (elapsed < MAX_RECORD_SECONDS) return;
+      clearInterval(timerRef.current);
+      if (!lockRef.current) return finishRecording(true);
+      // Hands-free recording must never send at the time limit.
+      try { recorder.pause(); }
+      catch { discardRecording(); notify.error("Recording stopped at the time limit."); }
     }, 200);
 
     try {
@@ -531,26 +554,39 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
   };
 
   const onMicDown = (e) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (!e.isPrimary || e.button !== 0 || lockRef.current || holdingRef.current || recorderRef.current) return;
     e.preventDefault();
-    startXRef.current = e.clientX;
+    micGesture.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture(e.pointerId);
     startRecording(e.pointerId, e.currentTarget);
   };
 
   const onMicMove = (e) => {
-    if (!recorderRef.current) return;
-    setSlide(Math.min(0, e.clientX - startXRef.current));
+    const start = micGesture.current;
+    if (!holdingRef.current || start?.id !== e.pointerId || !recorderRef.current) return;
+    const dx = e.clientX - start.x;
+    const up = start.y - e.clientY;
+    if (up >= 72 && dx > -CANCEL_DISTANCE && up > Math.abs(dx) * 1.25) {
+      lockRef.current = true;
+      holdingRef.current = false;
+      setLocked(true);
+      setSlide(0);
+      navigator.vibrate?.(15);
+      return;
+    }
+    setSlide(Math.max(-CANCEL_DISTANCE, Math.min(0, Math.round(dx))));
   };
 
   const onMicUp = (e) => {
-    if (!holdingRef.current) return;
+    if (!holdingRef.current || micGesture.current?.id !== e.pointerId) return;
     holdingRef.current = false;
     if (!recorderRef.current) return;
-    const dx = e.clientX - startXRef.current;
+    const dx = e.clientX - micGesture.current.x;
     finishRecording(dx > -CANCEL_DISTANCE);
   };
 
-  const onMicCancel = () => {
+  const onMicCancel = (event) => {
+    if (!holdingRef.current || micGesture.current?.id !== event.pointerId) return;
     holdingRef.current = false;
     if (recorderRef.current) finishRecording(false);
   };
@@ -831,7 +867,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
   };
 
   const keepFocus = (e) => e.preventDefault();
-  const willCancel = slide < -CANCEL_DISTANCE;
+  const willCancel = slide <= -CANCEL_DISTANCE;
   const slideProgress = Math.min(1, Math.abs(slide) / CANCEL_DISTANCE);
   const selectedMedia = fileTransfer?.items?.[mediaPreviewIndex] || fileTransfer?.items?.[0];
   const selectedPreview = uploadPreviewItems.find((item) => item.index === mediaPreviewIndex) || uploadPreviewItems[0];
@@ -956,7 +992,12 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
                 <span className="w-11 shrink-0 text-[0.9375rem] font-medium tabular-nums text-ink-900 dark:text-neutral-100">
                   {clock(seconds)}
                 </span>
-                <span
+                {locked ? <div className="motion-tab flex flex-1 items-center justify-end gap-3">
+                  <button type="button" className="grid h-10 w-10 place-items-center text-red-500"
+                    aria-label="Discard voice recording" onClick={discardRecording}><FiTrash2 size={19}/></button>
+                  <button type="button" className="grid h-10 w-10 place-items-center text-iris-600 dark:text-iris-300"
+                    aria-label="Send voice recording" onClick={() => finishRecording(true)}><FiSend size={20}/></button>
+                </div> : <span
                   className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 truncate text-sm font-medium ${
                     willCancel ? "text-red-500" : "text-ink-500 dark:text-neutral-400"
                   }`}
@@ -972,7 +1013,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
                   ) : (
                     <>‹ Slide to cancel</>
                   )}
-                </span>
+                </span>}
               </div>
             ) : (
               <>
@@ -1026,8 +1067,10 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
             onPointerMove={onMicMove}
             onPointerUp={onMicUp}
             onPointerCancel={onMicCancel}
+            onLostPointerCapture={onMicCancel}
             onContextMenu={(event) => event.preventDefault()}
-            aria-label={editing ? "Save edit" : hasText ? "Send message" : "Hold to record a voice message"}
+            aria-label={locked ? "Voice recording locked" : editing ? "Save edit" : hasText ? "Send message" : "Hold to record a voice message"}
+            aria-disabled={locked || undefined}
             title={hasText || editing ? undefined : "Hold to record"}
             style={{ touchAction: "none", WebkitTouchCallout: "none", WebkitUserSelect: "none" }}
             className={`composer-icons relative grid h-12 w-12 shrink-0 place-items-center rounded-full text-ink-950 transition-transform disabled:from-fog-200 disabled:to-fog-200 disabled:text-ink-400 disabled:shadow-none dark:disabled:from-neutral-700 dark:disabled:to-neutral-700 dark:disabled:text-neutral-500 ${
@@ -1035,7 +1078,8 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
             }`}
           >
             {recording && <span className="absolute inset-0 animate-ping rounded-full bg-red-500/30" aria-hidden="true" />}
-            <MdMic size={24} className="relative" />
+            {recording && !locked && <span className="motion-tab pointer-events-none absolute bottom-full mb-2 grid justify-items-center rounded-full bg-white px-3 py-2 text-iris-600 shadow dark:bg-coal-raised dark:text-iris-300" aria-hidden="true">↑<FiLock size={16}/></span>}
+            {locked ? <FiLock size={20}/> : <MdMic size={24} className="relative" />}
             {editing ? <FiCheck size={21} /> : <FiSend size={21} className="-ml-px mt-px" />}
           </button>
         </div>

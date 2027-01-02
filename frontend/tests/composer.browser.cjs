@@ -698,6 +698,50 @@ async function bundledFixture(browser) {
   return {page,errors};
 }
 
+async function exerciseRecording(browser) {
+  const {page, errors} = await bundledFixture(browser);
+  page.setDefaultTimeout(7000);
+  await page.addInitScript(() => {
+    window.stops = 0;
+    Object.defineProperty(navigator, "mediaDevices", {value:{
+      getUserMedia:async()=>({getTracks:()=>[{stop:()=>window.stops++}]})
+    }});
+    window.MediaRecorder = class {
+      static isTypeSupported() { return true; }
+      start() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable({data:new Blob(["synthetic voice"])});
+        queueMicrotask(()=>this.onstop());
+      }
+    };
+  });
+  await page.goto("https://whisper.invalid/?composer");
+  const mic = page.getByLabel("Hold to record a voice message");
+  const gesture = async(dx,dy) => {
+    const {x,y,width,height} = await mic.boundingBox();
+    await page.mouse.move(x+width/2,y+height/2);
+    await page.mouse.down();
+    await page.getByText(/Slide to cancel/).waitFor();
+    await page.mouse.move(x+width/2+dx,y+height/2+dy,{steps:5});
+    await page.mouse.up();
+  };
+  await gesture(-110,0);
+  await page.waitForFunction(()=>window.stops===1);
+  await gesture(0,-95);
+  await page.getByLabel("Discard voice recording").click();
+  assert.deepEqual(await page.evaluate(()=>[window.stops,!!window.lastPickerFile]),[2,false]);
+  await gesture(0,-95);
+  await page.getByText("0:01",{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>!!window.lastPickerFile),false);
+  await page.getByLabel("Send voice recording").click();
+  await page.waitForFunction(()=>window.lastPickerFile?.kind==="voice");
+  assert.equal(await page.evaluate(()=>window.stops),3);
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log("PASS synthetic voice cancel, lock, discard and explicit send");
+}
+
 async function exerciseOpening(browser) {
   const {page,errors} = await bundledFixture(browser);
   page.setDefaultTimeout(6000);
@@ -833,7 +877,7 @@ async function exerciseNotice(browser) {
 }
 
 async function run() {
-  if (process.argv.includes("--bundled-gestures") || process.argv.includes("--opening") || process.argv.includes("--notice") || process.argv.includes("--photos") || process.argv.includes("--bundled-overlay")) {
+  if (process.argv.includes("--bundled-gestures") || process.argv.includes("--opening") || process.argv.includes("--notice") || process.argv.includes("--photos") || process.argv.includes("--bundled-overlay") || process.argv.includes("--recording")) {
     const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
     try {
       if (process.argv.includes("--bundled-overlay")) for (const navigation of [24,48]) await exerciseOverlay(browser,null,navigation);
@@ -842,6 +886,7 @@ async function run() {
         await exerciseHistory(browser);
       }
       if (process.argv.includes("--opening")) await exerciseOpening(browser);
+      if (process.argv.includes("--recording")) await exerciseRecording(browser);
       if (process.argv.includes("--notice")) await exerciseNotice(browser);
       if (process.argv.includes("--photos")) await exercisePhotos(browser);
     }
