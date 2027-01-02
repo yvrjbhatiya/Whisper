@@ -1,6 +1,6 @@
 import { AnimatePresence } from "framer-motion";
 import MotionPanel from "./MotionPanel";
-import { motionAllowed } from "../lib/motion";
+import { motionAllowed, motionTiming } from "../lib/motion";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FiSend, FiCheck, FiEdit2, FiX, FiTrash2, FiCornerUpLeft, FiPaperclip, FiClipboard, FiLink, FiCamera, FiFileText, FiCrop, FiType, FiPlus } from "react-icons/fi";
 import { MdMic } from "react-icons/md";
@@ -230,6 +230,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
   }, [previewCandidate, token, editing, fileTransfer, recording, previewHiddenUrl]);
 
   const composerRef = useRef(null);
+  const growthRef = useRef(null);
   const textareaRef = useRef(null);
   const bindInput = useCallback(node => {
     textareaRef.current = node;
@@ -318,13 +319,16 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
     const el = textareaRef.current;
     if (!el) return;
     const previous = el.style.height;
+    const growth = growthRef.current;
+    const currentHeight = growth?.playState === "running" ? getComputedStyle(el).height : previous;
+    // Measure the text without the old animated height masking a shrinking line.
+    growth?.cancel();
     el.style.height = "auto";
     const target = Math.min(el.scrollHeight, MAX_HEIGHT) + "px";
     el.style.height = target;
-    if (previous && previous !== target && motionAllowed()) {
-      const resize = el.animate([{ height: previous }, { height: target }], { duration: 135, easing: "cubic-bezier(.4,0,.2,1)" });
-      return () => resize.cancel();
-    }
+    growthRef.current = currentHeight && currentHeight !== target && motionAllowed()
+      ? el.animate([{ height: currentHeight }, { height: target }], { duration: motionTiming.tab, easing: motionTiming.easeChange })
+      : null;
   }, [message, recording]);
 
   useEffect(() => {

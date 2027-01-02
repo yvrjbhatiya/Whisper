@@ -53,7 +53,7 @@ export default function StickerPicker({ query, recentIds, send }) {
     {icon}
   </button>;
   return <div className="sticker-picker flex min-h-0 flex-1 flex-col">
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-1 scrollbar-hidden" key={query + ":" + pack}>
+    <div className="picker-results min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-1 scrollbar-hidden" key={query + ":" + pack}>
       {!query.trim() && <ReactionFilters value={filter} onChange={setFilter} />}
       {term ? results.length ? <div className={grid}>{results.map(tile)}</div> :
         <p role="status" className="p-3 text-center text-sm">No stickers found.</p> : <>

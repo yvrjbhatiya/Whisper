@@ -114,7 +114,7 @@ function PickerSearch({ tab, edit, history, exitSearch, sendGiphy, stickerPacks,
       <button type="button" aria-label="Stickers" aria-pressed={packView} onClick={() => selectTab(2)}
         className="grid flex-1 place-items-center opacity-60 aria-pressed:opacity-100"><LuSticker size={20} /></button>
     </div>}
-    {(!mediaSearch || searching) && <div className={"flex h-11 shrink-0 items-center " + (mediaSearch ? "mx-3 mb-2 -order-2 rounded-full bg-black/5 dark:bg-black/70" : "")}>
+    {(!mediaSearch || searching) && <div className={"picker-search-bar flex h-11 shrink-0 items-center " + (mediaSearch ? "mx-3 mb-2 -order-2 rounded-full bg-black/5 dark:bg-black/70" : "")}>
       <button type="button" aria-label="Back to picker" onClick={() => {
         setQuery("");
         exitSearch();

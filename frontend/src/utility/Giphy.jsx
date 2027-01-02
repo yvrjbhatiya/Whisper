@@ -109,7 +109,7 @@ function GifGrid({ items, pending, choose }) {
   }, []);
   const columns = width >= 540 ? 4 : 3;
   const cell = (width + 4) / columns - 4;
-  return <div ref={grid} className="grid auto-rows-[4px] gap-x-1 px-1"
+  return <div ref={grid} className="picker-results grid auto-rows-[4px] gap-x-1 px-1"
     style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
     {items.map((item, index) => item ? <div key={item.url + index}
       className="relative mb-1 w-full overflow-hidden rounded-md bg-black/10"

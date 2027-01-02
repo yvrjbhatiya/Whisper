@@ -124,7 +124,7 @@ export default function useComposerSurface(composer, input, mobile, enabled = tr
       m.visible = false;
       delete slot.current.dataset.imeMotion;
     }
-    const motion = custom(current.current.mode) ? slot.current.dataset.motion
+    const motion = custom(current.current.mode) ? (current.current.tall ? "snap" : "follow")
       : m.covered || m.visible || m.ime ? "follow" : "open";
     update(mode, mode, motion, tab);
     dismissKeyboard();
@@ -176,7 +176,11 @@ export default function useComposerSurface(composer, input, mobile, enabled = tr
   useLayoutEffect(() => {
     const node = slot.current;
     const { panel, motion } = surface;
-    node.dataset.motion = motionAllowed() ? motion : "follow";
+    // A tab tap during expansion should not cancel the in-flight height change.
+    const continuing = panel && node.dataset.expanded === "true" &&
+      node.dataset.picker === "normal" && motion === "follow" && !surface.search &&
+      custom(surface.mode) && node.dataset.motion === "open";
+    if (!continuing) node.dataset.motion = motionAllowed() ? motion : "follow";
     node.dataset.expanded = String(Boolean(panel && motion !== "close"));
     measure();
     if (motion !== "close" || !panel) return;

@@ -5,11 +5,14 @@ export default function PickerGrip({ surface }) {
   const { slot, close, tall, resizePicker, holdTimeline } = surface;
   const label = surface.mode === "attachments" ? "attachments" : "picker";
   const drag = useRef(null);
+  const frame = useRef(0);
   const moved = useRef(false);
 
   useLayoutEffect(() => {
     const node = slot.current;
     return () => {
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
       drag.current = null;
       if (node) {
         node.style.removeProperty("--drag-size");
@@ -36,13 +39,18 @@ export default function PickerGrip({ surface }) {
     if (gesture?.id !== event.pointerId) return;
     if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 5) moved.current = true;
     pullDistance(gesture, event);
-    const size = gesture.height + gesture.y - event.clientY;
-    slot.current.style.setProperty("--drag-size", size + "px");
+    gesture.size = gesture.height + gesture.y - event.clientY;
+    if (!frame.current) frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      if (drag.current === gesture) slot.current.style.setProperty("--drag-size", gesture.size + "px");
+    });
   };
 
   const finish = event => {
     const gesture = drag.current;
     if (gesture?.id !== event.pointerId) return;
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
     drag.current = null;
     const node = slot.current;
     const down = shouldDismiss(gesture, event);

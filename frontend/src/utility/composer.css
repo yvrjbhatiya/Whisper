@@ -116,7 +116,7 @@
 .composer-slot[data-dragging="true"] .composer-grip { cursor: grabbing; }
 
 .composer-slot[data-motion="snap"] {
-  transition: height 210ms cubic-bezier(.2, .8, .24, 1);
+  transition: height var(--motion-snap, 245ms) var(--composer-open);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -214,6 +214,8 @@
 .media-search-content { touch-action: pan-y pinch-zoom; }
 @media (prefers-reduced-motion: no-preference) {
   .media-search-content { animation: media-tab-in 145ms var(--composer-open); }
+  .picker-search-bar { animation: composer-content-in var(--motion-tab, 135ms) var(--composer-open); }
+  .picker-results:not(:empty) { animation: whisper-fade var(--motion-tab, 135ms) var(--composer-open); }
 }
 @keyframes media-tab-in {
   from { transform: translateX(var(--tab-offset)); opacity: .65; }
@@ -251,7 +253,7 @@
 }
 
 @keyframes emoji-matches-in {
-  from { opacity: .35; transform: translateX(22px); }
+  from { opacity: .65; transform: translateX(12px); }
   to { opacity: 1; transform: translateX(0); }
 }
 
@@ -267,7 +269,7 @@
 .composer-icons[data-alternate="true"] > svg:first-of-type,
 .composer-icons[data-alternate="false"] > svg:last-of-type {
   opacity: 0;
-  transform: scale(.8);
+  transform: scale(.86);
 }
 
 .composer-clip svg {
@@ -288,7 +290,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-motion-paused]) .composer-slot[data-expanded="true"] .composer-panel-content:not([hidden]) {
+  html:not([data-motion-paused]) .composer-slot[data-expanded="true"][data-motion="follow"] .composer-panel-content:not([hidden]) {
     animation: composer-content-in var(--motion-tab, 135ms) var(--composer-ease);
   }
 }
