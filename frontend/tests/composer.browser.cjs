@@ -713,6 +713,65 @@ async function bundledFixture(browser) {
   return {page,errors};
 }
 
+async function exerciseSizing(browser) {
+  const {page,errors} = await bundledFixture(browser);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const issues = [];
+  let cases = 0;
+  for (const short of [320,360,412,480,600,768]) {
+    const long = Math.round(short * 1.75);
+    for (const [width,height] of [[short,long],[long,short]]) {
+      await page.setViewportSize({width,height});
+      await page.goto("https://whisper.invalid/?layout");
+      await page.locator(".message-timeline").waitFor();
+      for (const scale of [1,1.3,2]) {
+        const result = await page.evaluate(async scale => {
+          const root = document.documentElement;
+          root.style.fontSize = 16 * scale + "px";
+          root.style.setProperty("--safe-left", innerWidth > innerHeight ? "32px" : "0px");
+          root.style.setProperty("--safe-bottom", scale === 1 ? "24px" : "48px");
+          root.classList.toggle("dark", scale === 1.3);
+          const list = document.querySelector(".message-timeline");
+          const settle = async () => {
+            for (let i=0;i<5;i++) await new Promise(resolve=>requestAnimationFrame(resolve));
+          };
+          const problems = new Set();
+          await settle();
+          for (const pos of [1,.5,0]) {
+            list.scrollTop = pos * (list.scrollHeight-list.clientHeight);
+            await settle();
+            if (root.scrollWidth > innerWidth || list.scrollWidth > list.clientWidth+1) problems.add("horizontal overflow");
+            for (const node of list.querySelectorAll("[data-message-bubble]")) {
+              const r = node.getBoundingClientRect();
+              if (r.left < -1 || r.right > innerWidth+1) problems.add("bubble clipped");
+            }
+          }
+          const bubble = list.querySelector("[data-message-bubble]");
+          const text = getComputedStyle(bubble.querySelector(".message-body > .whitespace-pre-wrap"));
+          if (Math.abs(parseFloat(text.fontSize)-16*scale)>.1 ||
+              Math.abs(parseFloat(text.lineHeight)-21*scale)>.1) problems.add("message typography");
+          bubble.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
+          await settle();
+          const bar = document.querySelector('[data-reaction-picker="true"]');
+          const buttons = [...(bar?.querySelectorAll("button") || [])].map(b=>b.getBoundingClientRect());
+          const targetWidth = Math.min(48,(innerWidth-24)/7);
+          if (buttons.length !== 7 || buttons.some(r=>Math.abs(r.y-buttons[0].y)>1 || r.height<47.9 || r.width<targetWidth-.1 || r.left<0 || r.right>innerWidth+1) || bar.scrollWidth>bar.clientWidth+1)
+            problems.add("reaction row "+JSON.stringify(buttons.map(r=>[r.x,r.y,r.width,r.height].map(Math.round))));
+          document.body.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));
+          await settle();
+          return [...problems];
+        },scale);
+        if (result.length) issues.push({width,height,scale,result});
+        cases++;
+      }
+    }
+  }
+  await page.close();
+  assert.deepEqual(errors,[]);
+  console.log("Responsive sizing",cases,"cases,",issues.length,"failures",JSON.stringify(issues.slice(0,2)));
+  assert.equal(issues.length,0);
+}
+
 async function exerciseRecording(browser) {
   const {page, errors} = await bundledFixture(browser);
   page.setDefaultTimeout(7000);
@@ -917,7 +976,7 @@ async function exerciseNotice(browser) {
 }
 
 async function run() {
-  if (process.argv.includes("--bundled-gestures") || process.argv.includes("--opening") || process.argv.includes("--notice") || process.argv.includes("--photos") || process.argv.includes("--bundled-overlay") || process.argv.includes("--recording")) {
+  if (process.argv.includes("--sizing") || process.argv.includes("--bundled-gestures") || process.argv.includes("--opening") || process.argv.includes("--notice") || process.argv.includes("--photos") || process.argv.includes("--bundled-overlay") || process.argv.includes("--recording")) {
     const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
     try {
       if (process.argv.includes("--bundled-overlay")) for (const navigation of [24,48]) await exerciseOverlay(browser,null,navigation);
@@ -926,6 +985,7 @@ async function run() {
         await exerciseHistory(browser);
       }
       if (process.argv.includes("--opening")) await exerciseOpening(browser);
+      if (process.argv.includes("--sizing")) await exerciseSizing(browser);
       if (process.argv.includes("--recording")) await exerciseRecording(browser);
       if (process.argv.includes("--notice")) await exerciseNotice(browser);
       if (process.argv.includes("--photos")) await exercisePhotos(browser);
