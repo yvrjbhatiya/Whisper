@@ -17,15 +17,17 @@ export function navigateScreen(direction, change) {
   finishNavigation();
   // Keep the live timeline visible as local history becomes ready. A view
   // transition would freeze the empty wallpaper for the whole slide.
-  if (direction === "chat" && motionAllowed()) {
+  if (direction === "chat" || direction === "chat-back") {
     flushSync(change);
+    if (!motionAllowed()) return;
     const screen = document.querySelector(".h-app");
-    chatMotion = screen?.animate?.([
-      { opacity: .72, transform: "translateX(12px)" },
+    const slide = screen?.animate?.([
+      { opacity: .72, transform: direction === "chat" ? "translateX(12px)" : "translateX(-12px)" },
       { opacity: 1, transform: "translateX(0)" },
-    ], { duration: motionTiming.screen, easing: motionTiming.easeOut });
-    if (chatMotion) chatMotion.onfinish = event => {
-      if (chatMotion === event.target) chatMotion = undefined;
+    ], { duration: motionTiming.chat, easing: motionTiming.easeOut });
+    chatMotion = slide;
+    if (slide) slide.onfinish = () => {
+      if (chatMotion === slide) chatMotion = undefined;
     };
     return;
   }

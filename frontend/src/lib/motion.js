@@ -1,6 +1,6 @@
 let preference;
 export const motionTiming = {
-  press: 95, icon: 110, message: 130, tab: 135, menu: 150, reaction: 175,
+  press: 95, icon: 110, message: 130, tab: 135, menu: 150, reaction: 175, chat: 240,
   panelOpen: 200, panelClose: 165, close: 180, modal: 200, screen: 220, snap: 245, sheet: 250, media: 260,
   easeOut: "cubic-bezier(.16,1,.3,1)", easeIn: "cubic-bezier(.4,0,1,1)", easeChange: "cubic-bezier(.4,0,.2,1)",
 };

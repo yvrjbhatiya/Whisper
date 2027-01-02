@@ -18,15 +18,6 @@ html[data-navigation]::view-transition-new(whisper-screen) {
   mix-blend-mode: normal;
 }
 html[data-navigation$="back"] { --screen-offset: -12px; }
-html[data-navigation^="chat"] .screen-content { view-transition-name: none; }
-html[data-navigation^="chat"] .h-app { view-transition-name: whisper-screen; }
-html[data-navigation^="chat"]::view-transition-group(whisper-screen) {
-  animation: none;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  transform: none;
-}
 @keyframes screen-enter {
   from { opacity: .72; transform: translateX(var(--screen-offset, 12px)); }
 }

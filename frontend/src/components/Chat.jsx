@@ -2596,7 +2596,7 @@ function Chat({
       setChatSearch("");
     } else if (currentRoom) {
       socket.emit("leaveRoom", currentRoom);
-      navigateScreen("back", () => {
+      navigateScreen("chat-back", () => {
         setCurrentRoom("");
         setMessages([]);
         setPrivateRoomPage("");
@@ -3574,7 +3574,7 @@ function Chat({
               ) : currentRoom ? (
                 <button
                   type="button"
-                  onClick={() => navigateScreen("back", leaveRoom)}
+                  onClick={() => navigateScreen("chat-back", leaveRoom)}
                   aria-label="Back to chats"
                   title="Back to chats"
                   className="-ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-ink-600 transition hover:bg-fog-100 dark:text-neutral-200 dark:hover:bg-white/10"

@@ -520,7 +520,12 @@ function Messages({
     setFocusedKey(null);
     setHighlightedMessage(null);
     setAtBottom(true);
-    if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight;
+    const box = boxRef.current;
+    if (box) {
+      const limit = Math.max(0, box.scrollHeight - box.clientHeight);
+      if (box.scrollTop !== limit) box.scrollTop = limit;
+      scrollGeometry.current = { height: box.clientHeight, top: limit, limit };
+    }
   }, [currentRoom]);
 
   useLayoutEffect(() => {
@@ -568,7 +573,8 @@ function Messages({
     if (!box || !list) return;
     const next = list.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
     if (atBottomRef.current && box.scrollHeight - box.clientHeight - box.scrollTop > 1) box.scrollTop = box.scrollHeight;
-    if (next === listOffset) return;
+    // Fractional layout rounding must not move the reader on each measurement.
+    if (Math.abs(next - listOffset) < 0.5) return;
     if (!atBottomRef.current && box.scrollTop > 0) box.scrollTop += next - listOffset;
     setListOffset(next);
   }, [listOffset]);
