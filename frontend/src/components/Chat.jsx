@@ -176,16 +176,16 @@ const ConversationRow = memo(function ConversationRow({ room, preview, selected,
                 room.peerUsername || room.displayName
               }
               avatar={room.peerAvatar}
-              size={44}
+              size={50}
             />
           ) : (
-            <RoomIcon icon={room.icon} size={44} />
+            <RoomIcon icon={room.icon} size={50} />
           )}
         </span>
 
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-[0.9375rem] font-semibold">
+            <span className="min-w-0 flex-1 truncate ui-heading font-semibold">
               {chatTitle(room)}
             </span>
             {preview?.timestamp && (
@@ -197,7 +197,7 @@ const ConversationRow = memo(function ConversationRow({ room, preview, selected,
             )}
           </span>
           <span className="mt-0.5 flex min-w-0 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-[0.8125rem] leading-5 text-ink-600/80 dark:text-neutral-400">
+            <span className="min-w-0 flex-1 truncate ui-description text-ink-600/80 dark:text-neutral-400">
               {room.protocol === "mls" && preview ? subtitle : import.meta.env.MODE === "mls-stage"
                 ? protectedRoom(room) ? (room.protocol === "mls" ? "Private · MLS staging" : "Private · Unavailable") : "Legacy · " + (subtitle || "Server-readable")
                 : subtitle || (requireMls && (room.isPrivate || room.isDirect) ? "\u00a0" : "")}
@@ -236,7 +236,7 @@ function HomeConversationList({ rooms, previews, selected, actions, scrollRef, l
     enabled: windowed,
     count: rooms.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 74,
+    estimateSize: () => 76,
     initialOffset: initialScroll,
     getItemKey: useCallback((index) => rooms[index].name, [rooms]),
     overscan: 6,
@@ -3470,7 +3470,7 @@ function Chat({
   return (
     <div className="h-app flex min-h-0 overflow-hidden bg-fog-50 text-ink-900 dark:bg-coal dark:text-neutral-100">
       <section className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden">
-        <header
+        <header data-chat-header
           data-selecting={messageSelection || selectedHomeChatNames.length ? "true" : undefined}
           className={`safe-t sticky top-0 ${messageSelection ? "z-[60]" : "z-30"} ${homeSearchOpen ? "hidden" : "flex"} min-h-[calc(60px+var(--safe-top))] shrink-0 items-center justify-between gap-2 page-gutter sm:gap-3 ${!currentRoom && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage ? "border-b border-transparent bg-transparent backdrop-blur-none dark:border-transparent dark:bg-transparent" : "border-b border-fog-200 bg-white/95 backdrop-blur-xl dark:border-white/10 dark:bg-coal-header"}`}
         >
@@ -3588,8 +3588,8 @@ function Chat({
                   <FiArrowLeft size={22} />
                 </button>
               ) : (
-                <div className="flex shrink-0 items-center gap-2">
-                  <h1 className="font-display text-[1.75rem] font-extrabold tracking-tight text-ink-900 dark:text-white sm:text-[1.875rem]">
+                <div className="flex min-w-0 items-center gap-2">
+                  <h1 className="font-display ui-title truncate font-extrabold tracking-tight text-ink-900 dark:text-white">
                     Whisper
                   </h1>
                 </div>
@@ -3597,16 +3597,16 @@ function Chat({
 
               <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
                 {viewProfileId ? (
-                  <h1 className="truncate text-base font-bold tracking-tight">
+                  <h1 className="truncate ui-heading font-bold tracking-tight">
                     Profile
                   </h1>
                 ) : showProfile ? (
-                  <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">
+                  <h1 className="truncate ui-heading font-bold tracking-tight text-ink-900 dark:text-white">
                     Profile
                   </h1>
                 ) : accountOpen ? (
                   settingsSection ? (
-                    <h1 className="truncate text-base font-bold">
+                    <h1 className="truncate ui-heading font-bold">
                       {{
                         account: "Account",
                         devices: "Devices",
@@ -3621,8 +3621,8 @@ function Chat({
                   ) : null
                 ) : privateRoomPage ? (
                   <>
-                    <RoomIcon icon={activeRoom?.icon} size={36} />
-                    <h1 className="truncate text-base font-bold tracking-tight text-ink-900 dark:text-white">
+                    <RoomIcon icon={activeRoom?.icon} size={40} />
+                    <h1 className="truncate ui-heading font-bold tracking-tight text-ink-900 dark:text-white">
                       {chatTitle(activeRoom)}
                     </h1>
                   </>
@@ -3643,12 +3643,12 @@ function Chat({
                             allProfiles[String(activeRoom.peerId)]?.avatar ??
                             activeRoom.peerAvatar
                           }
-                          size={36}
+                          size={40}
                         />
                       </span>
 
                       <span className="flex min-w-0 flex-col justify-center gap-0.5">
-                        <span className="block truncate text-base font-bold capitalize leading-tight tracking-tight text-ink-900 dark:text-white">
+                        <span className="block truncate ui-heading font-bold capitalize leading-tight tracking-tight text-ink-900 dark:text-white">
                           {allProfiles[String(activeRoom.peerId)]
                             ?.displayName || chatTitle(activeRoom)}
                         </span>
@@ -3663,10 +3663,10 @@ function Chat({
                       title="View group details"
                       className="flex min-w-0 items-center gap-2.5 rounded-xl text-left transition"
                     >
-                      <RoomIcon icon={activeRoom?.icon} size={36} />
+                      <RoomIcon icon={activeRoom?.icon} size={40} />
 
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-bold tracking-tight text-ink-900 dark:text-white sm:text-base">
+                        <span className="block truncate ui-heading font-bold tracking-tight text-ink-900 dark:text-white">
                           {chatTitle(activeRoom)}
                         </span>
                         <RoomActivity key={currentRoom} currentRoom={currentRoom} userId={user?.id} />
@@ -3679,7 +3679,7 @@ function Chat({
                       </span>
 
                       <div className="min-w-0">
-                        <h1 className="truncate text-sm font-bold tracking-tight text-ink-900 dark:text-white sm:text-base">
+                        <h1 className="truncate ui-heading font-bold tracking-tight text-ink-900 dark:text-white">
                           {chatTitle(activeRoom)}
                         </h1>
                       </div>
@@ -3766,9 +3766,9 @@ function Chat({
                     })}
                     aria-expanded={accountOpen}
                     aria-label="Account menu"
-                    className="flex h-10 items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-white/10 sm:px-2"
+                    className="ui-action flex items-center gap-1.5 rounded-xl px-1.5 transition hover:bg-fog-100 dark:hover:bg-white/10 sm:px-2"
                   >
-                    <Avatar name={username} avatar={user?.avatar} size={36} />
+                    <Avatar name={username} avatar={user?.avatar} size={40} />
 
                     <span className="hidden max-w-28 truncate text-sm font-semibold sm:block">
                       {displayName}

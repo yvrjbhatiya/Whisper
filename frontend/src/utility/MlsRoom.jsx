@@ -432,7 +432,7 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
     return () => { if (window.__whisperClosePrivateMenu === close) delete window.__whisperClosePrivateMenu; };
   },[members,search,forward]);
   return <>
-    <header data-encryption={encryption} data-mls-verified={encryption === "verified" ? "" : undefined}
+    <header data-chat-header data-encryption={encryption} data-mls-verified={encryption === "verified" ? "" : undefined}
       className="safe-t page-gutter flex min-h-[calc(60px+var(--safe-top))] shrink-0 items-center gap-2 border-b border-fog-200 bg-white/95 dark:border-white/10 dark:bg-coal-header">
       {button(selection ? "Close selection" : search !== null ? "Close search" : "Back to chats",<FiArrowLeft size={21}/>,back)}
       <div className="grid min-w-0 flex-1">
@@ -452,10 +452,10 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
         value={search} onChange={event => setSearch(event.target.value)} /> : <>
         <button type="button" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl text-left"
           disabled={settingUp && !onDetails} onClick={onDetails || toggleMembers} aria-label={entry.group ? "View group details" : "View profile"}>
-          {entry.isDirect ? <Avatar name={title} avatar={profiles?.[entry.peer]?.avatar ?? source?.peerAvatar} size={36}/> :
-            <RoomIcon icon={source?.icon} size={36}/>}
+          {entry.isDirect ? <Avatar name={title} avatar={profiles?.[entry.peer]?.avatar ?? source?.peerAvatar} size={40}/> :
+            <RoomIcon icon={source?.icon} size={40}/>}
           <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate text-base font-bold leading-tight tracking-tight">{title}</span>
+            <span className="truncate ui-heading font-bold leading-tight tracking-tight">{title}</span>
             {(view.online || opening) && activity}
           </span>
         </button>

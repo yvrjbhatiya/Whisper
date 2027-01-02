@@ -527,6 +527,22 @@ input, textarea, [contenteditable="true"] {
 .ui-description { font-size: var(--ui-description); line-height: 1.4; }
 .ui-action { min-width: var(--ui-target); min-height: var(--ui-target); }
 .ui-action > svg { width: var(--ui-icon); height: var(--ui-icon); }
+[data-chat-header] { min-width: 0; column-gap: 6px; }
+[data-chat-header] button.grid:has(> svg) {
+  width: var(--ui-target);
+  height: var(--ui-target);
+}
+[data-chat-header] button.grid > svg { width: var(--ui-icon); height: var(--ui-icon); }
+[data-chat-header] button:has(> span > img) { min-height: var(--ui-target); }
+[data-chat-header] [aria-label="Account menu"] { padding-inline: 4px; }
+[data-chat-header] .ui-title { min-width: 0; }
+[data-chat-selection-row="home"] { padding: 10px; column-gap: 10px; }
+@media (max-width: 480px) {
+  [data-chat-header] { padding-inline: max(6px,var(--safe-left)) max(6px,var(--safe-right)); }
+  [data-chat-header] :is(.flex,.grid) { column-gap: 4px; }
+  [data-chat-header] button.-ml-2 { margin-left: 0; }
+  [data-chat-header][data-selecting] .flex:has(> button) { overflow-x: auto; scrollbar-width: none; }
+}
 .motion-latest {
   transition: opacity var(--motion-menu, 150ms) ease-out, scale var(--motion-menu, 150ms) ease-out, visibility var(--motion-menu, 150ms);
 }
