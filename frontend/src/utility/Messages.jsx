@@ -66,11 +66,11 @@ function Ticks({ msg }) {
       aria-label={label}
       title={label}
     >
-      <FiClock size={14} opacity={pending && !failed ? 1 : 0} />
-      {failed && <FiAlertCircle size={14} />}
-      <FiCheck size={14} strokeWidth={3} className={color} opacity={pending ? 0 : 1}
+      <FiClock size={16} opacity={pending && !failed ? 1 : 0} />
+      {failed && <FiAlertCircle size={16} />}
+      <FiCheck size={16} strokeWidth={3} className={color} opacity={pending ? 0 : 1}
         style={{ transform: delivered ? "translateX(-3px)" : "none" }} />
-      <FiCheck size={14} strokeWidth={3} className={color} opacity={!pending && delivered ? 1 : 0}
+      <FiCheck size={16} strokeWidth={3} className={color} opacity={!pending && delivered ? 1 : 0}
         style={{ transform: "translateX(3px)" }} />
     </span>
   );
