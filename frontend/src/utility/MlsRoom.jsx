@@ -267,7 +267,7 @@ function CompareCode({runtime,id,proof,pin,name}) {
         <input required name="code" autoComplete="off" spellCheck={false} placeholder="Enter their code"
           className="my-1 w-full rounded-xl border bg-transparent p-3 font-mono text-xs"/>
       </label>
-      {mismatch && <p role="alert">Codes differ. Check the device before continuing.</p>}
+      {mismatch && <p role="alert">Codes differ. Check with your contact.</p>}
       {failed && <p role="alert">Couldn’t check this device. Try again.</p>}
       <button disabled={busy} className="px-2 py-2 font-semibold">Compare codes</button>
     </form>
@@ -469,9 +469,14 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
     {opening ? <div className="chat-wallpaper min-h-0 flex-1" aria-busy="true"/> : <>
     {encryption === "unavailable" && <div className="px-4 py-2"><EncryptionStatus room={entry} view={view} /></div>}
     {members && !settingUp && <DevicePanel runtime={runtime} entry={entry} owner={owner} view={view} source={source} onHistory={onHistory} onPreference={onPreference}/>}
+    {!members && entry.roster.automatic && !settingUp && entry.roster.joining && view.state==="ready" &&
+      <p className="p-2 text-center text-xs">Earlier messages may be unavailable on this device.</p>}
+    {!members && entry.roster.automatic && entry.group && view.state==="ready" &&
+      entry.group.members?.some(id=>!view.members.some(d=>d.split(".")[0]===id)) &&
+      <p className="p-2 text-center text-xs">{entry.group.members.filter(id=>!view.members.some(d=>d.split(".")[0]===id)).map(id=>entry.roster.names[id]).join(", ")} · Waiting to join</p>}
     {!members && (mismatch || view.verifiedSession?.changed) &&
       <button onClick={toggleMembers} className="bg-amber-500/10 p-2 text-center text-xs">
-        {mismatch ? "Device codes differ. Sending paused. Check codes" : "Devices or members changed. Review identities"}
+        {entry.roster.automatic ? (mismatch ? "Security codes differ. Check with your contact." : "Security code changed. Tap to compare.") : mismatch ? "Device codes differ. Sending paused. Check codes" : "Devices or members changed. Review identities"}
       </button>}
     {view.warning && <p role="alert" className="p-2 text-sm">{view.warning}</p>}
     {notice && <button className="p-2 text-xs" onClick={() => setNotice("")}>{notice}</button>}
@@ -501,12 +506,12 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
       }}>Forward</button>
     </div>}
     {securing && <div role="status" className="px-4 py-2 text-center text-xs text-ink-600 dark:text-neutral-400">
-      {view.online ? (entry.group ? "Securing the group…" : "Securing this chat…") + " You can type while devices connect." : "Reconnect to finish securing this chat."}
+      {view.online ? (entry.group ? "Securing the group…" : "Securing this chat…") + " You can type while devices connect." : navigator.onLine ? "Connecting securely..." : "Waiting for your internet connection..."}
       {settingUp && view.code && <button type="button" className="ml-2 font-semibold" onClick={runtime.manualApproval}>Other options</button>}
       {!settingUp && entry.group && entry.creator && <button type="button" className="ml-2 font-semibold" onClick={toggleMembers}>Members</button>}
       {settingUp && onHistory && <button type="button" className="ml-2 font-semibold" onClick={onHistory}>Older messages</button>}
     </div>}
-    {mismatch ? <button onClick={toggleMembers} className="p-3 text-sm">Review device codes to resume sending</button> :
+    {mismatch && !entry.roster.automatic ? <button onClick={toggleMembers} className="p-3 text-sm">Review device codes to resume sending</button> :
     !entry.canSend ? <p role="status" className="p-3 text-center text-sm">You cannot send messages in this group.</p> :
     <InputBox account={owner} typingRoom={entry.fixture || securing ? undefined : entry.source} privateTextOnly privateEmoji privateMedia={!securing} sendDisabled={securing} picker={picker} onSendMedia={sendFiles} currentRoom={entry.name} inputRef={field} clipboard={{}}
       mentionMembers={entry.group ? (source?.memberIds || []).filter(id=>id !== owner && entry.roster.names[id])
@@ -578,7 +583,6 @@ export default function MlsRoom({activity,directory,entry,onBack,profiles,source
       <button className="ml-2 font-semibold" onClick={runtime.retry}>Retry</button></p>}
     {view.state === "verify" && <Verification runtime={runtime} entry={entry} code={view.code} required={view.required} warning={view.warning}/>}
     {!showConversation && onHistory && <button className="p-3 text-sm" onClick={onHistory}>Older messages · Read only</button>}
-    {view.state === "offline" && <p className="m-auto p-5 text-sm">Reconnect to verify these devices.</p>}
     {entry.canSend && <input hidden type="file" ref={picker.input} onChange={picker.finish} onCancel={picker.finish}/>}
     {showConversation && <Conversation activity={activity} runtime={runtime} entry={entry} owner={owner} view={view} onBack={onBack} picker={picker} profiles={profiles}
       source={source} onHistory={onHistory} onDetails={onDetails} onPreference={onPreference} onOpenProfile={onOpenProfile}/>}

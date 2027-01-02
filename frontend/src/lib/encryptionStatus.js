@@ -13,12 +13,13 @@ export function conversationEncryption(room, view, { profile = false } = {}) {
     return "legacy";
   }
   if (!view || view.state === "error" || view.verificationFailed) return "unavailable";
-  if (Object.keys(view.verifiedSession?.mismatch || {}).length) return "mismatch";
+  if (!room.roster?.automatic && Object.keys(view.verifiedSession?.mismatch || {}).length) return "mismatch";
   if (view.state === "setup") return "initializing";
   if (view.state === "opening") {
     return profile && hasVerifiedSession(room, view) && !view.verifiedSession.rotating && !awaitingGroupMembers(room,view) ? "verified" : "initializing";
   }
-  if (view.state === "verify" || view.state === "offline") return "verify";
+  if (view.state === "offline") return "initializing";
+  if (view.state === "verify") return "verify";
   if (view.state !== "ready" || !hasVerifiedSession(room,view)) return "unavailable";
   return view.verifiedSession.rotating || awaitingGroupMembers(room,view) ? "initializing" : "verified";
 }
@@ -27,6 +28,8 @@ export function awaitingGroupMembers(room,view) {
   const members = room?.group?.members;
   if (!members || !view?.members) return false;
   const accounts = new Set(view.members.map(id=>id.split(".")[0]));
+  if (room.roster?.automatic && room.group.partial)
+    return [...accounts].some(account=>!members.includes(account));
   return accounts.size !== members.length || members.some(id=>!accounts.has(id));
 }
 

@@ -51,7 +51,7 @@ function DeviceCheck({ entry, runtime, view, method, onMethod, onBack, checkedAt
     setBusy(true);
     try {
       const match = await runtime.compare(id,code,proof);
-      setResult(match ? "Device code verified." : "Codes differ. Sending paused. Check the device with its owner.");
+      setResult(match ? "Device code verified." : entry.roster.automatic ? "Codes differ. Check with your contact." : "Codes differ. Sending paused. Check the device with its owner.");
     } catch { setResult("Couldn’t check this device. Reopen verification and try again."); }
     finally { pending.current = false; setBusy(false); }
   };
@@ -80,14 +80,14 @@ function DeviceCheck({ entry, runtime, view, method, onMethod, onBack, checkedAt
       </form>
     </>}
     <p role="status">{busy ? "Verifying…" : result || (checked(id) ? "Identity verified on this device." :
-      proof.mismatch?.[id] ? "Device codes differ. Sending is paused." : "")}</p>
+      proof.mismatch?.[id] ? (entry.roster.automatic ? "Security codes differ." : "Device codes differ. Sending is paused.") : "")}</p>
     <button type="button" onClick={onBack} className={accent + " min-h-11 font-medium"}>Back to verification</button>
   </div>;
   return <>
     <section className="space-y-5 px-5 py-9 text-center" role="status">
       <Phones active={!mismatch}/>
       <h3 className="mx-auto max-w-xs text-xl font-medium leading-relaxed">
-        {mismatch ? "Device codes differ. Sending is paused." : verified ? "Device identities verified" :
+        {mismatch ? (entry.roster.automatic ? "Security codes differ." : "Device codes differ. Sending is paused.") : verified ? "Device identities verified" :
           proof.changed ? "Devices or members changed" : "End-to-end encryption is active"}
       </h3>
       {!mismatch && checkedAt && <p className={muted + " text-sm"}>
@@ -95,7 +95,7 @@ function DeviceCheck({ entry, runtime, view, method, onMethod, onBack, checkedAt
           {checkedAt.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"})}
         </time>
       </p>}
-      <p className={"text-sm " + muted}>{mismatch ? "Confirm the codes in person before continuing." :
+      <p className={"text-sm " + muted}>{mismatch ? "Compare the codes with your contact in person." :
         verified ? "All other device codes match your checks." :
         proof.changed ? "Check the new device codes with their owners before sharing sensitive information." :
         "Encryption starts automatically. For extra assurance, you can compare codes with the other person."}</p>
