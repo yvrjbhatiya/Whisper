@@ -45,8 +45,12 @@ export async function exerciseAutomatic({createPage,users,db}) {
   const offline=await login(b);
   await waitFor(async()=>await pool(ids[1])===8);
   await offline.evaluate(()=>{window.stop(false);window.socket.disconnect();});
-  await Room.create([0,1].map(i=>({roomName:"auto-test-"+i,owner:ids[0],isDirect:i===0,isPrivate:true,
+  const rooms=await Room.create([0,1].map(i=>({roomName:"auto-test-"+i,owner:ids[0],isDirect:i===0,isPrivate:true,
     requestStatus:"accepted",members:ids.slice(0,i+2)})));
+  // Simulate an older build leaving a group stuck before its first Welcome.
+  const groupId="mls:"+rooms[1]._id;
+  await db.collection("mls_rooms").insertOne({_id:groupId,admin:ids[0],initial:ids,
+    group:true,devices:ids,seq:0,epoch:1,revoked:[],admissions:[],memberSince:ids.map(id=>[id,1])});
   const owner=await login(a);
   async function ready(page) {
     try { await page.waitForFunction(()=>window.ready(0)&&window.ready(1)); }
@@ -59,7 +63,16 @@ export async function exerciseAutomatic({createPage,users,db}) {
   }
   await ready(owner);
   assert.equal(await pool(ids[1]),6);
+  const foreign=(await db.collection("mls_setup").findOne({owner:ids[1],room:null})).wire;
+  const impersonate=await owner.evaluate(async ({token,foreign})=>
+    (await fetch("/api/mls/v1/reserve",{method:"PUT",headers:{authorization:"Bearer "+token,
+      "Content-Type":"application/json"},body:JSON.stringify({packages:[foreign]})})).status,{token:a.token,foreign});
+  assert.equal(impersonate,400);
+  assert.equal(await owner.evaluate(id=>window.room(0).compare(id,"wrong"),ids[1]),false);
+  assert.equal(await owner.evaluate(id=>window.room(0).snapshot().verifiedSession.mismatch[id],ids[1]),true);
   for(const i of [0,1]) assert.equal(await owner.evaluate(i=>window.room(i).send({type:"text",text:"offline secret "+i}),i),true);
+  await waitFor(async()=>await db.collection("mls_events").countDocuments({room:{$in:rooms.map(r=>"mls:"+r._id)}})===2);
+  console.log("PASS legacy pending group, authenticated self-only reserve, optional mismatched comparison does not block");
   await offline.reload();
   await login(b,b.token,offline);
   await ready(offline);
@@ -87,6 +100,8 @@ export async function exerciseAutomatic({createPage,users,db}) {
     assert.equal(await replacement.evaluate(i=>window.room(i).send({type:"text",text:"new device "+i}),i),true);
     await owner.waitForFunction(i=>window.room(i).snapshot().rows.some(r=>r.text==="new device "+i),i);
   }
+  assert.equal(await db.collection("mls_events").countDocuments({operation:"external",
+    room:{$in:rooms.map(r=>"mls:"+r._id)}}),0);
   console.log("PASS two simultaneous devices in direct and group chats without approval");
   await offline.close();
   await backend("./models/Session").updateOne({_id:oldSession},{$set:{revokedAt:new Date()}});
@@ -97,6 +112,7 @@ export async function exerciseAutomatic({createPage,users,db}) {
   await owner.waitForFunction(id=>!window.room(1).snapshot().members.includes(id),ids[2]);
   console.log("PASS revoked device rotated out of both rooms, former group member removed");
   await late.close();
+  assert.equal(await owner.evaluate(id=>window.room(1).snapshot().members.includes(id),ids[2]),false);
   await waitFor(async()=>await db.collection("mls_rooms").countDocuments({
     _id:{$in:await owner.evaluate(()=>window.directory.rows.map(row=>row.name))},
     $expr:{$eq:["$infoEpoch","$epoch"]},info:{$exists:true}})===2);
@@ -114,6 +130,11 @@ export async function exerciseAutomatic({createPage,users,db}) {
     await owner.waitForFunction(i=>window.room(i).snapshot().rows.some(r=>r.text==="external secret "+i),i);
     assert.equal(await owner.evaluate(i=>window.room(i).snapshot().rows.filter(r=>r.text==="offline secret "+i).length,i),1);
   }
+  for(const collection of ["mls_events","mls_rooms","mls_setup"]) {
+    const raw=JSON.stringify(await db.collection(collection).find({}).toArray());
+    assert.doesNotMatch(raw,/offline secret|external secret|new device |signaturePrivateKey|privatePackage/);
+  }
+  assert.equal(await db.collection("mls_events").countDocuments({operation:"external",room:{$in:rooms.map(r=>"mls:"+r._id)}}),2);
   console.log("PASS reinstall with prior devices offline, signed external commits and preserved original history");
   console.log("PASS previously empty package supply, late group admission without prior history");
 }

@@ -43,7 +43,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
   const automatic = !fixture && directory?.automatic===true;
   const autoQuery = automatic ? "?automatic=1" : "";
   const joining = !participants.includes(me);
-  let admission, joinAttempts=0, publishing;
+  let admission, rejoinAt, publishing;
   const permitted = id => validDevice(id) && known.includes(accountOf(id));
   const others = participants.filter(id => id !== me);
   const cipherSuite = await suite;
@@ -228,7 +228,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     }
     if (!keys) {
       const own = await enroll();
-      try { await request(fixture ? "package" : "package?identities=1",own.wire); }
+      try { await request(fixture ? "package" : "package?identities=1"+(automatic ? "&automatic=1" : ""),own.wire); }
       catch (error) { keys = null; throw error; }
     }
     const first = await db.read(":first-use") || {id:":first-use",pins:{}};
@@ -258,7 +258,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     }
     // One directory read per device for large groups, including partial retries.
     // Each package still passes the same per-member checks below.
-    const batch = group && !fixture && participants.length > 8 ? (await request("packages")).packages : null;
+    const batch = group && !fixture && (automatic || participants.length > 8) ? (await request("packages")).packages : null;
     const bundles = await Promise.all(others.map(async member => {
       if (batch) return batch[member] ? {wire:batch[member]} : null;
       try { return await request("package?member="+member); }
@@ -280,7 +280,10 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       }
       packages[member] = bundle.wire;
     }
-    if (bundles.includes(null)) return false;
+    if (bundles.includes(null)) {
+      if (automatic && group && bundles.some(Boolean)) adapter.recheck?.();
+      return false;
+    }
     try {
       await establish(group ? first.pins : first.pins[peer],me === admin,undefined,packages);
       return true;
@@ -776,7 +779,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       })().catch(() => {
         if (!connected || signal.aborted || attempt.signal.aborted) return;
         adapter.status(verificationFailed ? "Unable to verify an incoming event. Sending is paused. Pending messages are saved." :
-          "Sync paused. Check your connection and verification. Pending messages are saved.");
+          "Sync interrupted. Retrying automatically. Pending messages are saved.");
         clearTimeout(retry);
         retry = setTimeout(wake,backoff);
         backoff = Math.min(30000,backoff * 2);
@@ -862,7 +865,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       },
       async register() {
         const own = await locked(async () => { keys = null; return enroll(); });
-        await request(automatic ? "package?identities=1" : "package",own.wire);
+        await request(automatic ? "package?identities=1&automatic=1" : "package",own.wire);
         return own.pin;
       },
       async setup() {
@@ -940,7 +943,10 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       candidates:async () => (await request("candidates")).candidates.filter(permitted),
       async admission() {
         if (!joining) throw new Error("Unexpected admission");
-        const value = await request("admission"+autoQuery+(automatic && ++joinAttempts>1 ? "&rejoin=1" : ""));
+        // Duplicate socket hints are not evidence that every helper is offline.
+        // Give ordinary signed Adds the first opportunity, polling throughout.
+        rejoinAt ??= performance.now()+3000;
+        const value = await request("admission"+autoQuery+(automatic && performance.now()>=rejoinAt ? "&rejoin=1" : ""));
         if (value.pending) return null;
         if (automatic && value.info && Number.isSafeInteger(value.epoch) && value.epoch>=1 &&
             Array.isArray(value.devices) && value.devices.every(permitted) && value.devices.length<=maxDevices &&

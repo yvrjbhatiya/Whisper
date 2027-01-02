@@ -309,8 +309,8 @@ function DevicePanel({runtime,entry,owner,view,source,onHistory,onPreference}) {
         onClick={()=>runtime.approveContact(id).catch(()=>notify.error("Couldn’t connect this member."))}>
         Connect {names[id]} via personal chat
       </button>)}
-    <button disabled={!view.online} onClick={runtime.candidates} className="py-2 font-semibold">Check requests</button>
-    {view.candidates?.map(id => <form key={id} onSubmit={event => {
+    {!entry.roster.automatic && <button disabled={!view.online} onClick={runtime.candidates} className="py-2 font-semibold">Check requests</button>}
+    {!entry.roster.automatic && view.candidates?.map(id => <form key={id} onSubmit={event => {
       event.preventDefault();
       runtime.change("add",id,event.currentTarget.elements.pin.value.trim());
     }}>
@@ -506,7 +506,7 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
       }}>Forward</button>
     </div>}
     {securing && <div role="status" className="px-4 py-2 text-center text-xs text-ink-600 dark:text-neutral-400">
-      {view.online ? (entry.group ? "Securing the group…" : "Securing this chat…") + " You can type while devices connect." : navigator.onLine ? "Connecting securely..." : "Waiting for your internet connection..."}
+      {view.online && entry.roster.automatic && settingUp ? (entry.roster.joining ? "Joining this chat automatically. Earlier messages may be unavailable." : "Waiting for device keys. You can type while setup continues.") : view.online ? (entry.group ? "Securing the group…" : "Securing this chat…") + " You can type while devices connect." : navigator.onLine ? "Connecting securely..." : "Waiting for your internet connection..."}
       {settingUp && view.code && <button type="button" className="ml-2 font-semibold" onClick={runtime.manualApproval}>Other options</button>}
       {!settingUp && entry.group && entry.creator && <button type="button" className="ml-2 font-semibold" onClick={toggleMembers}>Members</button>}
       {settingUp && onHistory && <button type="button" className="ml-2 font-semibold" onClick={onHistory}>Older messages</button>}

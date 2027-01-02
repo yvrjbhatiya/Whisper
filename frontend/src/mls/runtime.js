@@ -161,6 +161,7 @@ function runtime(directory,report,deny,token,entry) {
       origin:fixture ? (nativeStage ? "http://127.0.0.1:5000" : location.origin) : API_URL,
       getToken:() => currentSessionToken(token.current),
       adapter:{...timeline,arrival,
+        recheck:()=>{ if (!signal.aborted) void directory.changed(); },
         takePackage:entry.roster.reserve && (save=>takePackage(directory.access,directory.session,entry.name,entry.roster.reserve,save)),
         checkIdentity:fixture ? undefined : pins=>directory.checkIdentity(entry,pins),
         introduction:room=>{
@@ -311,7 +312,7 @@ function runtime(directory,report,deny,token,entry) {
       if (valid()) void client.reportReceipt();
     } catch (error) {
       if (revision === viewRevision && current && !ended && (opening === attempt || !opening) && entry.roster.automatic &&
-          (!error.status || error.status===429 || error.status>=500)) {
+          (error instanceof TypeError || error.name==="TimeoutError" || error.status===429 || error.status>=500)) {
         patch({state:"setup",online:false,error:"Could not connect to secure chat. Retrying automatically."});
         clearTimeout(setupTimer);
         setupTimer=setTimeout(()=>{ if (current && !ended && !document.hidden) void display(); },setupDelay);
@@ -320,8 +321,8 @@ function runtime(directory,report,deny,token,entry) {
       }
       if (revision === viewRevision && current && !ended && (opening === attempt || !opening))
         patch({state:"error",error:error.status === 409
-          ? "Device identity or membership changed. Setup stopped. Check the devices and use a trusted device to link a replacement."
-          : "Cannot open this device. Check connection and device registration."});
+          ? "This device conflicts with its saved identity. Secure chat could not start."
+          : "Could not validate this device or its saved chat keys."});
     }
   }
 

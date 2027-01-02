@@ -23,3 +23,31 @@ test("durable package batch retries, room binding and refill",async()=>{
   assert.equal(published[2].length,1);
   assert.ok(!published[0].includes(published[2][0]));
 });
+
+test("directory enrollment never treats comparison as a cryptographic failure",async()=>{
+  const {conversationEncryption}=await import("../../src/lib/encryptionStatus.js");
+  const room={name:"mls:sample",protocol:"mls",roster:{device:"a",automatic:true},
+    group:{partial:true,members:["a","b","c"]}};
+  const view={state:"ready",members:["a","b"],pins:{a:"key1",b:"key2"},
+    verifiedSession:{device:"a",epoch:3,room:room.name,encryptedOnly:true,mismatch:{b:true}}};
+  assert.equal(conversationEncryption(room,view),"verified");
+  assert.equal(conversationEncryption(room,{...view,state:"offline"}),"initializing");
+  assert.equal(conversationEncryption(room,{...view,verificationFailed:true}),"unavailable");
+  assert.equal(conversationEncryption(room,{...view,pins:{a:"key1"}}),"unavailable");
+  assert.equal(conversationEncryption({...room,group:{partial:true,members:["a","c"]}},view),"initializing");
+});
+
+test("automatic roster rules agree on both sides and protect the last device",async()=>{
+  const a="1".repeat(24),b="2".repeat(24),c="3".repeat(24),d=b+".00000000-0000-0000-0000-000000000001";
+  for (const mod of [await import("../../src/mls/roster.js"),await import("../../../backend/mls/roster.mjs")]) {
+    for (const group of [true,false]) {
+      const opts={devices:[a,b],admin:a,actor:a,group};
+      const {next}=mod.reconcileRoster({...opts,operation:"add",target:d});
+      assert.deepEqual(next,[a,b,d]);
+      assert.throws(()=>mod.reconcileRoster({...opts,operation:"revoke",target:b}));
+      assert.throws(()=>mod.reconcileRoster({...opts,operation:"remove",target:a}));
+      assert.deepEqual(mod.reconcileRoster({...opts,devices:next,operation:"revoke",target:b}).next,[a,d]);
+      if (!group) assert.throws(()=>mod.reconcileRoster({...opts,operation:"add",target:c}));
+    }
+  }
+});
