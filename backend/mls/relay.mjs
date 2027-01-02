@@ -1,4 +1,5 @@
 import {reservePackages} from "./reserve.mjs";
+import {externalJoin} from "./external.mjs";
 import express from "express";
 import {describePackage,checkLifetime,consumePackages} from "./keyPackages.mjs";
 import limits from "./limits.js";
@@ -123,6 +124,7 @@ export async function mountMls({db,router,io,sendPush}) {
         group:state.group,creator:device === admin,title:chat.isDirect ? names.get(peer) : chat.displayName || chat.roomName,
         names:Object.fromEntries(known.map(id => [id,members.includes(id) ? names.get(id) : "Former member"]))});
     }
+    if (automatic) await endpoints.updateMany({sessionId:req.sessionId,automatic:{$ne:true}},{$set:{automatic:true}});
     res.json({version:1,...(automatic && {reserveCount:await reserve.count(req.sessionId)}),owner:req.owner,session:req.sessionId,rows,pendingSetup});
   }));
 
@@ -137,7 +139,7 @@ export async function mountMls({db,router,io,sendPush}) {
     const sender = record.device;
     const members = chat.members.map(String).filter(id => allowed(chat,id));
     if (!state.devices.includes(sender) && !(req.method === "GET" && req.path === "/admission" ||
-        req.method === "PUT" && req.path === "/package")) fail(403);
+        req.method === "PUT" && ["/package","/external"].includes(req.path))) fail(403);
     if (await User.countDocuments({_id:{$in:members},isDeleted:{$ne:true},blockedUsers:{$nin:members}}) !== members.length) fail(403);
     req.sender = sender;
     req.mls = {room,state,chat,members,record,admissions:new Map(state.admissions)};
@@ -191,6 +193,9 @@ export async function mountMls({db,router,io,sendPush}) {
   }));
 
   // Only Welcome payloads include the public ratchet tree for the whole group.
+  const recovery=externalJoin({rooms,setup,endpoints,events,transact,notify,fail,cursor});
+  router.put("/:room/group-info",express.json({limit:"132kb"}),route(recovery.info));
+  router.put("/:room/external",express.json({limit:"80kb"}),route(recovery.join));
   router.put(["/:room/welcome","/:room/change"],express.json({limit:"132kb",inflate:false}));
   router.use(express.json({limit:"80kb",inflate:false}));
   router.put("/:room/:kind",route(async(req,res)=>{
@@ -363,7 +368,10 @@ export async function mountMls({db,router,io,sendPush}) {
     const {sender} = req;
     const {kind} = req.params;
     if (kind === "admission") {
-      const admission=admissions.get(sender);
+      let admission=admissions.get(sender);
+      if (admission?.external) return res.json({pending:true});
+      if (!admission && req.query.rejoin==="1" && await recovery.eligible(req))
+        admission={info:state.info,epoch:state.epoch,devices:state.devices};
       if (!admission || req.query.automatic!=="1") return res.json(admission || {pending:true});
       const keys=await setup.find({room,device:{$in:admission.devices}}).toArray();
       const pins={};
@@ -394,7 +402,7 @@ export async function mountMls({db,router,io,sendPush}) {
       const refresh = supports && same(accountsOf(state.devices),members) &&
         await endpoints.countDocuments({room,device:{$in:state.devices},refreshV1:true}) === state.devices.length;
       const action = req.query.automatic==="1" && rows.length<40 && await nextAction(req);
-      return res.json({page,receipts,...(refresh && {refresh:true}),...(action && {action})});
+      return res.json({page,receipts,...(req.query.automatic==="1" && state.infoEpoch!==state.epoch && {publish:state.epoch}),...(refresh && {refresh:true}),...(action && {action})});
     }
     const eligible = target => {
       if (state.revoked.includes(target) || !members.includes(accountOf(target))) return false;

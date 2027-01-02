@@ -10,7 +10,7 @@ export const pack = message => bytesToBase64(encode(mlsMessageEncoder, message))
 export const validId = id => typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
 
 export function readFrame(wire, format) {
-  if (typeof wire !== "string" || !wire.length || wire.length > (format === wireformats.mls_welcome ? 98304 : 32768)) throw new Error("Invalid wire size");
+  if (typeof wire !== "string" || !wire.length || wire.length > (format === wireformats.mls_welcome || format === wireformats.mls_group_info ? 98304 : 32768)) throw new Error("Invalid wire size");
   const bytes = base64ToBytes(wire);
   const result = mlsMessageDecoder(bytes, 0);
   if (!result || result[1] !== bytes.length || result[0].version !== protocolVersions.mls10 ||

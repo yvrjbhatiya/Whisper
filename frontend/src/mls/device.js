@@ -1,4 +1,5 @@
 import {
+  joinGroupExternal, createGroupInfoWithExternalPubAndRatchetTree, senderTypes, contentTypes,
   base64ToBytes, bytesToBase64, clientStateDecoder, clientStateEncoder, createApplicationMessage,
   createCommit, createGroup, decode, defaultCredentialTypes, encode, generateKeyPackage,
   getCiphersuiteImpl, getGroupMembers, getLeafNodeAt, getOwnLeafNode, joinGroup,
@@ -42,7 +43,7 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
   const automatic = !fixture && directory?.automatic===true;
   const autoQuery = automatic ? "?automatic=1" : "";
   const joining = !participants.includes(me);
-  let admission;
+  let admission, joinAttempts=0, publishing;
   const permitted = id => validDevice(id) && known.includes(accountOf(id));
   const others = participants.filter(id => id !== me);
   const cipherSuite = await suite;
@@ -85,14 +86,14 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     const response = await fetch(base + "/" + path, {
       method:wire ? "PUT" : "GET", cache:"no-store", credentials:"omit", redirect:"error",
       signal:networkSignal(path.startsWith("events?") ? 10000 : 30000), headers:{Authorization:"Bearer " + bearer, "Content-Type":"application/json"},
-      body:wire ? JSON.stringify(path.startsWith("change") || path === "receipt" ? wire : {wire}) : undefined,
+      body:wire ? JSON.stringify(path.startsWith("change") || path === "external" || path === "receipt" ? wire : {wire}) : undefined,
     });
-    if (path.startsWith("change") && response.status === 409) return 409;
+    if ((path.startsWith("change") || path==="external") && response.status === 409) return 409;
     if (!response.ok) {
       if ([401,403].includes(response.status)) adapter?.denied();
       throw Object.assign(new Error("Request refused " + response.status),{status:response.status});
     }
-    return wire ? response.status : response.json();
+    return wire && path!=="external" ? response.status : response.json();
   }
 
   function context(pins) {
@@ -498,11 +499,76 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
     }
   }
 
+  // Only GroupInfo and the public external commit leave the device. A
+  // restart retries the same id and candidate state, never a fresh branch.
+  async function rejoin(info) {
+    let pending=await db.read(":external");
+    if (!pending) {
+      if (!info) return false;
+      const {groupInfo}=readFrame(info.info,wireformats.mls_group_info);
+      if (text(groupInfo.groupContext.groupId)!==room || groupInfo.groupContext.epoch!==BigInt(info.epoch) ||
+          !Object.keys(info.pins).some(d=>accountOf(d)===accountOf(me)) || info.pins[me])
+        throw new Error("Wrong group information");
+      const id=crypto.randomUUID();
+      const pins={...info.pins,[me]:bytesToBase64(keys.publicPackage.leafNode.signaturePublicKey)};
+      const ctx=context(pins);
+      const {commit,newState}=await joinGroupExternal({context:ctx,groupInfo,keyPackage:keys.publicPackage,
+        privateKeys:keys.privatePackage,resync:false,authenticatedData:utf8(id)});
+      verify(newState,ctx,info.epoch+1);
+      await checkIdentity(pins);
+      pending={id:":external",payload:{id,wire:pack(commit)},record:{id:":state",admin,pins,
+        epoch:info.epoch+1,order:0,state:encodeState(newState),refreshedAt:Date.now(),trust:{checked:{}}}};
+      await db.save(pending);
+    }
+    const response=await request("external",pending.payload);
+    if (response===409) {
+      await db.finish(":external");
+      return false;
+    }
+    if (!Number.isSafeInteger(response.seq) || response.seq<1) throw new Error("Missing admission cursor");
+    const saved={...pending.record,cursor:response.seq.toString(16).padStart(24,"0")};
+    await load(saved);
+    await db.commit([saved],[":external",":enrollment",":first-use"]);
+    trust=saved.trust;
+    keys=null;
+    reportVerified(saved.pins,saved.epoch);
+    return true;
+  }
+
+  async function acceptExternal(event,saved,state) {
+    const {publicMessage}=readFrame(event.wire,wireformats.mls_public_message);
+    const data=publicMessage.content;
+    if (!validId(event.id) || event.target!==event.sender || !permitted(event.sender) ||
+        !Object.keys(saved.pins).some(id=>accountOf(id)===accountOf(event.sender)) ||
+        data.contentType!==contentTypes.commit || data.sender.senderType!==senderTypes.new_member_commit ||
+        text(data.groupId)!==room || data.epoch!==BigInt(saved.epoch) ||
+        identity(data.commit.path.leafNode)!==event.sender ||
+        bytesToBase64(data.commit.path.leafNode.signaturePublicKey)!==event.pin)
+      throw new Error("Incorrect external sender");
+    reconcileRoster({devices:Object.keys(saved.pins),actor:me,target:event.sender,operation:"add",group,admin});
+    const pins={...saved.pins,[event.sender]:event.pin};
+    const ctx=context(pins);
+    const result=await processMessage({context:ctx,state,message:{publicMessage,version:protocolVersions.mls10,
+      wireformat:wireformats.mls_public_message},callback:change=>
+      change.kind==="commit" && change.senderLeafIndex===undefined && change.proposals.length===1 &&
+      change.proposals[0].proposal.proposalType===defaultProposalTypes.external_init ? "accept" : "reject"});
+    if (result.kind!=="newState" || result.actionTaken!=="accept" || text(result.aad)!==event.id)
+      throw new Error("Invalid rejoin");
+    verify(result.newState,ctx,saved.epoch+1);
+    await checkIdentity(pins);
+    trust=changedRoster(saved.trust,pins,saved.pins);
+    await db.save({...saved,pins,trust,state:encodeState(result.newState),epoch:saved.epoch+1,
+      membershipEpoch:saved.epoch+1,cursor:event._id});
+    result.consumed.forEach(zeroOutUint8Array);
+    reportVerified(pins,saved.epoch+1);
+  }
+
   async function accept(event) {
     const {saved,state,ctx} = await load();
     if (!Number.isSafeInteger(event.seq) || event.seq < 1 || event._id !== event.seq.toString(16).padStart(24,"0") ||
-        event._id <= saved.cursor || saved.rotation || event.room !== room || event.sender === me || !saved.pins[event.sender])
+        event._id <= saved.cursor || saved.rotation || event.room !== room || event.sender === me || (!saved.pins[event.sender] && !(automatic && event.operation==="external")))
       throw new Error("Incorrect routing");
+    if (automatic && event.operation==="external") return acceptExternal(event,saved,state);
     const membership = Object.hasOwn(event,"target");
     const message = validateFrame(membership ? event.operation : "application",event.wire,room,event.sender,event.id,
       {epoch:saved.epoch});
@@ -643,6 +709,14 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       if (page.length < 40) {
         void reportReceipt();
         if (automatic && response.action) return response.action;
+        if (automatic && response.publish && !publishing) {
+          publishing=locked(async()=>{
+            const {saved,state}=await load();
+            if (saved.epoch!==response.publish || saved.rotation) return;
+            const groupInfo=await createGroupInfoWithExternalPubAndRatchetTree(state,[],cipherSuite);
+            return pack({wireformat:wireformats.mls_group_info,version:protocolVersions.mls10,groupInfo});
+          }).then(wire=>wire && request("group-info",wire)).catch(()=>{}).finally(()=>{publishing=null;});
+        }
         return;
       }
     }
@@ -793,9 +867,13 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       },
       async setup() {
         if (automatic && joining) {
-          await this.register();
-          if (!await this.admission()) return false;
-          await locked(()=>establish(admission.pins,false,undefined,{}));
+          if (!await locked(()=>rejoin(null))) {
+            if (!keys) await this.register();
+            if (!await this.admission()) return false;
+            if (admission.info) {
+              if (!await locked(()=>rejoin(admission))) return false;
+            } else await locked(()=>establish(admission.pins,false,undefined,{}));
+          }
         } else if (!await locked(firstUse)) return false;
         ready = true;
         wake();
@@ -862,8 +940,14 @@ export async function device({ me, peer, room, token, origin, session, adapter, 
       candidates:async () => (await request("candidates")).candidates.filter(permitted),
       async admission() {
         if (!joining) throw new Error("Unexpected admission");
-        const value = await request("admission"+autoQuery);
+        const value = await request("admission"+autoQuery+(automatic && ++joinAttempts>1 ? "&rejoin=1" : ""));
         if (value.pending) return null;
+        if (automatic && value.info && Number.isSafeInteger(value.epoch) && value.epoch>=1 &&
+            Array.isArray(value.devices) && value.devices.every(permitted) && value.devices.length<=maxDevices &&
+            value.devices.every(id=>value.pins?.[id]) && Object.keys(value.pins).length===value.devices.length) {
+          admission=value;
+          return value.devices;
+        }
         if (!Number.isSafeInteger(value.epoch) || value.epoch < 2 || !/^[a-f0-9]{24}$/.test(value.cursor) ||
             !Array.isArray(value.devices) || !value.devices.every(permitted) || value.devices.length > maxDevices ||
             !value.devices.includes(me) || !value.devices.some(id => accountOf(id) === admin) ||

@@ -96,5 +96,24 @@ export async function exerciseAutomatic({createPage,users,db}) {
   await owner.evaluate(()=>window.room(1).hint());
   await owner.waitForFunction(id=>!window.room(1).snapshot().members.includes(id),ids[2]);
   console.log("PASS revoked device rotated out of both rooms, former group member removed");
+  await late.close();
+  await waitFor(async()=>await db.collection("mls_rooms").countDocuments({
+    _id:{$in:await owner.evaluate(()=>window.directory.rows.map(row=>row.name))},
+    $expr:{$eq:["$infoEpoch","$epoch"]},info:{$exists:true}})===2);
+  for (const page of [owner,replacement]) await page.evaluate(()=>{window.stop();window.socket.disconnect();});
+  const fresh=await login(b,await signIn(b));
+  await ready(fresh);
+  for (const i of [0,1]) {
+    assert.equal(await fresh.evaluate(i=>window.room(i).snapshot().rows.length,i),0);
+    assert.equal(await fresh.evaluate(i=>window.room(i).send({type:"text",text:"external secret "+i}),i),true);
+  }
+  await owner.reload();
+  await login(a,a.token,owner);
+  await ready(owner);
+  for (const i of [0,1]) {
+    await owner.waitForFunction(i=>window.room(i).snapshot().rows.some(r=>r.text==="external secret "+i),i);
+    assert.equal(await owner.evaluate(i=>window.room(i).snapshot().rows.filter(r=>r.text==="offline secret "+i).length,i),1);
+  }
+  console.log("PASS reinstall with prior devices offline, signed external commits and preserved original history");
   console.log("PASS previously empty package supply, late group admission without prior history");
 }

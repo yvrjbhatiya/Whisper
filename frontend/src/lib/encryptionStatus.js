@@ -18,8 +18,8 @@ export function conversationEncryption(room, view, { profile = false } = {}) {
   if (view.state === "opening") {
     return profile && hasVerifiedSession(room, view) && !view.verifiedSession.rotating && !awaitingGroupMembers(room,view) ? "verified" : "initializing";
   }
-  if (view.state === "offline") return "initializing";
-  if (view.state === "verify") return "verify";
+  if (view.state === "offline" && room.roster?.automatic) return "initializing";
+  if (view.state === "verify" || view.state === "offline") return "verify";
   if (view.state !== "ready" || !hasVerifiedSession(room,view)) return "unavailable";
   return view.verifiedSession.rotating || awaitingGroupMembers(room,view) ? "initializing" : "verified";
 }

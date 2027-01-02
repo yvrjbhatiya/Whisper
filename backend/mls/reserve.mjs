@@ -46,7 +46,7 @@ export function reservePackages({setup,endpoints,transact}) {
         if (await endpoints.findOne({room,device:owner},{session})) continue;
         if (!await Session.exists({_id:sessionId,userId:owner,revokedAt:null}).session(session)) continue;
         if (!(await setup.updateOne({_id,...available()},{$set:{room,device:owner}},{session})).matchedCount) continue;
-        await endpoints.insertOne({_id:room+":"+sessionId,room,sessionId,device:owner,reserve:ref},{session});
+        await endpoints.insertOne({_id:room+":"+sessionId,room,sessionId,device:owner,reserve:ref,automatic:true},{session});
         assigned.push(owner);
       }
       return assigned;
