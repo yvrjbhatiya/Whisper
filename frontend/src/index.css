@@ -24,6 +24,17 @@ html[data-navigation$="back"] { --screen-offset: -12px; }
 
 :root {
   color-scheme: light;
+  --ui-title: 1.25rem;
+  --ui-heading: 1.0625rem;
+  --ui-description: .875rem;
+  --ui-message: 1rem;
+  --ui-leading: 1.3125rem;
+  --ui-time: .6875rem;
+  --ui-icon: 24px;
+  --ui-target: 48px;
+  --ui-media: min(70vw, 300px);
+  --ui-sticker: 140px;
+  --ui-bubble-cap: 576px;
   --iris-300: 125 211 252;
   --iris-400: 125 211 252;
   --iris-500: 125 211 252;
@@ -134,6 +145,8 @@ input, textarea, [contenteditable="true"] {
 
 :root {
   --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
   --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
   --page-gutter: 1rem;
   --card-pad: 1rem;
@@ -157,7 +170,7 @@ input, textarea, [contenteditable="true"] {
 }
 
 @layer components {
-  .page-gutter { padding-inline: var(--page-gutter); }
+  .page-gutter { padding-inline: max(var(--page-gutter), var(--safe-left)) max(var(--page-gutter), var(--safe-right)); }
   .sidebar-gutter { padding-inline: min(1rem, var(--page-gutter)); }
   .page-content, .dialog-inset {
     padding: var(--page-gutter);
@@ -509,6 +522,11 @@ input, textarea, [contenteditable="true"] {
   width: 100%;
 }
 
+.ui-title { font-size: var(--ui-title); line-height: 1.25; }
+.ui-heading { font-size: var(--ui-heading); line-height: 1.3; }
+.ui-description { font-size: var(--ui-description); line-height: 1.4; }
+.ui-action { min-width: var(--ui-target); min-height: var(--ui-target); }
+.ui-action > svg { width: var(--ui-icon); height: var(--ui-icon); }
 .motion-latest {
   transition: opacity var(--motion-menu, 150ms) ease-out, scale var(--motion-menu, 150ms) ease-out, visibility var(--motion-menu, 150ms);
 }
