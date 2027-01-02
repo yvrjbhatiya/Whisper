@@ -1,4 +1,6 @@
 import { notify } from "../lib/notify";
+import { AnimatePresence } from "framer-motion";
+import MotionPanel from "./MotionPanel";
 import { useActions } from "../lib/useActions";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { FiArrowLeft, FiCopy, FiCornerUpLeft, FiDownload, FiEdit2, FiFileText, FiPlay, FiSearch, FiTrash2, FiX } from "react-icons/fi";
@@ -433,6 +435,11 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
     <header data-encryption={encryption} data-mls-verified={encryption === "verified" ? "" : undefined}
       className="safe-t page-gutter flex min-h-[calc(60px+var(--safe-top))] shrink-0 items-center gap-2 border-b border-fog-200 bg-white/95 dark:border-white/10 dark:bg-coal-header">
       {button(selection ? "Close selection" : search !== null ? "Close search" : "Back to chats",<FiArrowLeft size={21}/>,back)}
+      <div className="grid min-w-0 flex-1">
+      <AnimatePresence initial={false}>
+      <MotionPanel key={selection ? "selection" : search !== null ? "search" : "title"}
+        origin="left center" fromScale={search !== null ? .97 : .99}
+        className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
       {selection ? <>
         <span className="min-w-0 flex-1">{selection.count}</span>
         {selection.canReply && button("Reply",<FiCornerUpLeft size={20}/>,() => actions.current?.("reply"))}
@@ -455,6 +462,9 @@ function Conversation({activity,runtime,entry,owner,view,onBack,picker,profiles,
         {!settingUp && button("Search messages",<FiSearch size={20}/>,() => setSearch(""))}
         {!settingUp && button(entry.group ? "Group members" : "Encryption devices",<FiMoreVertical size={20}/>,toggleMembers)}
       </>}
+      </MotionPanel>
+      </AnimatePresence>
+      </div>
     </header>
     {opening ? <div className="chat-wallpaper min-h-0 flex-1" aria-busy="true"/> : <>
     {encryption === "unavailable" && <div className="px-4 py-2"><EncryptionStatus room={entry} view={view} /></div>}

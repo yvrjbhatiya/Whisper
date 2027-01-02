@@ -104,11 +104,10 @@ function MessageSender({ name, id, onOpen }) {
 function TimelineBubbleRow({ message, mine, arrivals, children, className }) {
   const ref = useRef(null);
   const previous = useRef(null);
-  const reactions = (message.reactions || []).map((item) => item.userIds?.length ? `${item.emoji}:${item.userIds.length}` : "").join("|");
   useLayoutEffect(() => {
     const row = ref.current;
     const before = previous.current;
-    previous.current = { reactions, deleted: message.deleted, uploading: message.pendingState === "uploading" };
+    previous.current = { deleted: message.deleted, uploading: message.pendingState === "uploading" };
     if (!before && arrivals.take(message._id, performance.now())) {
       animateInteraction(row.querySelector("[data-message-bubble]"), [
         { opacity: mine ? .62 : .75, translate: mine ? "0 9px" : "0 3px" },
@@ -119,9 +118,8 @@ function TimelineBubbleRow({ message, mine, arrivals, children, className }) {
         animateInteraction(row.querySelector(".message-file-card, .message-visual"), [{opacity:.8},{opacity:1}], motionTiming.icon);
       }
       if (message.deleted && !before.deleted) animateInteraction(row.querySelector(".message-deleted"), [{ opacity: .35 }, { opacity: 1 }], motionTiming.message);
-      if (before.reactions && reactions && before.reactions !== reactions) animateInteraction(row.querySelector(".message-reactions"), [{ scale: ".94", opacity: .6 }, { scale: "1.025", offset: .7 }, { scale: "1", opacity: 1 }], motionTiming.reaction);
     }
-  }, [arrivals, message._id, message.deleted, message.pendingState, reactions, mine]);
+  }, [arrivals, message._id, message.deleted, message.pendingState, mine]);
   return <div ref={ref} data-message-id={message._id} className={className}>{children}</div>;
 }
 
@@ -453,8 +451,11 @@ function Messages({
     pressRef.current.fired = false;
     pressRef.current.x = event.clientX;
     pressRef.current.y = event.clientY;
-    const rect = event.currentTarget.getBoundingClientRect();
+    const bubble = event.currentTarget;
     pressRef.current.timer = setTimeout(() => {
+      if (!bubble.isConnected) return;
+      const rect = bubble.getBoundingClientRect();
+      animateInteraction(bubble, [{ scale: ".985" }, { scale: "1" }], motionTiming.press);
       pressRef.current.fired = true;
       setSelected({ msg, rect, mode: "reactions" });
       setSelectedMessageIds((previous) => previous.includes(String(msg._id)) ? previous : [...previous, String(msg._id)]);
@@ -1014,7 +1015,7 @@ function Messages({
                         </SwipeToReply>
                       )}
                       <AnimatePresence initial={false}>{!msg.deleted && activeReactions.length > 0 && (
-                        <MotionPanel as="button" duration={.16}
+                        <MotionPanel as="button" fromScale={.9} duration={motionTiming.reaction / 1000}
                           type="button"
                           aria-label={`View message reactions${!isDirect ? `, ${reactionCount} total` : ""}`}
                           aria-haspopup="dialog"
@@ -1067,9 +1068,12 @@ function Messages({
                           }}
                           className={`message-reactions ${mine ? "right-1" : "left-1"}`}
                         >
-                          {activeReactions.slice(0, 3).map((reaction) => (
-                            <span key={reaction.emoji} className="text-xs leading-none">{reaction.emoji}</span>
-                          ))}
+                          <AnimatePresence initial={false}>
+                            {activeReactions.slice(0, 3).map((reaction) => (
+                              <MotionPanel as="span" key={reaction.emoji} fromScale={.78}
+                                duration={motionTiming.reaction / 1000} className="text-xs leading-none">{reaction.emoji}</MotionPanel>
+                            ))}
+                          </AnimatePresence>
                           {reactionCount > 1 && (
                             <span className="ml-1 text-xs text-ink-600 dark:text-neutral-300">
                               {reactionCount}
@@ -1150,7 +1154,7 @@ function Messages({
           );
 
           return (
-            <MotionPanel duration={.18}
+            <MotionPanel duration={motionTiming.reaction / 1000} fromScale={1}
               className={`fixed inset-0 z-50 ${mode === "reactions" ? "pointer-events-none" : ""}`}
               role="dialog"
               aria-modal={mode === "reactionDetails" || mode === "picker" ? "true" : undefined}
@@ -1377,13 +1381,13 @@ function Messages({
             </MotionPanel>
           );
         })()}</AnimatePresence>
-      {deleteTarget && <div role="dialog" aria-modal="true" aria-labelledby="delete-message-title" className="fixed inset-0 z-[100] flex items-end justify-center bg-black/55 dialog-inset sm:items-center" onPointerDown={(event) => { if (event.target === event.currentTarget) setDeleteTarget(null); }}>
+      <AnimatePresence>{deleteTarget && <MotionPanel fromScale={1} role="dialog" aria-modal="true" aria-labelledby="delete-message-title" className="fixed inset-0 z-[100] flex items-end justify-center bg-black/55 dialog-inset sm:items-center" onPointerDown={(event) => { if (event.target === event.currentTarget) setDeleteTarget(null); }}>
         <section className="motion-dialog max-h-full w-full max-w-sm overflow-y-auto rounded-3xl bg-white p-4 shadow-2xl sm:p-6 dark:bg-coal-raised"><h2 id="delete-message-title" className="text-lg font-bold">Delete {deleteTarget.bulk ? `${deleteTarget.messages.length} messages` : "message"}?</h2><p className="mt-2 text-sm text-ink-600 dark:text-neutral-300">Choose who these messages are deleted for.</p><div className="mt-4 space-y-2">
           <button type="button" onClick={() => { (deleteTarget.bulk ? deleteTarget.messages : [deleteTarget]).forEach((message) => onHideMessage?.(message)); setDeleteTarget(null); }} className="w-full rounded-xl border border-fog-200 px-4 py-3 text-left text-sm font-semibold hover:bg-fog-100 dark:border-white/10 dark:hover:bg-white/10">Delete for me</button>
           {(canModerateMessages || (!deleteTarget.bulk ? deleteTarget.userId && String(deleteTarget.userId) === String(userId) : deleteTarget.messages.every((message) => message.userId && String(message.userId) === String(userId)))) && <button type="button" onClick={() => { (deleteTarget.bulk ? deleteTarget.messages : [deleteTarget]).forEach((message) => onDeleteMessage(message._id)); setDeleteTarget(null); }} className="w-full rounded-xl bg-red-600 px-4 py-3 text-left text-sm font-semibold text-white hover:bg-red-700">Delete for everyone</button>}
           <button type="button" onClick={() => setDeleteTarget(null)} className="w-full rounded-xl px-4 py-3 text-left text-sm font-semibold text-ink-600 hover:bg-fog-100 dark:text-neutral-300 dark:hover:bg-white/10">Cancel</button>
         </div></section>
-      </div>}
+      </MotionPanel>}</AnimatePresence>
     </div>
   );
 }

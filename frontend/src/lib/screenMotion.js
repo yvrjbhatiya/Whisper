@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { motionAllowed, motionTiming } from "./motion";
+import { animateInteraction, motionAllowed, motionTiming } from "./motion";
 
 let pending, chatMotion;
 
@@ -15,6 +15,17 @@ export function finishNavigation() {
 
 export function navigateScreen(direction, change) {
   finishNavigation();
+  if (direction === "search" || direction === "search-back") {
+    // Keep focus in the input gesture, even in WebViews without View Transitions.
+    flushSync(change);
+    const bar = document.querySelector("[data-home-search-bar]");
+    const opening = direction === "search";
+    chatMotion = animateInteraction(bar, [
+      { opacity: .65, transform: opening ? "translateY(6px) scaleX(.96)" : "translateY(-6px) scaleX(1.02)" },
+      { opacity: 1, transform: "none" },
+    ], motionTiming.menu);
+    return;
+  }
   // Keep the live timeline visible as local history becomes ready. A view
   // transition would freeze the empty wallpaper for the whole slide.
   if (direction === "chat" || direction === "chat-back") {

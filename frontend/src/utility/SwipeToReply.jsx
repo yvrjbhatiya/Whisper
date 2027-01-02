@@ -22,10 +22,13 @@ export default function SwipeToReply({ children, disabled, onReply, onSwipeStart
     node.style.transform = "";
     if (icon) icon.style.opacity = "0";
     if (!motionAllowed()) return;
-    node.animate(springOffsets(offset, 0).map(x => ({ transform: translate(x) })),
+    const frames = springOffsets(offset, 0);
+    node.animate(frames.map(x => ({ transform: translate(x) })),
       { duration: motionTiming.snap, easing: "linear" });
-    icon?.animate([{ opacity: Math.min(1, offset / REPLY_THRESHOLD) }, { opacity: 0 }],
-      { duration: motionTiming.icon, easing: "ease-out" });
+    icon?.animate(frames.map(x => ({
+      opacity: Math.min(1, x / REPLY_THRESHOLD),
+      transform: translate(x * .3) + " scale(" + (.75 + .25 * Math.min(1, x / REPLY_THRESHOLD)) + ")",
+    })), { duration: motionTiming.snap, easing: "linear" });
   };
   const start = event => {
     suppressClick.current = false;

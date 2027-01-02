@@ -445,17 +445,17 @@ input, textarea, [contenteditable="true"] {
 }
 
 @keyframes wt-in {
-  0%   { opacity: 0; transform: translate3d(0, -16px, 0) scale(0.95); }
+  0%   { opacity: 0; transform: translate3d(0, -8px, 0) scale(0.985); }
   100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 @keyframes wt-out {
   0%   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-  100% { opacity: 0; transform: translate3d(0, -10px, 0) scale(0.96); }
+  100% { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.985); }
 }
 
-.wt-enter { animation: wt-in 0.34s cubic-bezier(0.2, 0.9, 0.25, 1.1) both; }
-.wt-exit  { animation: wt-out 0.2s ease-in both; }
+.wt-enter { animation: wt-in var(--motion-modal, 200ms) var(--motion-easeOut, ease-out) both; }
+.wt-exit  { animation: wt-out var(--motion-menu, 150ms) var(--motion-easeIn, ease-in) both; }
 
 @media (max-width: 480px) {
   .Toastify__toast-container.Toastify__toast-container--top-center {
@@ -510,11 +510,11 @@ input, textarea, [contenteditable="true"] {
 }
 
 .motion-latest {
-  transition: opacity 140ms ease-out, scale 140ms ease-out, visibility 140ms;
+  transition: opacity var(--motion-menu, 150ms) ease-out, scale var(--motion-menu, 150ms) ease-out, visibility var(--motion-menu, 150ms);
 }
 .motion-latest[data-visible="false"] {
   opacity: 0;
-  scale: .97;
+  scale: .90;
   visibility: hidden;
   pointer-events: none;
 }
@@ -523,6 +523,11 @@ input, textarea, [contenteditable="true"] {
 .message-ticks svg { grid-area: 1 / 1; }
 @media (prefers-reduced-motion: no-preference) {
   .message-ticks svg { transition: opacity 110ms ease-out, transform 110ms ease-out, color 110ms ease-out; }
+  header[data-selecting] > * { animation: whisper-fade var(--motion-tab, 135ms) ease-out; }
+  [data-reaction-picker="true"] {
+    transform-origin: bottom center;
+    animation: whisper-icon var(--motion-reaction, 175ms) var(--motion-easeOut, ease-out);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

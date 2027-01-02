@@ -2580,7 +2580,7 @@ function Chat({
         searchKeyboardVisible.current = false;
         document.activeElement?.blur?.();
         Keyboard.hide().catch(() => {});
-      } else navigateScreen("back", () => setHomeSearchOpen(false));
+      } else navigateScreen("search-back", () => setHomeSearchOpen(false));
     } else if (groupMember) {
       setGroupMember(null);
     } else if (viewProfileId) {
@@ -3471,6 +3471,7 @@ function Chat({
     <div className="h-app flex min-h-0 overflow-hidden bg-fog-50 text-ink-900 dark:bg-coal dark:text-neutral-100">
       <section className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden">
         <header
+          data-selecting={messageSelection || selectedHomeChatNames.length ? "true" : undefined}
           className={`safe-t sticky top-0 ${messageSelection ? "z-[60]" : "z-30"} ${homeSearchOpen ? "hidden" : "flex"} min-h-[calc(60px+var(--safe-top))] shrink-0 items-center justify-between gap-2 page-gutter sm:gap-3 ${!currentRoom && !viewProfileId && !showProfile && !accountOpen && !privateRoomPage ? "border-b border-transparent bg-transparent backdrop-blur-none dark:border-transparent dark:bg-transparent" : "border-b border-fog-200 bg-white/95 backdrop-blur-xl dark:border-white/10 dark:bg-coal-header"}`}
         >
           {selectedHomeChatNames.length > 0 ? (
@@ -3787,7 +3788,7 @@ function Chat({
             !showProfile &&
             !accountOpen &&
             !privateRoomPage && (
-              <MotionPanel origin="left center" className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white page-gutter py-2 dark:border-white/10 dark:bg-coal-raised">
+              <MotionPanel origin="left center" fromScale={.97} className="flex shrink-0 items-center gap-2 border-b border-fog-200 bg-white page-gutter py-2 dark:border-white/10 dark:bg-coal-raised">
                 <FiSearch
                   size={17}
                   className="text-ink-500 dark:text-neutral-300"
@@ -3828,7 +3829,8 @@ function Chat({
               <div className="shrink-0 bg-fog-50 page-gutter pt-1 pb-2 dark:bg-coal">
                 <button
                   type="button"
-                  onClick={() => navigateScreen("forward", () => {
+                  data-home-search-bar
+                  onClick={() => navigateScreen("search", () => {
                     setHomeSearchOpen(true);
                     searchKeyboardVisible.current =
                       Capacitor.getPlatform() === "android";
@@ -3855,7 +3857,7 @@ function Chat({
               historyRevision={historyRevision}
               viewer={user}
               onClose={() => {
-                navigateScreen("back", () => setHomeSearchOpen(false));
+                navigateScreen("search-back", () => setHomeSearchOpen(false));
                 if (Capacitor.getPlatform() === "android")
                   Keyboard.hide().catch(() => {});
               }}
@@ -4499,7 +4501,7 @@ function Chat({
       )}
 
       </AnimatePresence>
-      {roomConfirmation && (
+      <AnimatePresence>{roomConfirmation && (
         <ConfirmationDialog
           title={
             roomConfirmation.type === "clear" ? "Clear chat?" : "Leave group?"
@@ -4538,7 +4540,7 @@ function Chat({
             </>
           )}
         </ConfirmationDialog>
-      )}
+      )}</AnimatePresence>
 
       {clearHistoryTarget && (
         <div

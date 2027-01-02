@@ -956,7 +956,7 @@ function InputBox({ account, typingRoom, sendDisabled = false, privateTextOnly =
           </div>}
         </div>}
         <AnimatePresence initial={false}>{(editing || replying) && !recording && (
-          <MotionPanel className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
+          <MotionPanel origin="bottom center" fromScale={.98} duration={motionTiming.tab / 1000} className="mx-3 flex items-center gap-2.5 rounded-t-2xl border border-b-0 border-iris-600/25 bg-iris-600/10 px-4 py-2 text-ink-800 dark:text-neutral-100">
             {editing ? <>
               <FiEdit2 size={14} className="shrink-0" />
               <span className="flex-1 truncate text-sm font-medium">{captionEdit ? "Editing caption" : "Editing message"}</span>
